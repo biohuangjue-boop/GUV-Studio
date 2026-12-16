@@ -22,6 +22,7 @@ PROJECT = Path(__file__).resolve().parent
 TRAILER = struct.Struct("<q8s")
 MAGIC = b"GUVZIP01"
 ENTRY = "GUV Studio.exe"
+AGENT_ENTRY = "GUV Agent.exe"
 INSTALLER = PROJECT / "installer"
 
 
@@ -68,11 +69,14 @@ def check_environment():
     version = release_version()
     for file in [
         INSTALLER / "Setup.cs",
+        INSTALLER / "agent_entry.py",
+        INSTALLER / "studio.spec",
         INSTALLER / "guv.ico",
         INSTALLER / "setup.manifest",
         PROJECT / "app.py",
         PROJECT / "viewer/index.html",
         PROJECT / "viewer/阅读说明.md",
+        PROJECT / "docs/Agent接口.md",
     ]:
         if not file.is_file():
             problems.append(f"Missing build input: {file}")
@@ -147,7 +151,7 @@ def members(root):
     return {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
 
 
-def check_runtime(names):
+def check_runtime(names, *, legacy=False):
     required = {
         ENTRY,
         "_internal/python313.dll",
@@ -159,6 +163,8 @@ def check_runtime(names):
         "_internal/viewer/GUV预览.html",
         "_internal/viewer/index.html",
     }
+    if not legacy:
+        required.update({AGENT_ENTRY, "_internal/Agent接口.md"})
     required.update(
         f"_internal/imagecodecs/{name}.cp313-win_amd64.pyd"
         for name in ("_imcd", "_shared", "_jpeg8", "_deflate", "_zstd")
@@ -179,9 +185,19 @@ def check_distribution(distribution):
     for name, path in members(PROJECT / "viewer").items():
         if digest(path) != digest(runtime / "viewer" / name):
             raise ValueError(f"Stale viewer resource: {name}")
+    if digest(PROJECT / "docs/Agent接口.md") != digest(runtime / "Agent接口.md"):
+        raise ValueError("Stale agent manual")
     if digest(INSTALLER / "guv.ico") != digest(runtime / "guv.ico"):
         raise ValueError("Stale guv.ico")
-    exe = CArchiveReader(str(distribution / ENTRY))
+    for executable, entry, path in (
+        (ENTRY, "app", PROJECT / "app.py"),
+        (AGENT_ENTRY, "agent_entry", INSTALLER / "agent_entry.py"),
+    ):
+        check_program(distribution / executable, entry, path, CArchiveReader)
+
+
+def check_program(executable, entry, script, reader):
+    exe = reader(str(executable))
     pyz = exe.open_embedded_archive("PYZ.pyz")
     modules = {}
     for p in (PROJECT / "guvstudio").rglob("*.py"):
@@ -191,8 +207,10 @@ def check_distribution(distribution):
         modules[".".join(key[:-1] if key[-1] == "__init__" else key)] = p
     expected = set(modules) | {"imagecodecs", "imagecodecs.imagecodecs", "tifffile", "zstandard"}
     missing = expected - pyz.toc.keys()
-    if "app" not in exe.toc:
-        missing.add("app")
+    if entry not in exe.toc:
+        missing.add(entry)
+    if any(other in exe.toc for other in {"app", "agent_entry"} - {entry}):
+        raise ValueError("More than one program entry point in the same executable.")
     if missing:
         raise ValueError(f"Missing frozen modules: {sorted(missing)}")
 
@@ -215,12 +233,12 @@ def check_distribution(distribution):
             tuple(map(fingerprint, code.co_consts)),
         )
 
-    for name, path in [*modules.items(), ("app", PROJECT / "app.py")]:
-        frozen = marshal.loads(exe.extract("app")) if name == "app" else pyz.extract(name)
+    for name, path in [*modules.items(), (entry, script)]:
+        frozen = marshal.loads(exe.extract(entry)) if name == entry else pyz.extract(name)
         actual = compile(path.read_bytes(), path.name, "exec", dont_inherit=True, optimize=0)
         if fingerprint(frozen) != fingerprint(actual):
             raise ValueError(f"Outdated frozen code: {name}")
-    print(f"Checked runtime, icon, viewer and {len(modules) + 1} application modules.")
+    print(f"Checked {executable.name} and {len(modules) + 1} application modules.")
 
 
 def verify_installer(target, distribution=None):
@@ -236,7 +254,9 @@ def verify_installer(target, distribution=None):
     source = members(distribution) if distribution is not None else None
     with ZipFile(target) as archive:
         names = set(archive.namelist())
-        check_runtime(names)
+        old = re.fullmatch(r"GUVStudio-([0-9]+\.[0-9]+\.[0-9]+)-Setup-x64\.exe", target.name)
+        legacy = source is None and old is not None and tuple(map(int, old[1].split("."))) < (1, 53, 0)
+        check_runtime(names, legacy=legacy)
         if min(i.header_offset for i in archive.infolist()) != offset:
             raise ValueError("Incorrect payload offset.")
         if len({name.casefold() for name in names}) != len(archive.infolist()):
@@ -390,46 +410,19 @@ def build_release(output, cache, keep):
             env=env,
             cwd=PROJECT,
         )
-        exclude = "PyQt6 PySide6 IPython pandas torch jax jaxlib pyarrow ipykernel jupyter_client nbformat numba llvmlite cryptography aiohttp dask numexpr boto3 google.cloud scipy.special._precompute zarr imagecodecs._jetraw imagecodecs._jpegxs".split()
         args = [
             sys.executable,
             "-m",
             "PyInstaller",
             "--noconfirm",
             "--clean",
-            "--noupx",
-            "--onedir",
-            "--windowed",
-            "--name",
-            "GUV Studio",
-            "--icon",
-            str(icon),
-            "--paths",
-            str(PROJECT),
-            "--add-data",
-            str(PROJECT / "viewer") + ":viewer",
-            "--add-data",
-            str(icon) + ":.",
-            "--collect-submodules",
-            "imagecodecs",
-            "--collect-data",
-            "imagecodecs",
-            "--collect-binaries",
-            "imagecodecs",
-            "--collect-submodules",
-            "guvstudio",
-            "--hidden-import",
-            "zstandard",
             "--workpath",
             str(work / "pyi"),
             "--distpath",
             str(work / "dist"),
-            "--specpath",
-            str(work),
+            str(INSTALLER / "studio.spec"),
         ]
-        for module in exclude:
-            args.extend(["--exclude-module", module])
-        subprocess.run([*args, str(PROJECT / "app.py")], check=True, env=env, cwd=PROJECT)
+        subprocess.run(args, check=True, env=env, cwd=PROJECT)
         build(
             work / "dist/GUV Studio",
             stub,

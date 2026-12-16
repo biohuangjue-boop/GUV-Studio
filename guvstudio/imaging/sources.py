@@ -1,5 +1,6 @@
 """One reader cache per thread. Source metadata and channel selection."""
 
+from contextlib import contextmanager
 from threading import local
 
 from guvstudio.imaging.czi import CziError
@@ -16,6 +17,28 @@ def dataset(path, files=()):
 
         _readers.load = ReaderCache(load_dataset)
     return _readers.load(path, files)
+
+
+@contextmanager
+def isolated_readers():
+    """Release TIFF and video handles after a standalone inspection in a persistent process."""
+    from guvstudio.imaging.media import ReaderCache
+
+    previous = getattr(_readers, "load", None)
+    cache = _readers.load = ReaderCache(load_dataset)
+    try:
+        yield
+    finally:
+        if previous is None:
+            del _readers.load
+        else:
+            _readers.load = previous
+        for data, _ in cache.items.values():
+            if getattr(data, "reader", None) is not None:
+                data.reader.close()
+            if getattr(data, "capture", None) is not None:
+                data.capture.release()
+        cache.cache_clear()
 
 
 def source_data(source):

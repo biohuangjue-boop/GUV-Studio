@@ -19,10 +19,18 @@ import tifffile
 from verify_project import check, validate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from package_setup import ENTRY, check_distribution, digest, members, release_version, verify_installer
+from package_setup import (
+    AGENT_ENTRY,
+    ENTRY,
+    check_distribution,
+    digest,
+    members,
+    release_version,
+    verify_installer,
+)
 
 
-def call(args, work, *, timeout=240):
+def call(args, work, *, timeout=240, data=None):
     env = dict(os.environ)
     for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
         env.pop(name, None)
@@ -34,6 +42,7 @@ def call(args, work, *, timeout=240):
         timeout=timeout,
         creationflags=subprocess.CREATE_NO_WINDOW,
         capture_output=True,
+        input=data,
     )
 
 
@@ -51,6 +60,105 @@ def batch(executable, work, name, payload, *, timeout=240):
     check(path.is_relative_to(work) and path.is_dir(), f"Job wrote outside test directory: {path}")
     print(f"{name} · {time.monotonic() - t0:.2f} s · {path.name}", flush=True)
     return path
+
+
+def verify_agent(installed, portable, work, microscopy, formal):
+    def run(exe, args, payload=None):
+        data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf8")
+        response = call([exe, *args], work, data=data)
+        check(response.returncode == 0, f"Agent failed: {response.stdout[:500]!r} {response.stderr[:200]!r}")
+        value = json.loads(response.stdout)
+        check(value.get("ok") is True, "Unexpected agent reply.")
+        return value
+
+    args = ["--projects", formal.parent, "--only-project", formal.name]
+    tools = run(installed, [*args, "tools"])
+    check(
+        tools["app_version"] == release_version() and len(tools["tools"]) == 6 and not tools["allow_run"],
+        "Agent scope",
+    )
+    check(all(t["annotations"]["readOnlyHint"] for t in tools["tools"]), "Unexpected compute access")
+
+    def rpc(ident, method, **params):
+        return dict(jsonrpc="2.0", id=ident, method=method, params=params)
+
+    calls = [
+        rpc(
+            1,
+            "initialize",
+            protocolVersion="2025-11-25",
+            capabilities={},
+            clientInfo=dict(name="test", version="1"),
+        ),
+        dict(jsonrpc="2.0", method="notifications/initialized"),
+        rpc(2, "tools/list"),
+        rpc(3, "tools/call", name="guv_projects", arguments={}),
+        rpc(4, "tools/call", name="guv_frames", arguments={"project": formal.name}),
+    ]
+    stream = b"".join(json.dumps(row, ensure_ascii=False).encode("utf8") + b"\n" for row in calls)
+    process = call([portable, *args, "mcp"], work, data=stream)
+    reply = [json.loads(line) for line in process.stdout.splitlines()]
+    check(process.returncode == 0 and [i["id"] for i in reply] == [1, 2, 3, 4], "MCP stdio")
+    check(reply[1]["result"]["tools"] == tools["tools"], "CLI and MCP disagree")
+    projects = reply[2]["result"]["structuredContent"]["result"]
+    check(
+        projects["total"] == 1 and projects["items"][0]["project"] == formal.name,
+        "Unexpected project disclosure",
+    )
+    result = reply[3]["result"]["structuredContent"]["result"]
+    check(
+        result["confirmed"] and result["total"] == 5 and result["items"][0]["selected_count"] is not None,
+        "MCP counters",
+    )
+
+    destination = work / "agent-results"
+    roots = ["--projects", destination, "--inputs", work, "--allow-run", "--max-workers", "2"]
+
+    def tool(name, **params):
+        return run(installed, [*roots, "call", name, "--stdin"], params)["result"]
+
+    source = tool("guv_inspect", source=microscopy.name)
+    check(source["frames_first_field"] == 5 and source["primary_channel"] == 2, "Agent source")
+    job = dict(
+        request_id="sample-trial",
+        source=microscopy.name,
+        locator_channel=1,
+        primary_channel=2,
+        pixel_um=0.2,
+        candidate_mode="free_outline",
+        detection_policy="quantity",
+        clear_only=False,
+    )
+    ticket = tool("guv_analyze", **job)
+    again = tool("guv_analyze", **job)
+    check(ticket["job"] == again["job"] and again["reused"], "Job replay")
+
+    def wait(ticket, length):
+        end = time.monotonic() + 180
+        while time.monotonic() < end:
+            reply = tool("guv_job", job=ticket["job"])
+            if reply["status"] not in {"queued", "running", "cancelling"}:
+                check(reply["status"] == "succeeded", str(reply))
+                folder = destination / reply["project"]
+                check(
+                    folder.resolve().is_relative_to(destination)
+                    and validate(folder)["totals"]["frames"] == length,
+                    "Agent analysis",
+                )
+                check(not (folder / "正式统计").exists(), "Agent unexpectedly confirmed statistics")
+                return folder
+            time.sleep(0.5)
+        raise TimeoutError(ticket["job"])
+
+    trial = wait(ticket, 3)
+    full = wait(tool("guv_extend_trial", project=trial.name, request_id="sample-full"), 5)
+    check(trial.exists() and full != trial, "Original trial replaced")
+    for table in ("逐帧GUV实测明细.csv", "多通道荧光实测.csv", "逐球初步统计.csv"):
+        check(
+            digest(full / "results" / table) == digest(formal / "results" / table),
+            "Agent and desktop disagree: " + table,
+        )
+    print("Verified Agent CLI, MCP, read-only scope, trial, retry and full analysis.", flush=True)
 
 
 def verify(release, work, previous=None):
@@ -194,6 +302,7 @@ def verify(release, work, previous=None):
     audit = validate(formal)
     check(audit["totals"]["selected"] > 0 and not (full / "正式统计").exists(), "Unexpected confirmation")
     check((formal / "review_data.js").is_file(), "Missing review script")
+    verify_agent(install / "app" / AGENT_ENTRY, portable / AGENT_ENTRY, work, microscopy, formal)
     print("Verified installed and portable copies", len(copies), "files", audit, flush=True)
 
 

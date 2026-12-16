@@ -7,6 +7,7 @@ node_modules/
 dist/
 build/
 *.spec
+!installer/studio.spec
 *.log
 
 # Local configuration, builds and distributables

@@ -150,7 +150,9 @@ def _rescreen(project, settings, progress, check):
     return final
 
 
-def apply(project_root, settings, progress=lambda *args: None, stopped=lambda: False, *, workers=None):
+def apply(
+    project_root, settings, progress=lambda *args: None, stopped=lambda: False, *, workers=None, sources=None
+):
     def check():
         if stopped():
             raise Cancelled("已取消复核")
@@ -230,7 +232,7 @@ def apply(project_root, settings, progress=lambda *args: None, stopped=lambda: F
                 return project.root
         return _rescreen(project, settings, progress, check)
     try:
-        sources = _attach(project, None)
+        sources = _attach(project, sources)
     except (FileNotFoundError, ValueError, OSError) as e:
         raise ValueError("这项计算需要原图。请在保存原图的电脑打开项目，或在桌面重新拖入原图。") from e
     scopes_equal, same_window = update.same_cohort, update.same_window

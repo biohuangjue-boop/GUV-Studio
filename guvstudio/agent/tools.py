@@ -1,0 +1,267 @@
+"""One schema registry for the JSON CLI, MCP and the background process."""
+
+import math
+import re
+from dataclasses import dataclass
+
+from guvstudio import __version__
+from guvstudio.agent import API_VERSION, jobs, results
+from guvstudio.agent.access import RequestError, require
+
+
+def number(low=0, high=1_000_000, kind="integer", **more):
+    return dict(type=kind, minimum=low, maximum=high, **more)
+
+
+def string(*choices, **more):
+    opt = dict(type="string", minLength=1, maxLength=256, **more)
+    if choices:
+        opt["enum"] = list(choices)
+    return opt
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    fields: dict
+    required: tuple = ()
+    write: bool = False
+
+    def schema(self):
+        return dict(
+            name=self.name,
+            description=self.description,
+            inputSchema=dict(
+                type="object",
+                properties=self.fields,
+                required=list(self.required),
+                additionalProperties=False,
+            ),
+            annotations=dict(
+                readOnlyHint=not self.write,
+                destructiveHint=False,
+                openWorldHint=False,
+                idempotentHint=not self.write or self.name == "guv_cancel",
+            ),
+        )
+
+
+def definitions(scope):
+    pagination = dict(offset=number(0, 10**8, default=0), limit=number(1, 100, default=50))
+    project = dict(project=string(description="Exact project directory name from guv_projects"))
+    field = dict(**project, field=string(description="Field key from guv_project. Example 01_00"))
+    job = dict(job=string(pattern="^[0-9a-f]{32}$"))
+    source = string(description="A file or series folder relative to --inputs. Use . for that folder.")
+    tools = [
+        Tool(
+            "guv_projects",
+            "List local saved projects by stage and name. No image access.",
+            dict(
+                query=string(),
+                stage=string("trial", "review", "confirmed", "full", "advanced", "legacy", "partial"),
+                **pagination,
+            ),
+        ),
+        Tool(
+            "guv_project",
+            "Describe units, channels, settings and links for one saved project.",
+            dict(**project, **pagination),
+            ("project",),
+        ),
+        Tool(
+            "guv_frames",
+            "Per-frame observed, clear and uncertain measurements. Official selected_count is null until confirmed and outside its time window.",
+            dict(**field, **pagination),
+            ("project",),
+        ),
+        Tool(
+            "guv_tracks",
+            "Find saved track IDs ordered by frame coverage, including unselected tracks.",
+            dict(**field, min_frames=number(1, 10**8), **pagination),
+            ("project",),
+        ),
+        Tool(
+            "guv_frame",
+            "Measured GUVs and fluorescence channels at one original frame (1-based).",
+            dict(**field, frame=number(1, 10**8), **pagination),
+            ("project", "field", "frame"),
+        ),
+        Tool(
+            "guv_track",
+            "One GUV timeline. A missing observation is null. Channel numbers start at one.",
+            dict(**field, track=string(), **pagination),
+            ("project", "field", "track"),
+        ),
+        Tool(
+            "guv_job",
+            "Read job state, current step, progress, elapsed time and output project.",
+            job,
+            ("job",),
+        ),
+    ]
+    if scope.only_projects:
+        tools = [t for t in tools if t.name != "guv_job"]
+    if scope.inputs is not None:
+        tools.append(
+            Tool(
+                "guv_inspect",
+                "Inspect file or image-series metadata. Channel and Z numbers start at one.",
+                dict(source=source),
+                ("source",),
+            )
+        )
+    if scope.allow_run:
+        scheduling = dict(
+            workers=number(1, scope.max_workers, default=scope.max_workers),
+            request_id=string(
+                pattern="^[a-zA-Z0-9._-]{1,80}$",
+                description="Reuse the same identifier with the same settings on retry. A new value starts a new job.",
+            ),
+        )
+        options = dict(
+            source=source,
+            mode=string("trial", "full", default="trial"),
+            trial_frames=number(3, 10),
+            primary_channel=number(1, 65536),
+            locator_channel=number(1, 65536),
+            z_plane=number(1, 65536),
+            pixel_um=number(1e-9, 1000000, "number"),
+            min_diameter=number(kind="number"),
+            max_diameter=number(kind="number"),
+            detection_policy=string("balanced", "quality", "quantity"),
+            candidate_mode=string(
+                "auto_select", "free_outline", "multiscale", "hybrid", "edge_circle", "hough", "contour"
+            ),
+            tracking=string("recommended", "legacy", "adaptive", "conservative"),
+            relink_level=number(
+                0, 10, default=5, description="0 disables gap closing. Does not change stability screening."
+            ),
+            area_boundary=string("follow", "inner_rim", "rim", "disk"),
+            membrane_in_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
+            membrane_out_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
+            interior_gap_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
+            top_n=number(1, 500),
+            clear_only={"type": "boolean"},
+            clarity=string("relaxed", "standard", "strict"),
+            stability=string("balanced", "cautious", "flexible", "off"),
+            **scheduling,
+        )
+        tools.extend(
+            [
+                Tool(
+                    "guv_analyze",
+                    "Start a 3–10 frame trial (default 3) or full local analysis after user approval. Saves a new project for human review. Does not confirm statistics.",
+                    options,
+                    ("source", "request_id"),
+                    True,
+                ),
+                Tool(
+                    "guv_extend_trial",
+                    "Use a saved local trial to analyze the entire series after user approval. Original images must be under --inputs.",
+                    dict(**project, **scheduling),
+                    ("project", "request_id"),
+                    True,
+                ),
+                Tool(
+                    "guv_cancel",
+                    "Request safe cancellation of a submitted agent job. Check guv_job until the job stops.",
+                    job,
+                    ("job",),
+                    True,
+                ),
+            ]
+        )
+    return {tool.name: tool for tool in tools}
+
+
+def validate(scope, name, args):
+    tool = definitions(scope).get(name)
+    require(tool is not None, "未知或未授权的工具。")
+    require(type(args) is dict and not (args.keys() - tool.fields.keys()), "参数对象包含未知字段。")
+    require(not set(tool.required) - args.keys(), "缺少必要参数。")
+    for k, x in args.items():
+        spec = tool.fields[k]
+        kind = spec["type"]
+        msg = f"参数 {k} 不符合接口声明。"
+        if kind == "string":
+            require(
+                isinstance(x, str)
+                and spec["minLength"] <= len(x) <= spec["maxLength"]
+                and x.strip()
+                and x.isprintable(),
+                msg,
+            )
+            if "pattern" in spec:
+                require(re.fullmatch(spec["pattern"], x), msg)
+            if "enum" in spec:
+                require(x in spec["enum"], msg)
+        elif kind == "boolean":
+            require(type(x) is bool, msg)
+        else:
+            require(type(x) is int or (kind == "number" and type(x) is float and math.isfinite(x)), msg)
+            require(spec["minimum"] <= x <= spec["maximum"], msg)
+            if "multipleOf" in spec:
+                require(x % spec["multipleOf"] == 0, msg)
+    if name == "guv_analyze":
+        require(
+            args.get("membrane_in_px", 1.5) + args.get("membrane_out_px", 1.5) > 0,
+            "膜区内宽和外宽不能同时为零。",
+        )
+        require(not (args.get("mode") == "full" and "trial_frames" in args), "全跑不要指定 trial_frames。")
+        require(
+            not args.get("max_diameter") or args.get("min_diameter", 0) <= args["max_diameter"],
+            "最小直径不能大于最大直径。",
+        )
+    return tool
+
+
+def catalog(scope):
+    return dict(
+        api_version=API_VERSION,
+        app_version=__version__,
+        allow_run=scope.allow_run,
+        tools=[t.schema() for t in definitions(scope).values()],
+    )
+
+
+def call(scope, name, args):
+    try:
+        tool = validate(scope, name, args)
+        if name == "guv_inspect":
+            from guvstudio.agent.compute import inspect
+
+            data = inspect(scope, **args)
+        elif name == "guv_cancel":
+            data = jobs.cancel(scope, **args)
+        elif tool.write:
+            data = jobs.start(scope, name, args)
+        else:
+            function = {
+                "guv_projects": results.projects,
+                "guv_project": results.project,
+                "guv_track": results.observations,
+                "guv_frame": results.observations,
+                "guv_frames": results.observations,
+                "guv_tracks": results.tracks,
+                "guv_job": jobs.status,
+            }[name]
+            data = function(scope, **args)
+        return dict(ok=True, api_version=API_VERSION, app_version=__version__, result=data)
+    except RequestError as exc:
+        return dict(ok=False, api_version=API_VERSION, error={"code": "invalid_request", "message": str(exc)})
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        RuntimeError,
+        IndexError,
+        AttributeError,
+        OverflowError,
+    ):
+        return dict(
+            ok=False,
+            api_version=API_VERSION,
+            error={"code": "unavailable", "message": "无法读取或处理数据，请核对项目、原图和参数。"},
+        )

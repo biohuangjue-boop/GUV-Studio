@@ -1,0 +1,307 @@
+"""Exercise the agent through its public schema, protocol and actual background worker."""
+
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+from test_workflow import sample
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from guvstudio.agent import index, jobs
+from guvstudio.agent.access import RequestError, Scope, checked
+from guvstudio.agent.protocol import CLIENT, LIMIT, MODERN, VERSION, Session, decode, encode, serve
+from guvstudio.agent.tools import call, catalog
+from guvstudio.project.reader import StudyReader
+from guvstudio.project.study import read_study, write_study
+from guvstudio.review.apply import apply
+
+
+def message(method="tools/list", ident=1, **params):
+    return dict(jsonrpc="2.0", method=method, id=ident, params=params)
+
+
+def task(scope, name, **params):
+    result = call(scope, name, params)
+    if not result["ok"]:
+        raise AssertionError(result)
+    return result["result"]
+
+
+def done(scope, job, seconds=100):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        info = task(scope, "guv_job", job=job)
+        if info["status"] in jobs.FINISHED:
+            return info
+        time.sleep(0.12)
+    raise AssertionError(info)
+
+
+class ToolContracts(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.s = Scope(self.root / "projects")
+        self.write = Scope(self.root / "projects", self.root, True, 2)
+
+    def test_default_is_read_only(self):
+        readonly = {a["name"] for a in catalog(self.s)["tools"]}
+        write = {a["name"] for a in catalog(self.write)["tools"]}
+        self.assertEqual(write - readonly, {"guv_inspect", "guv_analyze", "guv_extend_trial", "guv_cancel"})
+        self.assertNotIn("guv_confirm", write)
+        self.assertFalse(call(self.s, "guv_analyze", {"source": "example.tif", "request_id": "no"})["ok"])
+        self.assertEqual(task(self.s, "guv_projects")["total"], 0)
+        self.assertFalse(self.s.projects.exists())
+        self.assertRaises(RequestError, Scope, self.root, None, True)
+
+    def test_refuse_mixed_absolute_traversal_or_link_paths(self):
+        for path in ("../file", "..\\file", "\\\\server\\a", "C:foo", "a/../b", "a:b", "/abc", "a./b", "../"):
+            self.assertRaises(RequestError, checked, self.root, path, optional=True)
+        with patch.object(Path, "is_junction", lambda p: p.name == "linked"):
+            self.assertRaises(RequestError, checked, self.root, "linked/test", optional=True)
+        self.assertFalse(call(self.s, "guv_track", dict(project="../data", field="a", track="1"))["ok"])
+
+    def test_schema_blocks_invalid_or_unsupported_jobs(self):
+        with patch.object(jobs.subprocess, "Popen", side_effect=AssertionError("job must not start")):
+            for extras in (
+                {"workers": 3},
+                {"workers": True},
+                {"workers": 0},
+                {"mode": "full", "trial_frames": 3},
+                {"trial_frames": 2},
+                {"trial_frames": 11},
+                {"source": "../x"},
+                {"shell": "cmd.exe"},
+                {"request_id": "..\\..."},
+                {"locator_channel": 0},
+                {"pixel_um": -1},
+                {"membrane_in_px": 0.3},
+                {"membrane_in_px": 0, "membrane_out_px": 0},
+                {"interior_gap_px": 20.5},
+                {"relink_level": 11},
+                {"max_diameter": 1, "min_diameter": 5},
+            ):
+                args = {"source": ".", "request_id": "sample", **extras}
+                self.assertFalse(call(self.write, "guv_analyze", args)["ok"], extras)
+        self.assertFalse(call(self.s, "guv_projects", {"limit": 10000})["ok"])
+        self.assertFalse(call(self.s, "guv_job", {"job": ".."})["ok"])
+        self.assertRaises(ValueError, decode, b'{"a":1,"a":2}')
+        self.assertRaises(ValueError, decode, b'{"a":NaN}')
+
+    def test_legacy_mcp_roundtrip_and_untrusted_notification(self):
+        session = Session(self.write)
+        self.assertIn("error", session.reply(message()))
+        hello = session.reply(message("initialize", protocolVersion="2025-11-25", capabilities={}))
+        self.assertEqual(hello["result"]["protocolVersion"], "2025-11-25")
+        self.assertIsNone(session.reply(dict(jsonrpc="2.0", method="notifications/initialized")))
+        self.assertEqual(len(session.reply(message())["result"]["tools"]), 11)
+        body = message("tools/call", name="guv_projects", arguments={})
+        self.assertTrue(session.reply(body)["result"]["structuredContent"]["ok"])
+        body["params"]["name"] = "guv_analyze"
+        body["params"]["arguments"] = {"request_id": "no", "source": "."}
+        del body["id"]
+        self.assertIsNone(session.reply(body))
+        self.assertFalse(self.s.projects.exists())
+
+    def test_stateless_mcp_and_bad_input_recovery(self):
+        new = {VERSION: MODERN, CLIENT: {}}
+        calls = [
+            message("server/discover", 1, _meta=new),
+            message("tools/call", 2, name="guv_projects", _meta=new),
+            message("tools/list", 3, _meta={**new, VERSION: "future"}),
+            message("tools/call", 4, name="guv_confirm", _meta=new),
+            message("tools/call", 5, name="guv_track", arguments={}, _meta=new),
+            message("ping", 6),
+        ]
+        stream = BytesIO(b"invalid\n" + b"0" * (LIMIT + 1) + b"\n" + b"".join(map(encode, calls)))
+        output = BytesIO()
+        self.assertEqual(serve(self.s, stream, output), 0)
+        rows = [json.loads(x) for x in output.getvalue().splitlines()]
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(rows[0]["error"]["code"], -32700)
+        self.assertIn(MODERN, rows[2]["result"]["supportedVersions"])
+        self.assertEqual(rows[3]["result"]["structuredContent"]["result"]["total"], 0)
+        self.assertEqual(rows[4]["error"]["code"], -32022)
+        self.assertEqual(rows[5]["error"]["code"], -32602)
+        self.assertTrue(rows[6]["result"]["isError"])
+        self.assertEqual(rows[7]["result"], {})
+
+    def test_utf8_offsets_cache_invalidation_and_readonly_profile(self):
+        # The object crosses a 4 MiB character block after a BOM, CRLF and wide characters.
+        path = self.root / "study.js"
+        fields = [dict(field="甲", size_range=[0, 0])]
+        item = ["甲_G01", 1, 2, 3, 2.7, None, "球" * (2**22), 0, "身份待定"]
+        obj = dict(fields=[dict(key="甲", frames=[dict(sourceFrame=8, minute=2, objects=[None, item])])])
+
+        def write():
+            body = json.dumps(obj, ensure_ascii=False)
+            path.write_bytes(("\ufeffwindow.GUV_STUDY=\r\n" + body + ";\r\n").encode("utf8"))
+
+        def read(level="standard"):
+            with index.indexed_study(path, fields, level) as (rows, observation):
+                frame = rows[0]
+                self.assertEqual(frame["summary"]["uncertain"], 1)
+                self.assertEqual(frame["summary"]["detected"], 1)
+                self.assertIsNone(observation(frame["spans"], "甲_G00"))
+                self.assertEqual(observation(frame["spans"], "甲_G01"), item)
+                return frame["summary"]["mean_diameter"]
+
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root / "cache")):
+            write()
+            self.assertEqual(read(), 2.7)
+            cached = index._cache_path(path)
+            self.assertLess(cached.stat().st_size, 4096)
+            with patch.object(index, "_build", side_effect=AssertionError("reparsed valid cache")):
+                self.assertEqual(read(), 2.7)
+            cached.write_bytes(b"bad")
+            self.assertEqual(read(), 2.7)
+            item[4], item[6] = 4.9, "改动"
+            write()
+            self.assertEqual(read(), 4.9)
+            with patch.object(index, "atomic_write", side_effect=PermissionError()):
+                self.assertEqual(read("strict"), 4.9)
+            with self.assertRaises(RequestError):
+                with index.indexed_study(path, fields, "standard"):
+                    path.write_bytes(b"modified")
+
+    def test_untrusted_tail_is_not_executed(self):
+        import io
+
+        stream = io.StringIO('window.GUV_STUDY={"fields":[]};malicious()')
+        self.assertRaises(ValueError, StudyReader(stream).read, lambda *_: None)
+
+
+class TestAgentWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        cls.env = patch.dict(os.environ, LOCALAPPDATA=str(base / "profile"), MPLCONFIGDIR=str(base / "mpl"))
+        cls.env.start()
+        cls.addClassCleanup(cls.env.stop)
+        inputs = base / "原图"
+        inputs.mkdir()
+        sample(inputs / "sample.ome.tif")
+        cls.api = Scope(base / "results", inputs, True, 2)
+        cls.options = dict(
+            request_id="test-001",
+            source="sample.ome.tif",
+            candidate_mode="free_outline",
+            detection_policy="quantity",
+            primary_channel=2,
+            locator_channel=1,
+            clear_only=False,
+            stability="off",
+            relink_level=8,
+            membrane_in_px=2.5,
+            membrane_out_px=1,
+            interior_gap_px=3,
+        )
+        cls.started = task(cls.api, "guv_analyze", **cls.options)
+        cls.trial = done(cls.api, cls.started["job"])
+        if cls.trial["status"] != "succeeded":
+            raise AssertionError(cls.trial)
+        cls.req = dict(project=cls.trial["project"], request_id="extend-001")
+        cls.extend = task(cls.api, "guv_extend_trial", **cls.req)
+        cls.full = done(cls.api, cls.extend["job"])
+        if cls.full["status"] != "succeeded":
+            raise AssertionError(cls.full)
+        cls.name = cls.full["project"]
+        cls.p = cls.api.projects / cls.name
+        cls.f = task(cls.api, "guv_project", project=cls.name)["field_page"]["items"][0]["field"]
+
+    def test_scoped_readonly_projects(self):
+        limited = Scope(self.api.projects, only_projects=(self.name, self.name))
+        self.assertEqual([i["project"] for i in task(limited, "guv_projects")["items"]], [self.name])
+        self.assertFalse(call(limited, "guv_project", {"project": self.trial["project"]})["ok"])
+        self.assertFalse(call(limited, "guv_job", {"job": self.started["job"]})["ok"])
+        self.assertEqual(task(limited, "guv_frames", project=self.name)["total"], 7)
+        self.assertRaises(RequestError, Scope, self.api.projects, self.api.inputs, True, 1, (self.name,))
+        self.assertRaises(RequestError, Scope, self.api.projects, only_projects=("../",))
+
+    def test_read_saved_fields_and_replay(self):
+        self.assertEqual(self.trial["frames"], 3)
+        self.assertEqual(self.full["frames"], 7)
+        self.assertFalse((self.p / "正式统计").exists())
+        self.assertEqual(task(self.api, "guv_projects", stage="review")["total"], 1)
+        self.assertEqual(task(self.api, "guv_analyze", **self.options)["job"], self.started["job"])
+        self.assertTrue(task(self.api, "guv_extend_trial", **self.req)["reused"])
+        self.assertFalse(call(self.api, "guv_analyze", dict(self.options, trial_frames=5))["ok"])
+        meta = task(self.api, "guv_project", project=self.name)
+        self.assertEqual(meta["field_page"]["items"][0]["locator"], 1)
+        self.assertEqual(meta["parameters"]["regionWidths"], [2.5, 1, 3])
+        self.assertEqual(meta["parameters"]["relink"]["max_gap"], 3)
+        self.assertEqual(meta["parameters"]["stability"], "off")
+        self.assertEqual(task(self.api, "guv_inspect", source="sample.ome.tif")["frames_first_field"], 7)
+        with patch.object(Scope, "source", side_effect=AssertionError("retry reopened the raw input")):
+            self.assertTrue(task(self.api, "guv_analyze", **self.options)["reused"])
+        self.assertEqual(meta["parameters"]["strategy"]["candidate_mode"], "free_outline")
+        self.assertNotIn(str(self.api.inputs), json.dumps(meta, ensure_ascii=False))
+        self.assertFalse(
+            call(self.api, "guv_extend_trial", dict(project=self.name, request_id="invalid"))["ok"]
+        )
+
+    def test_timeseries_channel_numbers_and_formal_scope(self):
+        fields = dict(project=self.name, field=self.f)
+        frames = task(self.api, "guv_frames", **fields, limit=3)
+        self.assertEqual((frames["total"], frames["next_offset"]), (7, 3))
+        self.assertIsNone(frames["items"][0]["selected_count"])
+        all_tracks = task(self.api, "guv_tracks", **fields, min_frames=7)
+        tid = all_tracks["items"][0]["track"]
+        series = task(self.api, "guv_track", **fields, track=tid)
+        self.assertEqual(series["total"], 7)
+        tail = task(self.api, "guv_track", **fields, track=tid, offset=5, limit=2)
+        self.assertEqual(tail["items"], series["items"][5:])
+        self.assertEqual(task(self.api, "guv_track", **fields, track=tid, offset=100)["items"], [])
+        self.assertFalse(call(self.api, "guv_track", dict(**fields, track="absent"))["ok"])
+        raw = series["items"][0]["measurement"]
+        self.assertEqual(sorted(v["channel"] for v in raw["signals"]), [1, 2])
+        self.assertEqual(series["items"][0]["size_unit"], "µm")
+        self.assertIsNone(raw["selected"])
+        self.assertTrue(all("interior" in v and "membrane" in v for v in raw["signals"]))
+        same = next(o for o in task(self.api, "guv_frame", **fields, frame=1)["items"] if o["track"] == tid)
+        self.assertEqual(raw["signals"], same["signals"])
+        formal = apply(self.p, dict(action="confirm", excludedIds={self.f: [tid]}))
+        rows = task(self.api, "guv_track", project=formal.name, field=self.f, track=tid)["items"]
+        self.assertTrue(all(r["measurement"]["selected"] is False for r in rows))
+        self.assertTrue(task(self.api, "guv_frames", project=formal.name)["confirmed"])
+
+    def test_missing_frame_is_null_with_original_time(self):
+        import shutil
+
+        folder = tempfile.TemporaryDirectory(dir=self.api.projects)
+        self.addCleanup(folder.cleanup)
+        replacement = Path(folder.name)
+        shutil.copytree(self.p, replacement, dirs_exist_ok=True)
+        body = replacement / "data/study.js"
+        study = read_study(body)
+        frames = study["fields"][0]["frames"]
+        tid = frames[1]["objects"].pop(0)[0]
+        write_study(body, study, lambda: None)
+        records = task(self.api, "guv_track", project=replacement.name, field=self.f, track=tid)["items"]
+        self.assertEqual(records[1]["frame"], 2)
+        self.assertFalse(records[1]["observed"])
+        self.assertIsNone(records[1]["measurement"])
+        self.assertEqual(len(records), 7)
+
+    def test_cancel_and_scope(self):
+        job = task(self.api, "guv_analyze", **dict(self.options, request_id="cancel-test", mode="full"))
+        task(self.api, "guv_cancel", job=job["job"])
+        self.assertEqual(done(self.api, job["job"])["status"], "cancelled")
+        different = self.api.projects / "other"
+        different.mkdir()
+        limited = Scope(self.api.projects, different, True, 2)
+        req = task(limited, "guv_extend_trial", **dict(self.req, request_id="restricted"))
+        result = done(limited, req["job"])
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn(str(self.api.inputs), result["message"])
+        self.assertFalse(list(self.api.projects.glob("*.running")))

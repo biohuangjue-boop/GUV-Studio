@@ -1,4 +1,4 @@
-# GUV Studio 1.52.0
+# GUV Studio 1.53.0
 
 Windows x64 · Python 3.13 · Tk / HTML
 
@@ -18,11 +18,16 @@ Windows x64 · Python 3.13 · Tk / HTML
 
 | 需要做什么 | 从哪里开始 |
 | --- | --- |
+| 接入本地 Agent 或脚本 | [JSON 命令行与 MCP](docs/Agent接口.md) |
 | 查按钮、查输出文件 | [使用指南](viewer/阅读说明.md) |
 | 确认测量口径 | [分析方法](viewer/分析方法.md) |
 | 查看变化与复查版本 | [版本记录](CHANGELOG.md) · [提交和发布](CONTRIBUTING.md) |
 | 维护代码 | [架构和计算范围](docs/需求与架构.md) · [迁移对照](docs/模块迁移.md) |
 | 本地开发、检查或发布 | [Windows 构建说明](docs/从源码构建.md) |
+
+## 自动查询和计算
+
+`GUV Agent.exe` 与桌面版共用计算流程。在完整解压的目录运行 `& '.\GUV Agent.exe' tools` 查看可用工具。添加 `mcp` 子命令可通过标准输入输出接入 Agent。默认可读取本机项目。用 `--only-project` 可以只开放指定的实验。只有提供输入目录并显式启用 `--allow-run` 才允许试跑和全跑。Agent 不代替实验者确认统计。
 
 ## 对开发者
 
