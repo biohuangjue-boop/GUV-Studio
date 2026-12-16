@@ -1,0 +1,213 @@
+"""Verify the Windows installer, an optional in-place upgrade and a portable copy.
+
+The test installs only to a newly created scratch directory. It never registers
+a system-wide application or starts a desktop window.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from zipfile import ZipFile
+
+import numpy as np
+import tifffile
+from verify_project import check, validate
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from package_setup import ENTRY, check_distribution, digest, members, release_version, verify_installer
+
+
+def call(args, work, *, timeout=240):
+    env = dict(os.environ)
+    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+        env.pop(name, None)
+    env.update(LOCALAPPDATA=str(work / "profile"), MPLCONFIGDIR=str(work / "mpl"))
+    return subprocess.run(
+        [str(x) for x in args],
+        env=env,
+        cwd=work,
+        timeout=timeout,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        capture_output=True,
+    )
+
+
+def batch(executable, work, name, payload, *, timeout=240):
+    t0 = time.monotonic()
+    spec, report = work / (name + ".input.json"), work / (name + ".status.json")
+    check(not spec.exists() and not report.exists(), f"Duplicate job {name}")
+    spec.write_text(json.dumps(dict(payload, report=str(report)), ensure_ascii=False), "utf8")
+    job = call([executable, "--batch", spec], work, timeout=timeout)
+    if not report.is_file():
+        raise RuntimeError(f"No result for {name}, return code {job.returncode}: {job.stderr[-300:]!r}")
+    result = json.loads(report.read_text("utf-8-sig"))
+    check(job.returncode == 0 and result.get("ok"), str(result))
+    path = Path(result["output"]).resolve()
+    check(path.is_relative_to(work) and path.is_dir(), f"Job wrote outside test directory: {path}")
+    print(f"{name} · {time.monotonic() - t0:.2f} s · {path.name}", flush=True)
+    return path
+
+
+def verify(release, work, previous=None):
+    version = release_version()
+    stem = "GUVStudio-" + version
+    new = release / (stem + "-Setup-x64.exe")
+    zipped = release / (stem + "-Portable-x64.zip")
+    names = {}
+    for line in (release / (stem + "-SHA256.txt")).read_text("ascii").splitlines():
+        value, name = line.split("  ", 1)
+        check(Path(name).name == name and name not in names, "Invalid checksum entry")
+        names[name] = value
+        check(digest(release / name) == value, "Checksum mismatch: " + name)
+    alias = "GUVStudio-Setup-x64.exe"
+    check(
+        set(names) == {new.name, zipped.name, alias} and names[alias] == names[new.name], "Unexpected release"
+    )
+    verify_installer(new)
+    portable = work / "便携版"
+    with ZipFile(zipped) as archive:
+        check(
+            archive.testzip() is None
+            and all((portable / n).resolve().is_relative_to(portable) for n in archive.namelist()),
+            "Invalid portable archive",
+        )
+        archive.extractall(portable)
+    check_distribution(portable)
+    verify_installer(new, portable)
+    # Verify both a new installation or upgrade and a rejection of unrelated directories.
+    other = work / "未注册的目录"
+    (other / "app").mkdir(parents=True)
+    sentinel = other / "app" / "keep.txt"
+    sentinel.write_bytes(b"preserve")
+    refusal = call([new, "--quiet", "--target", other, "--report", work / "refused.txt"], work)
+    check(
+        refusal.returncode and sentinel.read_bytes() == b"preserve" and not (other / "app" / ENTRY).exists(),
+        "Unrelated app directory was modified",
+    )
+    install = work / "独立安装"
+    install.mkdir()
+    keep = install / "keep.txt"
+    keep.write_bytes(b"outside-the-application")
+    for i, exe in enumerate(([previous] if previous else []) + [new]):
+        report = work / f"install-{i}.txt"
+        command = call([exe, "--quiet", "--target", install, "--report", report], work)
+        check(
+            command.returncode == 0
+            and report.read_text("utf-8-sig") == "OK"
+            and (install / "app" / ENTRY).is_file(),
+            f"Installer failed {exe.name} with {command.returncode}",
+        )
+        check(
+            keep.read_bytes() == b"outside-the-application"
+            and not [p for p in install.glob(".guv-*") if p.name != ".guv-studio-install"],
+            "Upgrade cleanup failed",
+        )
+        print("Installed", (install / ".guv-studio-install").read_text("utf-8-sig"), flush=True)
+    check(
+        (install / ".guv-studio-install").read_text("utf-8-sig").strip() == "GUVStudio " + version,
+        "Wrong version",
+    )
+    copies = members(install / "app")
+    expected = members(portable)
+    check(
+        copies.keys() == expected.keys() and all(digest(p) == digest(copies[k]) for k, p in expected.items()),
+        "Installed files differ from portable",
+    )
+    # This exercises the actual frozen worker entry point and TIFF decoder.
+    microscopy = work / "样例.ome.tif"
+    y, x = np.indices((204, 300))
+    images = np.full((5, 2, 204, 300), 100, np.uint16)
+    for t, (rim, inside) in enumerate(images):
+        for xc, yc, radius in [(60, 70, 28), (165, 89, 25), (245, 136, 33)]:
+            dist = np.hypot(x - xc - t // 2, y - yc)
+            rim += np.rint(3900 * np.exp(-0.5 * ((dist - radius) / 1.4) ** 2)).astype(np.uint16)
+            inside[dist < radius - 3] = 3000 - 500 * t
+    tifffile.imwrite(
+        microscopy,
+        images,
+        metadata={"axes": "TCYX", "Channel": {"Name": ["At647", "EGFP"]}},
+        photometric="minisblack",
+        ome=True,
+        compression="lzw",
+    )
+    source = dict(path=str(microscopy), egfp=1, membrane=0, locator_channel=0, z=0, pixel_um=0.2)
+    strategy = dict(candidate_mode="free_outline", detection_policy="quantity")
+    ranges = {"µm": [0, 0]}
+    trial = batch(
+        install / "app" / ENTRY,
+        work,
+        "trial",
+        dict(
+            task="simple_smart",
+            sources=[source],
+            destination=str(work / "results"),
+            workers=2,
+            trial_frames=3,
+            strategy=strategy,
+            ranges=ranges,
+            clear_only=False,
+        ),
+    )
+    check(validate(trial)["totals"]["frames"] == 3, "Preview length")
+    full = batch(
+        portable / ENTRY,
+        work,
+        "full",
+        dict(
+            task="simple_apply",
+            project=str(trial),
+            settings=dict(
+                action="full",
+                ranges=ranges,
+                clearOnly=False,
+                trackingFit="recommended",
+                trialFrames=None,
+                workers=2,
+            ),
+        ),
+    )
+    check(validate(full)["totals"]["frames"] == 5, "Full project length")
+    same = batch(
+        install / "app" / ENTRY,
+        work,
+        "reuse",
+        dict(
+            task="simple_apply",
+            project=str(full),
+            settings=dict(
+                action="full",
+                ranges=ranges,
+                clearOnly=False,
+                trackingFit="recommended",
+                trialFrames=None,
+                workers=2,
+            ),
+        ),
+    )
+    check(same == full, "Duplicate unchanged project created")
+    formal = batch(install / "app" / ENTRY, work, "confirm", dict(task="simple_confirm", project=str(full)))
+    audit = validate(formal)
+    check(audit["totals"]["selected"] > 0 and not (full / "正式统计").exists(), "Unexpected confirmation")
+    check((formal / "review_data.js").is_file(), "Missing review script")
+    print("Verified installed and portable copies", len(copies), "files", audit, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("release", type=Path)
+    parser.add_argument("--previous", type=Path, help="Earlier compatible installer")
+    parser.add_argument("--keep-in", type=Path, help="New test directory. Do not remove on success.")
+    options = parser.parse_args()
+    earlier = options.previous.resolve() if options.previous else None
+    if options.keep_in:
+        folder = options.keep_in.resolve()
+        folder.mkdir(parents=True, exist_ok=False)
+        verify(options.release.resolve(), folder, earlier)
+    else:
+        with tempfile.TemporaryDirectory(prefix="guv-release-") as scratch:
+            verify(options.release.resolve(), Path(scratch).resolve(), earlier)

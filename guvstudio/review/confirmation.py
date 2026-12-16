@@ -1,0 +1,317 @@
+"""Publish a self-contained confirmed copy from saved per-object observations."""
+
+import hashlib
+import json
+import shutil
+
+from guvstudio.pipeline.smart import write_landing
+from guvstudio.project.files import copy_for_review
+from guvstudio.project.staging import staged_directory
+from guvstudio.project.study import write_study
+from guvstudio.reporting import size_events
+from guvstudio.reporting.statistics import (
+    FILES,
+    FRAME_COUNTS,
+    inclusions_in_window,
+    normalize_exclusions,
+    normalize_inclusions,
+    write_results,
+)
+from guvstudio.reporting.tables import write_open_tables
+from guvstudio.review.settings import review_filters
+from guvstudio.selection.best_tracks import AUDIT_NAME
+from guvstudio.selection.clear_rules import saved as saved_clarity
+from guvstudio.selection.cohort import normalize as normalize_cohort
+from guvstudio.selection.observation_filter import normalize as normalize_frames
+from guvstudio.selection.postselection import load_project
+from guvstudio.selection.track_control import saved_stability
+
+
+def _report_complete(
+    root, study_id, excluded=None, included=None, *, require_group=False, events=None, masks=None
+):
+    directory = root / "正式统计"
+    try:
+        report = json.loads((directory / "统计设置.json").read_text("utf-8-sig"))
+        names = ["index.html", *FILES.values()]
+        names.extend(report.get("selectedReferenceCsv", []))
+        if report.get("excludedObservations", {}) != (masks or {}):
+            return False
+        if report.get("observationCountVersion"):
+            names.append(FRAME_COUNTS)
+        if require_group:
+            if report.get("eventDetection") != events:
+                return False
+            if events:
+                names.append(size_events.FILE)
+            if report.get("groupSummaryVersion") != (2 if report.get("regionFluorescence") else 1):
+                return False
+            names.extend(("入选组逐帧汇总.csv", "入选组趋势.html"))
+        if report.get("topN") is not None:
+            names.append(AUDIT_NAME)
+        figures = report.get("figures")
+        if report.get("study") != study_id or not isinstance(figures, list) or not figures:
+            return False
+        if report.get("excludedIds", {}) != (excluded or {}):
+            return False
+        if report.get("includedIds", {}) != (included or {}):
+            return False
+        for name in [*names, *figures]:
+            path = (directory / name).resolve()
+            if not path.is_relative_to(directory.resolve()) or not path.is_file() or not path.stat().st_size:
+                return False
+        return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _matches(root, source, excluded, included, events, selection, masks):
+    if not root.is_dir():
+        return False
+    try:
+        study = load_project(root).study
+        config = study.get("simpleAnalysis") or {}
+        return (
+            study.get("study") == source["study"]
+            and _complete_acquisition(study)
+            and config.get("stage") == "confirmed"
+            and config.get("confirmedFrom") == source
+            and config.get("groupSummaryVersion") == _group_version(study)
+            and config.get("excludedIds", {}) == excluded
+            and config.get("excludedObservations", {}) == masks
+            and config.get("reviewSelection") == selection
+            and config.get("includedIds", {}) == included
+            and config.get("eventDetection") == events
+            and _report_complete(
+                root, source["study"], excluded, included, require_group=True, events=events, masks=masks
+            )
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def _group_version(study):
+    return 2 if any(f.get("regionFluorescence") for f in study["fields"]) else 1
+
+
+def _complete_acquisition(study):
+    full = study.get("fullProject") or {}
+    return not study.get("previewOnly") and full.get("allFrames") is True and full.get("allScenes") is True
+
+
+def confirm(
+    project,
+    progress,
+    check,
+    *,
+    excluded_ids=None,
+    included_ids=None,
+    excluded_observations=None,
+    event_detection=None,
+    selection=None,
+):
+    events = size_events.settings(event_detection)
+    study = dict(
+        project.study,
+        simpleAnalysis=dict(project.study["simpleAnalysis"]),
+        smartAnalysis=dict(project.study["smartAnalysis"]),
+    )
+    opts = study["simpleAnalysis"]
+    if study.get("previewOnly") or opts.get("stage") == "trial":
+        raise ValueError("试跑只包含部分帧。请先运行全段，再从完整复核页确认统计。")
+    state = opts.get("stage")
+    if state not in (None, "review", "confirmed"):
+        raise ValueError("无法识别此项目的复核阶段")
+    original_cohort = normalize_cohort(opts.get("cohort"), study["fields"])
+    old_links = opts.get("relink")
+    if selection is not None:
+        selection = review_filters(selection)
+        chosen = normalize_cohort(selection["cohort"], study["fields"])
+        if "forward" in (chosen["mode"], original_cohort["mode"]) and chosen != original_cohort:
+            raise ValueError("重新从原图建号需要在高级设置中应用。")
+        if "relink" in selection and selection["relink"] != old_links:
+            from guvstudio.review.plan import same_associations
+
+            links = selection["relink"]
+            for field in study["fields"]:
+                check()
+                if not same_associations(field, old_links, links):
+                    raise ValueError("接回结果或补测范围有变化，请先更新涉及的视野。")
+            opts["relink"] = links
+        smart = study["smartAnalysis"]
+        if any(f["spatialUnit"] not in selection["ranges"] for f in study["fields"]):
+            raise ValueError("请为每种图像单位指定直径范围。")
+        opts.setdefault("detectorRanges", smart["ranges"])
+        opts.update(
+            cohort=chosen,
+            topN=selection["topN"],
+            stability=selection["stability"],
+            clearStrictness=selection["clearStrictness"],
+        )
+        smart.update(
+            ranges=selection["ranges"],
+            clearOnly=selection["clearOnly"],
+            clearStrictness=selection["clearStrictness"],
+        )
+        study["fields"] = [dict(f, smartSizeRange=smart["ranges"][f["spatialUnit"]]) for f in study["fields"]]
+        selection = dict(selection, cohort=chosen)
+    previous_masks = opts.get("excludedObservations", {})
+    masks = normalize_frames(
+        previous_masks if excluded_observations is None else excluded_observations, study["fields"]
+    )
+    saved = normalize_exclusions(opts.get("excludedIds", {}), study["fields"])
+    excluded = saved if excluded_ids is None else normalize_exclusions(excluded_ids, study["fields"])
+    cohort = normalize_cohort(opts.get("cohort"), study["fields"])
+    prior = normalize_inclusions(opts.get("includedIds", {}), study["fields"], original_cohort, saved)
+    requested = prior if included_ids is None else included_ids
+    if selection and cohort != original_cohort:
+        included = inclusions_in_window(requested, study["fields"], cohort, excluded)
+    else:
+        included = normalize_inclusions(requested, study["fields"], cohort, excluded)
+    if (
+        selection is None
+        and state in (None, "confirmed")
+        and opts.get("groupSummaryVersion") == _group_version(study)
+        and saved == excluded
+        and prior == included
+        and masks == previous_masks
+        and opts.get("eventDetection") == events
+        and _report_complete(
+            project.root, study["study"], saved, prior, require_group=True, events=events, masks=masks
+        )
+    ):
+        return project.root
+    if not _complete_acquisition(study):
+        raise ValueError("请先完成全部帧和视野的分析，再从全段复核页确认。")
+    if state == "confirmed":
+        if not _report_complete(project.root, study["study"], saved, prior, masks=previous_masks):
+            raise ValueError("此确认副本的统计文件不完整，请从原全段草稿重新确认。")
+    source_path = project.root / "data/study.js"
+    with source_path.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    source = dict(study=study["study"], sha256=digest)
+    name = project.root.name
+    if state == "confirmed" and "_已确认" in name:
+        name = name.rsplit("_已确认", 1)[0]
+    suffix = ""
+    if masks or excluded or included or state == "confirmed" or events or selection:
+        identity = [digest, excluded, included, _group_version(study)]
+        if masks:
+            identity.append({"excludedObservations": masks})
+        if selection:
+            identity.append(selection)
+        if events:
+            identity.append(events)
+        signature = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf8")
+        suffix = "_" + hashlib.sha256(signature).hexdigest()[:12]
+    final = project.root.with_name(name + "_已确认" + suffix)
+    if final.exists():
+        if _matches(final, source, excluded, included, events, selection, masks):
+            return final
+        final = final.with_name(final.name + "_" + digest[:12])
+    if final.exists():
+        if _matches(final, source, excluded, included, events, selection, masks):
+            return final
+        raise FileExistsError(
+            "确认目录已存在且内容与本草稿不符，原目录已保留。请将草稿复制到其他位置后确认。"
+        )
+
+    def equivalent(path):
+        return _matches(path, source, excluded, included, events, selection, masks)
+
+    with staged_directory(final, check, accept_existing=equivalent) as stage:
+        progress(0, 1, "正在保存本次确认的完整项目副本")
+        copy_for_review(project, stage, check)
+        opts.update(
+            version=max(3, opts.get("version", 0)),
+            stage="confirmed",
+            confirmedFrom=source,
+            excludedIds=excluded,
+            includedIds=included,
+            excludedObservations=masks,
+            groupSummaryVersion=_group_version(study),
+        )
+        if selection:
+            opts["reviewSelection"] = selection
+        else:
+            opts.pop("reviewSelection", None)
+        if events:
+            opts["eventDetection"] = events
+        else:
+            opts.pop("eventDetection", None)
+        smart = study["smartAnalysis"]
+        opts["stability"] = saved_stability(study)
+        opts["clearStrictness"] = smart["clearStrictness"] = saved_clarity(study)
+        smart["awaitingConfirmation"] = False
+        if selection:
+            from guvstudio.reporting.smart_report import write_track_summary
+
+            write_track_summary(stage, study, check)
+            if opts.get("relink") != old_links:
+                from copy import deepcopy
+
+                from guvstudio.review.reuse import update_links
+                from guvstudio.selection.relink_settings import write_audit
+
+                for field in study["fields"]:
+                    for name in ("relinkAudit", "simpleFits"):
+                        if name in field:
+                            field[name] = deepcopy(field[name])
+                    update_links(field, opts["relink"])
+                write_audit(stage, study["fields"], opts["relink"])
+        write_study(stage / "data/study.js", study, check)
+        from guvstudio.project.manifest import read_manifest, write_manifest
+
+        config = read_manifest(stage)
+        if selection:
+            for row, field in zip(config.get("cohorts", []), study["fields"]):
+                row["requested_size_range"] = field["smartSizeRange"]
+            if "shape_quality" in config:
+                config["shape_quality"].update(
+                    strict_initial_export=smart["clearOnly"], clearStrictness=smart["clearStrictness"]
+                )
+        write_manifest(stage, study, config)
+        log_path = stage / "智能分析记录.json"
+        if log_path.is_file():
+            log = json.loads(log_path.read_text("utf-8-sig"))
+            log.update(
+                stage="confirmed",
+                awaitingConfirmation=False,
+                confirmedFrom=source,
+                clearStrictness=smart["clearStrictness"],
+                stability=opts["stability"],
+                excludedIds=excluded,
+                includedIds=included,
+                excludedObservations=masks,
+                groupSummaryVersion=_group_version(study),
+            )
+            if selection:
+                log.update(selection, cohort=cohort)
+                if "relink" in selection:
+                    from guvstudio.selection.track_control import relink_level
+
+                    log["trackingStrength"] = relink_level(opts["relink"])
+            if events:
+                log["eventDetection"] = events
+            else:
+                log.pop("eventDetection", None)
+            log_path.write_text(json.dumps(log, ensure_ascii=False, indent=2, allow_nan=False), "utf8")
+        write_open_tables(stage, study["fields"])
+        progress(0, 1, "正在准备正式统计表")
+        write_results(
+            stage,
+            stage / "正式统计",
+            clear_only=smart["clearOnly"],
+            study=study,
+            progress=progress,
+            cancel=check,
+            prior_exclusions=excluded if selection else saved,
+            prior_inclusions=included if selection else prior,
+        )
+        if opts.get("topN") is not None:
+            shutil.copy2(stage / "正式统计" / AUDIT_NAME, stage / "results" / AUDIT_NAME)
+        elif selection:
+            (stage / "results" / AUDIT_NAME).unlink(missing_ok=True)
+        write_landing(stage, "confirmed")
+        progress(0, 1, "正在保存已确认的统计结果")
+    return final

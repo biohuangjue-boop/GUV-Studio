@@ -1,0 +1,183 @@
+"use strict";
+window.GUVReliable=(()=>{
+  const valid=n=>Number.isInteger(n)&&n>=1&&n<=500;
+  const value=n=>valid(n)?n:null;
+  const positive=v=>Number.isFinite(v)&&v>0;
+  const fraction=v=>Number.isFinite(v)&&v>=0&&v<=1;
+  const rounded=(num,den)=>den>0?Math.floor((2*num+den)/(2*den)):0;
+  const perMille=(n,d)=>rounded(1000*n,d);
+  const sizeOK=(o,[lo,hi])=>positive(o[23])&&(!lo||o[23]>=lo)&&(!hi||o[23]<=hi);
+  const measured=(o,circle)=>circle?o[14]?.startsWith("原图")&&positive(o[4])&&positive(o[11]):positive(o[20])&&positive(o[19]);
+  const qualityNames={overlap:"重叠",weak_edge:"弱边界",open_arc:"边界开口",nonround:"非圆形",irregular_outline:"轮廓不规则"};
+  function evidence(o,id,onlyClear,level="standard"){
+    if(id<=0)return "跨帧身份待定";
+    if(!Number.isFinite(o[1])||!Number.isFinite(o[2])||!positive(o[23]))return "缺少有效圆心或检测直径";
+    const q=o[24];
+    if(!q||typeof q.keep!=="boolean"||!Array.isArray(q.reasons)||!fraction(q.edgeCoverage)||!fraction(q.gapFraction))return "缺少形态或边缘证据";
+    const decision=onlyClear&&level!=="standard"?GUVStrict.evaluate(q,level):q;
+    if(!(decision.keep&&decision.reasons.length===0)&&
+       (onlyClear||decision.keep||!decision.reasons.length||decision.reasons.some(r=>r!=="nonround"&&r!=="irregular_outline")))
+      return decision.reasons.map(r=>qualityNames[r]||r).join("、")||"未通过清晰单球筛选";
+    if(q.edgeCoverage<.65)return "边缘覆盖率低于 65%";
+    if(q.gapFraction>.25)return "边界缺口比例超过 25%";
+    return "";
+  }
+  function idsFrom(field){
+    const identity=new Map((field.openIdentity||[]).map(r=>[r.id,r]));
+    return field.frames.map(fr=>fr.objects.map(o=>{
+      const entry=identity.get(o[0]),n=entry?.number??Number(o[0].split("_G").at(-1));
+      return n*(o[8]==="身份待定"||entry?.provisional?-1:1);
+    }));
+  }
+  const motionCache=new WeakMap();
+  function motion(field,ids){
+    if(motionCache.has(ids))return motionCache.get(ids);
+    const out=new WeakSet(),frames=field.frames,scale=field.pixelScale||(field.spatialUnit==="px"?1:null);
+    const pos=frames.map((fr,t)=>{
+      const m=new Map();fr.objects.forEach((o,i)=>{if(!evidence(o,ids[t][i],false))m.set(ids[t][i],o);});return m;
+    });
+    function median(nums){nums.sort((a,b)=>a-b);const i=Math.floor(nums.length/2);return nums.length%2?nums[i]:(nums[i-1]+nums[i])/2;}
+    const drift=pos.map((cur,t)=>{
+      if(t===0||frames[t].sourceFrame!==frames[t-1].sourceFrame+1)return null;
+      const dx=[],dy=[];for(const [id,o] of cur){const prev=pos[t-1].get(id);if(prev){dx.push(o[1]-prev[1]);dy.push(o[2]-prev[2]);}}
+      return dx.length<5?null:[median(dx),median(dy)];
+    });
+    if(positive(scale))for(let t=1;t<frames.length-1;t++){
+      const d1=drift[t],d2=drift[t+1];if(!d1||!d2)continue;
+      for(const [id,o] of pos[t]){
+        const a=pos[t-1].get(id),b=pos[t+1].get(id);if(!a||!b)continue;
+        const x1=o[1]-a[1]-d1[0],y1=o[2]-a[2]-d1[1],x2=b[1]-o[1]-d2[0],y2=b[2]-o[2]-d2[1];
+        const step=Math.min(Math.hypot(x1,y1),Math.hypot(x2,y2)),limit=Math.max(3,.8*Math.min(a[23],o[23],b[23])/scale);
+        if(step>limit&&Math.hypot(x1+x2,y1+y2)<=.5*step)out.add(o);
+      }
+    }
+    motionCache.set(ids,out);return out;
+  }
+  function rank(field,ids,range,clear,reference,n,level="standard",screen=null){
+    if(!valid(n))return null;
+    const frames=field.frames,totalFrames=frames.length,minimumFrames=Math.max(2,Math.ceil(totalFrames/2));
+    const rt=reference===null?-1:frames.findIndex(f=>f.sourceFrame===reference);
+    const pending=reference!==null&&rt<0,anchor=reference===null?null:new Set(),referenceIds=rt<0?null:new Set(ids[rt].map(Math.abs));
+    const suspect=motion(field,ids),why=(o,id)=>screen?.reason(o)||evidence(o,id,clear,level)||(suspect.has(o)?"漂移校正后出现急剧折返":"");
+    if(rt>=0)frames[rt].objects.forEach((o,i)=>{const id=ids[rt][i];if(!why(o,id)&&sizeOK(o,range))anchor.add(id);});
+    const records=new Map(),signedIds=new WeakMap(),good=frames.map(()=>[]),kept=frames.map(()=>new Set());
+    function rowReason(o,id){
+      if(pending)return "对照帧未载入";
+      if(anchor&&!anchor.has(Math.abs(id)))return "未在对照帧通过入组条件";
+      return why(o,id)||(reference===null&&!sizeOK(o,range)?"检测直径超出范围":"");
+    }
+    for(let t=0;t<totalFrames;t++){
+      const fr=frames[t];
+      fr.objects.forEach((o,i)=>{
+        const signed=ids[t][i],id=Math.abs(signed);
+        signedIds.set(o,signed);
+        if(!records.has(id))records.set(id,{id,seenFrames:0,goodFrames:0,longestRun:0,adjacentPairs:0,measuredFrames:0,edgePermille:0,
+          rank:null,selected:false,eligible:false,reason:"",last:null,run:0,edges:0,gaps:0,positive:0,supported:0,first:fr.sourceFrame,firstGood:null,motionOutliers:0});
+        const r=records.get(id);r.seenFrames++;
+        r.positive+=Number(signed>0);r.motionOutliers+=Number(suspect.has(o));if(why(o,signed))return;
+        r.supported++;if(reference===null&&!sizeOK(o,range))return;
+        const neighbor=r.last!==null&&fr.sourceFrame===r.last+1;
+        r.run=neighbor?r.run+1:1;r.longestRun=Math.max(r.longestRun,r.run);r.adjacentPairs+=Number(neighbor);
+        r.last=fr.sourceFrame;r.firstGood??=fr.sourceFrame;r.goodFrames++;r.edges+=Math.floor(o[24].edgeCoverage*1000+.5);r.gaps+=Math.floor(o[24].gapFraction*1000+.5);
+        if(measured(o,field.circleSize))r.measuredFrames++;
+        good[t].push([id,i]);
+      });
+    }
+    for(const r of records.values()){
+      r.edgePermille=rounded(r.edges,r.goodFrames);r.gapPermille=rounded(r.gaps,r.goodFrames);
+      r.identityScore=rounded(50*perMille(r.goodFrames,totalFrames)+30*perMille(r.adjacentPairs,totalFrames-1)+20*perMille(r.longestRun,totalFrames),100);
+      r.boundaryScore=r.goodFrames?rounded(60*r.edgePermille+20*(1000-r.gapPermille)+20*perMille(r.measuredFrames,r.goodFrames),100):0;
+      r.score=rounded(60*r.identityScore+40*r.boundaryScore,100);
+      r.eligible=(!anchor||anchor.has(r.id))&&r.goodFrames>=minimumFrames&&r.adjacentPairs>0;
+      r.reason=pending?"missing_reference":anchor&&!referenceIds.has(r.id)?"no_reference":anchor&&!anchor.has(r.id)?"reference_rejected":
+        !r.positive?"provisional":!r.supported?"no_supported":!r.goodFrames?"outside_size":
+        r.goodFrames<minimumFrames?(totalFrames===1?"single_frame":"short"):!r.adjacentPairs?"no_adjacent":"";
+    }
+    const rows=[...records.values()].sort((a,b)=>Number(b.eligible)-Number(a.eligible)||(a.eligible?
+      b.score-a.score||b.identityScore-a.identityScore||b.boundaryScore-a.boundaryScore||b.goodFrames-a.goodFrames||
+      b.longestRun-a.longestRun||b.adjacentPairs-a.adjacentPairs||b.measuredFrames-a.measuredFrames||b.edgePermille-a.edgePermille:0)||a.id-b.id);
+    const candidates=rows.filter(r=>r.eligible),selected=[];
+    candidates.forEach((r,i)=>{r.rank=i+1;r.selected=i<n;if(r.selected)selected.push(r.id);});
+    good.forEach((group,t)=>{for(const [id,i] of group)if(records.get(id).selected)kept[t].add(i);});
+    function reason(o,id){
+      if(!o)return "这一帧缺测";
+      id??=signedIds.get(o);
+      const cause=rowReason(o,id);if(cause)return cause;
+      const r=records.get(Math.abs(id));return r?.selected?"":r?status(r,minimumFrames):"未入选固定队列";
+    }
+    const keptIds=kept.map((positions,t)=>new Set([...positions].map(i=>ids[t][i])));
+    return {target:n,selected,eligible:candidates.length,minimumFrames,totalFrames,rows,records,kept,keptIds,pending,reason,anchor};
+  }
+  function status(row,minimum){
+    if(row.manuallyAdded)return "复核时手动加入";
+    if(row.manuallyRemoved)return "复核时手动移除";
+    const reasons={missing_reference:"对照帧未载入",no_reference:"对照帧无此编号",reference_rejected:"对照帧未通过大小或证据筛选",
+      provisional:"所有帧身份待定",no_supported:"缺少可信观测",outside_size:"可信观测均在尺寸范围外",
+      single_frame:"单帧无法评价连续性",short:"合格帧不足 "+minimum+" 帧",no_adjacent:"缺少相邻原始帧的连续观测"};
+    return row.selected?"固定队列入选":row.eligible?"名次超过目标数":reasons[row.reason]||"未通过入组条件";
+  }
+  function controls(initial,onChange,onInvalid){
+    const enabled=document.getElementById("top-enabled"),input=document.getElementById("top-limit"),label=document.getElementById("top-limit-label");
+    const inline=label.hasAttribute("data-inline-limit");
+    let state=value(initial),locked=false;
+    function sync(){
+      label.hidden=!inline&&!enabled.checked;
+      input.disabled=locked||(!inline&&!enabled.checked);
+    }
+    function set(n){state=value(n);enabled.checked=state!==null;input.value=state??70;sync();}
+    function changed(){
+      sync();
+      if(enabled.checked&&!input.checkValidity()){onInvalid();return;}
+      state=enabled.checked?input.valueAsNumber:null;onChange(state);
+    }
+    enabled.onchange=changed;
+    input.oninput=()=>{if(inline)enabled.checked=true;changed();};
+    set(state);
+    return {get:()=>state,set,valid:()=>!enabled.checked||input.reportValidity(),lock(v){locked=v;enabled.disabled=v;sync();}};
+  }
+  function table(locate){
+    const node=document.getElementById("top-rank-content"), badge=document.getElementById("top-badge"),box=node.closest("details");
+    const make=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
+    const description=make("p"),summary=make("p"),tools=make("div"),container=make("div"),table=make("table"),body=make("tbody");
+    description.className="hint";summary.className="top-summary";tools.className="top-tools";container.className="top-table";
+    const filter=make("select"),search=make("input"),prev=make("button","上一页"),next=make("button","下一页"),position=make("span");
+    for(const [v,t] of [["chosen","固定队列"],["eligible","所有合格轨迹"],["out","未入选及原因"],["all","所有编号"]])filter.add(new Option(t,v));
+    filter.setAttribute("aria-label","筛选排名");search.type="search";search.placeholder="查编号，例如 G118";search.setAttribute("aria-label","查找排名中的编号");
+    prev.type=next.type="button";tools.append(filter,search,prev,position,next);
+    const tr=make("tr");for(const s of ["名次","GUV 编号","综合分","追踪分","边界分","入选情况","合格帧","最长连续帧","相邻帧对","尺寸实测帧","边缘覆盖","折返疑点"])tr.append(make("th",s));
+    table.append(make("thead"),body);table.tHead.append(tr);container.append(table);node.append(summary,description,tools,container);
+    let ranking=null,field=null,context="",page=0;
+    function render(){
+      const r=ranking;
+      badge.textContent=r?(r.pending?"等待对照帧":"已选 "+r.selected.length+" / 目标 "+r.target):"关闭";
+      summary.textContent=r?(r.pending?"当前项目未载入指定对照帧。请重新试跑或运行全段后查看队列。":
+        "本视野有 "+r.eligible+" 个编号达到可靠度条件，固定入选 "+r.selected.length+" 个"+
+          (r.selected.length<r.target?"，比目标少 "+(r.target-r.selected.length)+" 个。":"。"))+" "+context:
+        "开启固定数量后，每个视野分别选一批编号，缺测或证据不足的帧不补入其他球。";
+      description.textContent=r?"至少 "+r.minimumFrames+" 个合格帧，且至少有一对相邻原始帧。每个合格帧须编号明确、边缘覆盖至少 65%、边界缺口至多 25%，并通过形态与异常折返检查。"+
+        "综合分由追踪分（60%）和边界分（40%）组成。前者看连续观测，后者看边缘覆盖、缺口和尺寸实测。0–1000 分用于比较候选轨迹，不能解读为身份正确的概率。":"";
+      tools.hidden=container.hidden=!r||r.pending;
+      if(!r||r.pending||!box.open)return;
+      const query=search.value.trim().toUpperCase(),which=filter.value,match=query.match(/^(?:(\d+_\d+)_)?G?(\d+)$/);
+      const rows=r.rows.filter(x=>{
+        if(query)return !!match&&(!match[1]||match[1]===field)&&Number(match[2])===x.id;
+        return which==="all"||which==="chosen"&&x.selected||which==="eligible"&&x.eligible||which==="out"&&!x.selected;
+      });
+      page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));prev.disabled=page===0;next.disabled=(page+1)*12>=rows.length;
+      position.textContent=(page+1)+" / "+Math.max(1,Math.ceil(rows.length/12))+" 页 · "+rows.length+" 个编号";
+      const view=document.createDocumentFragment();
+      for(const x of rows.slice(page*12,(page+1)*12)){
+        const tr=make("tr"),id=field+"_G"+String(x.id).padStart(2,"0"),link=make("button",id),cell=make("td");
+        link.type="button";link.onclick=()=>locate(x.id,x.firstGood??x.first);cell.append(link);
+        tr.append(make("td",x.rank??"—"),cell,make("td",x.score),make("td",x.identityScore),make("td",x.boundaryScore),make("td",status(x,r.minimumFrames)),
+          make("td",x.goodFrames+" / "+r.totalFrames),make("td",x.longestRun),make("td",x.adjacentPairs),make("td",x.measuredFrames),
+          make("td",x.goodFrames?Number((x.edgePermille/10).toFixed(1))+"%":"—"),make("td",x.motionOutliers));
+        view.append(tr);
+      }body.replaceChildren(view);
+    }
+    prev.onclick=()=>{page--;render();};next.onclick=()=>{page++;render();};filter.onchange=search.oninput=()=>{page=0;render();};box.addEventListener("toggle",render);
+    return {update(r,key,note=""){if(r===ranking&&key===field&&note===context)return;if(key!==field){search.value="";page=0;}
+      field=key;ranking=r;context=note;render();}};
+  }
+  return {value,valid,rank,idsFrom,controls,table,status};
+})();

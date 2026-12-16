@@ -1,0 +1,346 @@
+"use strict";
+
+window.GUVMountExpertControls=function(host,inline=false){
+  if(!host)return;
+  host.innerHTML=`<details id="relink-panel"><summary data-tip="根据位移、直径和图像相似度识别同一颗球，接回原编号。缺测帧留空。">断轨接回 <span id="relink-badge"></span></summary>
+
+<div class="toolRow"><label><input type="checkbox" id="relink-enabled"> 启用断轨接回</label><button id="relink-reset" type="button">使用推荐阈值</button></div>
+<div class="toolRow"><label>追踪匹配 <select id="fit"><option value="recommended">自动推荐</option><option value="conservative">严格</option><option value="adaptive">允许更大变化</option><option value="legacy">传统匹配</option></select></label></div><div class="relink-controls">
+  <div><label>最长缺测间隔<span><input id="relink-max_gap" type="number" min="0" max="12" step="1" required> 帧</span></label><input id="relink-max_gap-bar" aria-label="空帧上限滑杆" type="range" min="0" max="12" step="1"></div>
+  <div><label>漂移校正后的最大位移<span><input id="relink-max_shift" type="number" min="0.1" max="1.5" step="any" required> 倍半径</span></label><input id="relink-max_shift-bar" aria-label="位移上限滑杆" type="range" min="0.1" max="1.5" step=".01"></div>
+  <div><label>最大直径变化<span><input id="relink-max_size_change" type="number" min="5" max="80" step="any" required> %</span></label><input id="relink-max_size_change-bar" aria-label="直径变化上限滑杆" type="range" min="5" max="80" step=".1"></div>
+  <div><label>最低图像相似度<span><input id="relink-min_similarity" type="number" min="40" max="98" step="any" required> %</span></label><input id="relink-min_similarity-bar" aria-label="图像相似度下限滑杆" type="range" min="40" max="98" step=".1"></div>
+</div>
+<p id="relink-status" class="hint" role="status"></p><button type="button" id="relink-baseline" hidden>切回已保存证据的追踪档</button>
+<div id="relink-list" hidden><div class="toolRow"><label>查看候选 <select id="relink-filter"><option value="all">全部</option><option value="accepted">已接回</option><option value="rejected">未接回</option></select></label>
+  <label>查找编号 <input id="relink-search" type="search" placeholder="例如 G126 或 G519"></label><label><input id="relink-current" type="checkbox"> 仅看片段含当前帧</label>
+  <button type="button" id="relink-prev">上一页</button><span id="relink-page"></span><button type="button" id="relink-next">下一页</button></div>
+  <div class="relink-table"><table><thead><tr><th>新编号 → 旧编号</th><th>原始帧</th><th>空帧</th><th>位移 / 半径</th><th>直径变化</th><th>相似度</th><th>当前判断</th></tr></thead><tbody id="relink-rows"></tbody></table></div></div>
+</details>
+<details id="advanced">
+<summary>关键帧、入组对照帧与检测设置</summary>
+<div class="toolGroup"><div class="toolRow"><label>跳到关键帧 <select id="keyJump" aria-label="跳到关键帧"></select></label><button id="keyGo" type="button">定位</button>
+<button id="bookmark" type="button">收藏当前帧</button><button id="pinKey" type="button">将当前帧加入校准关键帧</button></div>
+<div class="toolRow"><label>统计对象 <select id="cohortMode"><option value="all">逐帧检测全部球</option><option value="since">从指定帧起逐帧统计</option><option value="forward">从原图指定帧重新建号</option><option value="anchor">固定对照帧编号，只向后统计</option><option value="reference">按对照帧筛选全段</option></select></label>
+<label id="cohortRefLabel" hidden>原始帧号 <input type="number" id="cohortFrame" list="cohortFrames" min="1" max="10000000" step="1"><datalist id="cohortFrames"></datalist></label><button id="useHere" type="button" hidden>使用当前帧</button></div>
+<p id="cohortScope" class="hint"></p><p id="fitCacheHint" class="hint" hidden>这个旧项目没有保存本视野的全部追踪档。灰色档位需从桌面高级分析使用原图重算。</p></div>
+<details class="subtools" id="strategyPanel"><summary>检测、轮廓与测量参数</summary>
+<p class="hint" id="actualParams"></p><div class="strategyGrid">
+<label data-tip="用这些原始帧比较找球策略。留空自动选择。">校准关键帧 <input id="keyframes" type="text" placeholder="自动，可输入 1,3,5" autocomplete="off"></label>
+<label>找球策略 <select id="detection_policy"></select></label><label>找球方法 <select id="candidate_mode"></select></label>
+<label>分割与轮廓 <select id="segmentation_strategy"></select></label>
+<label>计算面积的边界 <select id="area_boundary"></select></label>
+<label>检测灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
+<label>圆心定位 <select id="center_method"></select></label>
+<label data-tip="用球半径的一定比例确定荧光取样区域。">荧光核心半径比例 <input id="core" type="number" min="0.15" max="0.8" step="any" placeholder="默认（0.15–0.80）"></label>
+<label>用前后帧核对单帧缺口 <select id="smart_bridge"></select></label></div>
+<div class="toolRow"><button id="resetStrategy" type="button">恢复智能策略</button><span class="hint">这些参数用于下一次原图计算。</span></div></details>
+<details id="legacyPanel" class="subtools"><summary>双帧对照、人工纠错与导出</summary>
+<div class="toolRow"><label>浏览参考帧 <select id="compareFrame"></select></label><label>原项目 GUV 编号 <input id="baseTrack" list="baseIds" placeholder="可留空，例 G07"><datalist id="baseIds"></datalist></label></div>
+<nav class="legacyLinks" aria-label="原项目复核工具">
+<a id="openTracks" target="singleReviewTool" href="单球原图与轨迹.html">双帧对照与单球曲线</a>
+<a id="openNote" target="singleReviewTool" href="单球原图与轨迹.html">标记错号、缺测或建议轮廓</a>
+<a id="openHistory" target="singleReviewTool" href="单球原图与轨迹.html">复核记录与意见导入导出</a>
+<a id="openAuto" target="singleReviewTool" href="自动复核.html">自动复核与寻回记录</a>
+<a id="openAB" target="singleReviewTool" href="参数与追踪复核.html">A/B 同步回放</a>
+<a id="openFilter" target="singleReviewTool" href="筛选后导出.html">按尺寸与形态筛选、导出 CSV</a>
+<a id="openTables" target="singleReviewTool" href="单球原图与轨迹.html">原始数据与参考格式 CSV</a></nav>
+<p class="hint" id="toolContext"></p>
+<div id="legacyEmbed" hidden><div class="toolRow"><strong id="toolName"></strong><a id="toolTab" target="_blank" rel="noopener">新窗口打开</a><button type="button" id="closeTool">收起工具</button></div>
+<iframe name="singleReviewTool" id="toolFrame" title="原项目复核工具"></iframe></div></details>
+</details>
+<p id="strategyPending" role="status" hidden></p>`;
+  if(inline){
+    host.querySelector("#core").id="expert-core";
+    host.querySelector("#legacyPanel").remove();
+    host.querySelector("#advanced").open=true;
+    host.querySelector("#strategyPanel").open=true;
+    host.querySelector("#fitCacheHint").textContent="此追踪档缺少已保存的编号预览，更新后显示实际结果。";
+  }
+};
+// Controls that are optional during a smart analysis. Browsing a key frame or a
+// historical observation must not implicitly change the statistical cohort.
+window.GUVAdvanced=function(study,api,draft){
+  const el=api.element||(id=>document.getElementById(id)), cfg=study.simpleAnalysis;
+  const choices={
+    detection_policy:{quality:"高质量",quantity:"尽可能多"},
+    candidate_mode:{free_outline:"按实际轮廓",multiscale:"多尺度找球",edge_circle:"原图边缘＋圆形约束",hybrid:"霍夫圆与阈值轮廓",hough:"霍夫圆",contour:"阈值轮廓"},
+    segmentation_strategy:{free_outline:"原图闭合轮廓",best_circle:"最佳拟合圆",profile:"时序核对膜峰与轮廓",temporal:"时序锁定边缘",edge_circle:"原图边缘＋圆形约束",auto:"自适应原图轮廓",rim:"膜亮带峰位",inner_rim:"膜亮带内缘",disk:"外侧强度梯度",legacy:"初始检测轮廓（估计）"},
+    area_boundary:{follow:"跟随定位轮廓",inner_rim:"膜亮带内缘",rim:"膜峰",disk:"外侧强度边缘"},
+    center_method:{circle:"稳健圆拟合",centroid:"轮廓面积质心"},
+    smart_bridge:{true:"启用",false:"关闭"}
+  };
+  const keys=[...Object.keys(choices),"sensitivity","core","keyframes"];
+  const initial=cfg.strategy||{};
+  const params=new URLSearchParams(location.search), invalid=[];
+  const frameNumber=v=>Number.isSafeInteger(v)&&v>=1&&v<=10000000;
+  const record=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+  function override(name,valid,fallback){
+    if(!params.has(name))return fallback;
+    try{const v=JSON.parse(params.get(name));if(record(v)&&valid(v))return v;}catch{}
+    invalid.push(name==="strategy"?"高级策略":"对照帧");return fallback;
+  }
+  function validStrategy(v){
+    return Object.entries(v).every(([k,x])=>{
+      if(k==="keyframes")return Array.isArray(x)&&x.every(frameNumber);
+      if(k==="sensitivity")return Number.isFinite(x)&&x>=.65&&x<=1.5;
+      if(k==="core")return Number.isFinite(x)&&x>=.15&&x<=.8;
+      if(k==="smart_bridge")return typeof x==="boolean";
+      return Object.hasOwn(choices,k)&&typeof x==="string"&&Object.hasOwn(choices[k],x);
+    });
+  }
+  function validCohort(v){
+    if(!["all","reference","forward","anchor","since"].includes(v.mode)||!record(v.frames)||Object.keys(v).some(k=>k!=="mode"&&k!=="frames"))return false;
+    return Object.entries(v.frames).every(([key,t])=>{
+      if(!/^[0-9]+_[0-9]+$/.test(key)||!frameNumber(t))return false;
+      const f=study.fields.find(f=>f.key===key);
+      return study.previewOnly||Boolean(f&&(f.trackingStartFrame||f.frames.some(fr=>fr.sourceFrame===t)));
+    });
+  }
+  for(const [key,options] of Object.entries(choices)){
+    el(key).replaceChildren(new Option(key==="detection_policy"?"均衡":"自动（默认）",""),...Object.entries(options).map(([v,l])=>new Option(l,v)));
+  }
+  const saved=override("cohort",validCohort,draft?.cohort||cfg.cohort||{mode:"all",frames:{}}), refs={...cfg.cohort?.frames,...saved.frames};
+  for(const f of study.fields)if(!Object.hasOwn(refs,f.key))refs[f.key]=f.frames[0].sourceFrame;
+  function showMode(mode){
+    const box=el("cohortMode");
+
+    box.value=mode;
+  }
+  showMode(saved.mode);
+  const preferredViewRef=new Map();
+  let marks=[];
+  const markStore=window.GUVReviewMarks?.open("bookmarks",[],items=>{
+    marks=items;if(api.context().frame){keyList();current();}
+  },message=>{el("status").textContent=String(message);});
+  el("bookmark").disabled=!markStore;
+  function fillStrategy(value){
+    for(const key of keys)el(key).value=key==="keyframes"?(value[key]||[]).join(", "):String(value[key]??"");
+  }
+  function strategy(){
+    const s={};
+    for(const key of keys){
+      const raw=el(key).value.trim();if(!raw)continue;
+      if(key==="keyframes")s[key]=[...new Set(raw.split(/[\s,，;；]+/u).filter(Boolean).map(Number))].sort((a,b)=>a-b);
+      else if(key==="sensitivity"||key==="core")s[key]=Number(raw);
+      else if(key==="smart_bridge")s[key]=raw==="true";
+      else s[key]=raw;
+    }
+    return s;
+  }
+  function cohort(){
+    return el("cohortMode").value!=="all"?{mode:el("cohortMode").value,frames:{...refs}}:{mode:"all",frames:{}};
+  }
+  function refNumber(){return Number(el("cohortFrame").value);}
+  function reference(){return el("cohortMode").value!=="all"?refNumber():null;}
+  function sorted(v){return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))));}
+  function pending(){
+    const {field,alternate}=api.context(),s=strategy(),edited=sorted(s)!==sorted(initial);
+    const temporal=alternate&&["temporal","profile","best_circle"].includes(field?.outlineMethod);
+    el("strategyPending").hidden=!(edited||temporal);
+    if(edited)el("strategyPending").textContent="策略已修改，当前图像仍显示已算轮廓。重新试跑或全跑后，会更新边界、尺寸和荧光。";
+    else if(temporal)el("strategyPending").textContent="正在预看所选追踪档的编号；时序轮廓或拟合圆的尺寸与形态会在重新计算后更新。";
+  }
+  function validate(report=true){
+    if(reference()!==null){
+      const valid=el("cohortFrame").checkValidity();
+      if(!valid){if(report){el("advanced").open=true;el("cohortFrame").reportValidity();}return false;}
+    }
+    const text=el("keyframes").value.trim();
+    const num=strategy().keyframes||[];
+    el("keyframes").setCustomValidity(text&&(!num.length||num.some(v=>!Number.isSafeInteger(v)||v<1||v>10000000))?"请输入有效的正整数原始帧号，用逗号分隔。":"");
+    for(const key of ["keyframes","sensitivity","core"]){
+      if(!el(key).checkValidity()){if(report){el("advanced").open=true;el("strategyPanel").open=true;el(key).reportValidity();}return false;}
+    }
+    return true;
+  }
+  function keyList(){
+    const {field,frame,idFrames}=api.context();if(!field)return;
+    const information=new Map(),last=new Map(),retained=Number(el("keyJump").value);
+    const add=(t,label)=>{if(!information.has(t))information.set(t,[]);information.get(t).push(label);};
+    for(const t of field.smartTuning?.representative_frames||[])add(t,"运行时校准");
+    for(const t of strategy().keyframes||[])add(t,"指定校准");
+    for(const m of marks)if(m.field===field.key)add(m.sourceFrame,"已收藏");
+    for(const [i,fr] of field.frames.entries()){
+      let tentative=0,recovered=0;
+      for(const value of idFrames[i]||[]){
+        if(value<0){tentative++;continue;}
+        if(last.has(value)&&fr.sourceFrame-last.get(value)>1)recovered++;
+        last.set(value,fr.sourceFrame);
+      }
+      if(tentative)add(fr.sourceFrame,"编号待定 "+tentative);
+      if(recovered)add(fr.sourceFrame,"缺测后同号重现 "+recovered);
+    }
+    const options=[];
+    for(const fr of field.frames){const labels=information.get(fr.sourceFrame);
+      if(labels?.length)options.push(new Option("第 "+fr.sourceFrame+" 帧 · "+labels.join(" / "),String(fr.sourceFrame)));}
+    el("keyJump").replaceChildren(...(options.length?options:[new Option("当前视野暂无已标关键帧","")]));
+    const pick=[retained,frame?.sourceFrame].find(n=>options.some(o=>Number(o.value)===n));
+    if(pick)el("keyJump").value=String(pick);el("keyGo").disabled=!options.length;
+  }
+  function fieldChanged(){
+    const {field}=api.context(),f=field;
+    el("cohortFrame").value=refs[f.key];el("cohortFrames").replaceChildren(...f.frames.map(r=>new Option(r.sourceFrame)));
+    if(!api.inline){
+    el("compareFrame").replaceChildren(...f.frames.map(r=>new Option(r.sourceFrame,String(r.sourceFrame))));
+    el("compareFrame").value=String(preferredViewRef.get(f.key)||f.frames[0].sourceFrame);
+    const ids=new Set(f.frames.flatMap(fr=>fr.objects.map(o=>o[0])));
+    el("baseIds").replaceChildren(...Array.from(ids,id=>new Option(id)));
+    el("baseTrack").value="";
+    }
+    el("actualParams").textContent="当前视野已算设置 · "+[f.candidateMode,f.outlineMethod,f.areaBoundary].map((v,i)=>
+      choices[["candidate_mode","segmentation_strategy","area_boundary"][i]][v]||v).join(" / ")+
+      "。已用校准帧 "+(f.smartTuning?.representative_frames||[]).join("、")+"。";
+    setScope();keyList();pending();
+  }
+  function setScope(){
+    const {field}=api.context();if(!field)return;
+    const t=reference(),fixed=t!==null,exists=field.frames.some(f=>f.sourceFrame===t);
+    el("cohortRefLabel").hidden=!fixed;el("useHere").hidden=!fixed;
+    const needSelected=fixed&&(!Number.isSafeInteger(t)||t<1||t>10000000||(!exists&&!study.previewOnly&&!(field.trackingStartFrame&&el("cohortMode").value==="forward")));
+    el("cohortFrame").setCustomValidity(needSelected?"请选择该视野中存在的原始帧号。":"");
+    if(!fixed)el("cohortScope").textContent="全场模式每帧按当前大小和形态筛选。";
+    else if(el("cohortMode").value==="since")el("cohortScope").textContent="从原始第 "+t+" 帧起逐帧选球，后续出现的球也可入选。";
+    else if(el("cohortMode").value==="anchor")el("cohortScope").textContent="按原始第 "+t+" 帧的既有编号向后统计。";
+    else if(el("cohortMode").value==="forward")el("cohortScope").textContent="原始第 "+t+" 帧建组，仅向后追踪。修改起点后应用参数，将重新读取原图并建立编号。";
+    else if(!exists)el("cohortScope").textContent="当前结果未包含这个原始对照帧。请重新试跑或分析全段后查看该组编号。";
+    else el("cohortScope").textContent="第 "+t+" 帧按大小及形态固定编号。其他帧沿用这批编号，逐帧检查形态，允许大小变化。"+(study.previewOnly?" 全段中首次出现的其他视野默认使用各自第一实际帧。":"");
+  }
+  function links(){
+    if(api.inline)return;
+    const {field,frame,selected,alternate,relinkChanged,range}=api.context();if(!field||!frame)return;
+    const typed=el("baseTrack").value.trim(),number=/^G?(\d+)$/i.exec(typed);
+    const requested=number?field.key+"_G"+number[1].padStart(2,"0"):typed;
+    const identity=requested||selected?.o[0];
+    const q=new URLSearchParams({field:field.key,frame:frame.sourceFrame,ref:el("compareFrame").value});
+    if(identity)q.set("guv",identity);
+    const detail="单球原图与轨迹.html?";
+    for(const [id,target] of [["openTracks","compare"],["openNote","note"],["openHistory","reviews"],["openTables","figures"]]){
+      const p=new URLSearchParams(q);p.set("tool",target);el(id).href=detail+p;
+    }
+    const c=reference(),s=new URLSearchParams(q);
+    Object.entries({lo:range[0],hi:range[1],clear:el("clear").checked?1:0,clearStrictness:el("clear-strictness").value,mode:c===null?"per_frame":"reference",ref:c??frame.sourceFrame}).forEach(([k,v])=>s.set(k,v));
+    el("openFilter").href="筛选后导出.html?"+s;
+    el("openAB").href="参数与追踪复核.html?"+s;
+    el("openAuto").hidden=!field.autoReview;
+    el("toolContext").textContent=alternate||relinkChanged?"这些工具使用运行时保存的编号。选中当前观测后，可核对同位置的原编号；新追踪方案重算后可按新编号纠错。":
+      "详细工具使用该项目已保存的原始测量与编号。浏览参考帧用于并排观察；统计按上方“统计对象”决定。";
+  }
+  function current(){
+    const {field,frame}=api.context();if(!field||!frame)return;
+    const marked=marks.some(m=>m.field===field.key&&m.sourceFrame===frame.sourceFrame);
+    el("bookmark").textContent=marked?"取消收藏本帧":"收藏当前帧";el("bookmark").setAttribute("aria-pressed",String(marked));links();
+  }
+  fillStrategy(override("strategy",validStrategy,draft?.strategy||initial));
+  el("keyGo").onclick=()=>{const t=Number(el("keyJump").value);if(t)api.jump(t);};
+  el("bookmark").onclick=async()=>{
+    const {field,frame}=api.context();if(!markStore||!frame)return;
+    try{
+      await markStore.ready;
+      const id=field.key+"_"+frame.sourceFrame;
+      const rest=marks.filter(m=>m.field!==field.key||m.sourceFrame!==frame.sourceFrame);
+      if(rest.length===marks.length)rest.push({id,field:field.key,sourceFrame:frame.sourceFrame,updated:new Date().toISOString()});
+      await markStore.save(rest);
+    }catch(e){el("status").textContent="收藏保存失败："+e.message;}
+  };
+  el("pinKey").onclick=()=>{
+    const {frame}=api.context();const list=strategy().keyframes||[];
+    if(list.some(v=>!Number.isSafeInteger(v)||v<1)){el("strategyPanel").open=true;validate();return;}
+    el("keyframes").value=[...new Set([...list,frame.sourceFrame])].sort((a,b)=>a-b).join(", ");
+    el("strategyPanel").open=true;keyList();pending();
+  };
+  el("resetStrategy").onclick=()=>{fillStrategy({});el("keyframes").setCustomValidity("");keyList();pending();};
+  for(const key of keys)el(key).addEventListener("input",()=>{if(key==="keyframes"){el(key).setCustomValidity("");keyList();}pending();});
+  el("cohortMode").onchange=()=>{setScope();api.refresh();};
+  el("cohortFrame").oninput=()=>{const t=refNumber();if(Number.isSafeInteger(t)&&t>0)refs[api.context().field.key]=t;setScope();api.refresh();};
+  el("useHere").onclick=()=>{const {field,frame}=api.context();el("cohortFrame").value=refs[field.key]=frame.sourceFrame;setScope();api.refresh();};
+  if(!api.inline){
+  el("compareFrame").onchange=()=>{preferredViewRef.set(api.context().field.key,Number(el("compareFrame").value));links();};
+  el("baseTrack").oninput=links;
+  document.querySelector(".legacyLinks").onclick=e=>{
+    const a=e.target.closest("a");if(!a||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+    el("legacyEmbed").hidden=false;el("toolName").textContent=a.textContent;el("toolTab").href=a.href;
+  };
+  el("closeTool").onclick=()=>{el("legacyEmbed").hidden=true;};
+  }
+  function sync(settings){
+    if(sorted(strategy())!==sorted(settings.strategy))fillStrategy(settings.strategy);
+    const mode=settings.cohort.mode, frame=api.context().field;
+    showMode(mode);
+    for(const f of study.fields)refs[f.key]=settings.cohort.frames[f.key]??f.frames[0].sourceFrame;
+    if(frame)el("cohortFrame").value=refs[frame.key];
+    setScope();validate(false);pending();
+  }
+  return {fieldChanged,current,keyList,pending,setScope,cohort,reference,strategy,validate,invalid,sync,
+    lock(value){for(const id of [...keys,"cohortMode","cohortFrame","useHere","resetStrategy","pinKey"])el(id).disabled=value;}};
+};
+
+window.GUVReviewExpert=function(study,flow,state,apply,locate){
+  const byId=id=>document.getElementById(id), host=byId("review-expert");
+  GUVMountExpertControls(byId("expert-controls"),true);
+  const el=id=>byId(id==="core"?"expert-core":id==="status"?"flow-message":id);
+  const selection=()=>flow.selection(state.field);
+  const expert=GUVAdvanced(study,{
+    inline:true,element:el,context:()=>({field:state.field,frame:state.field.frames[state.time],
+      idFrames:selection().replay.ids,alternate:selection().identityPreview}),
+    refresh:edit,jump:t=>locate(t)
+  },flow.def);
+  const links=GUVRelink.panel(flow.def.relink,edit,locate,()=>{
+    el("fit").value=state.field.trackingProfile?.selected||"recommended";edit();
+  },apply);
+  let lastField,lastIds,lastReview,lastTime,lastSelection;
+  function valid(report=false){return expert.validate(report)&&links.valid(report);}
+  function edit(){
+    if(valid()){
+      flow.setStrategy(expert.strategy());flow.setScope(expert.cohort(),el("fit").value);
+      flow.setTracking(flow.previewSettings().stability,links.settings());
+    }
+    apply();
+  }
+  function refresh(){
+    if(host.hidden)return;
+    const field=state.field,pick=selection(),time=field.frames[state.time].sourceFrame;
+    if(field!==lastField)expert.fieldChanged();
+    else if(pick.replay.ids!==lastIds)expert.keyList();
+    if(field!==lastField||pick.replay!==lastReview)links.update(field,pick.replay);
+    if(field!==lastField||time!==lastTime){links.frame(time);expert.current();}
+    if(lastSelection!==pick){
+      expert.pending();
+      el("fitCacheHint").hidden=!pick.missingProfile;
+    }
+    lastField=field;lastIds=pick.replay.ids;lastReview=pick.replay;lastTime=time;lastSelection=pick;
+  }
+  function open(show=true){
+    host.hidden=!show;byId("flow-tune").setAttribute("aria-expanded",String(show));
+    if(show)refresh();
+  }
+  byId("flow-tune").onclick=()=>open(host.hidden);
+  for(const input of byId("strategyPanel").querySelectorAll("input,select")){
+    input.addEventListener(input.tagName==="SELECT"?"change":"input",edit);
+  }
+  el("fit").onchange=edit;
+  for(const id of ["resetStrategy","pinKey"])el(id).addEventListener("click",edit);
+  byId("expert-preflight").hidden=!flow.online;
+  const runtime=new URLSearchParams(location.search);
+  byId("expert-frames").value=GUVWorkspace.parameter(runtime,"trialFrames",study.simpleAnalysis.trialFrames,3,10,3);
+  byId("expert-workers").value=GUVWorkspace.parameter(runtime,"workers",study.simpleAnalysis.workers,1,12,10);
+  byId("expert-frames").oninput=byId("expert-workers").oninput=()=>byId("expert-result").hidden=true;
+  let lastSettings;
+  function sync(s,unfinished,force=false){
+    if(force||!unfinished){
+      if(force||!flow.same(expert.strategy(),s.strategy)||!flow.same(expert.cohort(),s.cohort))expert.sync(s);
+      if(force||!GUVRelink.equal(links.settings(),s.relink))links.set(s.relink);
+      el("fit").value=s.trackingFit;
+    }
+    if(!flow.same(lastSettings,s))byId("expert-result").hidden=true;
+    lastSettings=s;
+    refresh();
+  }
+  expert.sync(flow.def);
+  if(["#review-expert","#relink-panel","#advanced","#strategyPanel"].includes(location.hash)){
+    if(location.hash==="#relink-panel")el("relink-panel").open=true;
+    open();requestAnimationFrame(()=>host.scrollIntoView({block:"start"}));
+  }
+  return {valid,edit,sync,refresh,open,focus(){open();valid(true);},
+    lock(locked){expert.lock(locked);links.lock(locked);for(const id of ["fit","expert-frames","expert-workers","expert-trial"])el(id).disabled=locked;}};
+};

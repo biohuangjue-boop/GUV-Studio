@@ -1,0 +1,326 @@
+"""Known diameter trajectories and the selected-observation path used by Event."""
+
+import csv
+import json
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from guvstudio.measurement import region_signal
+from guvstudio.reporting import size_events as events
+from guvstudio.reporting import statistics as simple_stats
+from guvstudio.selection import cohort as cohortrules
+
+CONFIG = dict(change=10, gap=15, minFrames=2, overlap=25)
+FIELD = dict(key="01_00", label="S1", pixelScale=0.5, spatialUnit="µm")
+
+
+def trajectory(diameters, x=0):
+    return {
+        t: events.Point(t, (t - 1) * 0.5, d, d * d * 0.75, x, 0)
+        for t, d in enumerate(diameters, 1)
+        if d is not None
+    }
+
+
+def pairs(tracks, **overrides):
+    return [e for e in events.detect(tracks, CONFIG | overrides) if e[4]]
+
+
+class EventDetection(unittest.TestCase):
+    def test_disabled_defaults_and_invalid_parameters(self):
+        self.assertIsNone(events.settings(None))
+        self.assertEqual(events.settings(dict(change=10, gap=15)), CONFIG)
+        for invalid in (
+            dict(change=0),
+            dict(change=10.5),
+            dict(gap=True),
+            dict(minFrames=1),
+            dict(overlap=101),
+            dict(overlap=-1),
+            dict(other=5),
+        ):
+            with self.subTest(patch=invalid), self.assertRaises(ValueError):
+                events.settings(CONFIG | invalid)
+
+    def test_extrema_duration_and_measured_area(self):
+        track = trajectory([10, 11, 12, 11, 10])
+        tracks = {"A": track}
+        track[3] = events.Point(3, 1, 12, 120, 0, 0)  # an independently measured area
+        changes = events.detect(tracks, CONFIG)
+        self.assertEqual([e[:3] for e in changes], [(1, 3, "变大"), (3, 5, "变小")])
+        self.assertEqual(events.detect(tracks, CONFIG | dict(minFrames=4)), [])
+        row = dict(zip(events.HEADERS, events.row(FIELD, changes[0], tracks, CONFIG), strict=True))
+        self.assertAlmostEqual(row["A直径变化(%)"], 20)
+        self.assertAlmostEqual(row["A截面积变化(%)"], 60)
+        self.assertEqual((row["连续帧数"], row["结束时间(min)"]), (3, 1))
+        self.assertEqual(row["B编号"], "")
+
+    def test_threshold_is_inclusive_and_relative_to_initial_diameter(self):
+        for ds, kinds in [
+            ([10, 11], ["变大"]),
+            ([11, 10], []),
+            ([10, 9], ["变小"]),
+            ([10, 10.99], []),
+            ([10, 10.4, 10.8, 11], ["变大"]),
+        ]:
+            with self.subTest(ds=ds):
+                self.assertEqual([e[2] for e in events.detect({"A": trajectory(ds)}, CONFIG)], kinds)
+
+    def test_gaps_spikes_and_impossible_centroid_jumps_break_events(self):
+        jumped = trajectory([10, 11, 12])
+        jumped[2] = events.Point(2, 0.5, 11, 100, 100, 0)
+        for track in (trajectory([10, None, 12]), trajectory([10, 16, 10]), jumped, {}):
+            with self.subTest(track=track):
+                self.assertEqual(events.detect({"A": track}, CONFIG), [])
+        resumed = events.detect({"A": trajectory([10, None, 12, 14])}, CONFIG)
+        self.assertEqual([e[:3] for e in resumed], [(3, 4, "变大")])
+
+    def test_pair_types_signed_spacing_and_timing(self):
+        rising, falling = [10, 11, 12], [12, 11, 10]
+        for a, b, kind in (
+            (rising, falling, "一大一小"),
+            (rising, rising, "同步变大"),
+            (falling, falling, "同步变小"),
+        ):
+            with self.subTest(kind=kind):
+                tracks = {"B": trajectory(b, 11), "A": trajectory(a)}
+                grouped = pairs(tracks)
+                self.assertEqual(len(grouped), 1)
+                self.assertEqual(grouped[0][:5], (1, 3, kind, "A", "B"))
+                self.assertEqual(grouped[0][5:7], (0, 0) if a != b else (-1, 1))
+                self.assertEqual(grouped[0][7], 100)
+
+    def test_too_far_deep_overlap_and_interrupted_contact_reject_pair_only(self):
+        for spacing in (13, 8.5):
+            tracks = {"A": trajectory([10, 11, 12]), "B": trajectory([12, 11, 10], spacing)}
+            self.assertEqual(len(events.detect(tracks, CONFIG)), 2)
+            self.assertFalse(pairs(tracks))
+        tracks = {"A": trajectory([10, 11, 12]), "B": trajectory([12, 11, 10], 12)}
+        self.assertEqual(len(pairs(tracks, gap=10)), 1)
+        self.assertFalse(pairs(tracks, gap=9))
+        tracks["B"][2] = events.Point(2, 0.5, 11, 100, 13, 0)
+        self.assertFalse(pairs(tracks))
+
+    def test_temporal_overlap_threshold_compares_normalized_step_sizes(self):
+        tracks = {"A": trajectory([10, 11.9, 12]), "B": trajectory([10, 10.1, 12], 11)}
+        self.assertFalse(pairs(tracks, overlap=11))
+        self.assertAlmostEqual(pairs(tracks, overlap=10)[0][7], 10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for offline-view parity")
+    def test_offline_event_rows_match_python_in_calibrated_units(self):
+        path = Path(__file__).resolve().parents[1] / "viewer" / "size_events.js"
+        field = FIELD | dict(frames=[dict(sourceFrame=t, minute=(t - 1) * 0.5) for t in range(1, 6)])
+        tracks = {
+            "A": trajectory([10, 11, 12, 11, 10]),
+            "B": trajectory([12, 11, 10, 11, 12], 12),
+            "C": trajectory([10, None, 12, 12, 12], 90),
+        }
+        view = dict(tracks=[])
+        for name, track in tracks.items():
+            rows = [
+                [t - 1, dict(d=p.d, area=p.area, nativeX=p.x / field["pixelScale"], nativeY=0)]
+                for t, p in track.items()
+            ]
+            view["tracks"].append(dict(id=name, rows=rows))
+        for flag in ("candidate", "removed"):
+            view["tracks"].append(dict(id=flag, rows=view["tracks"][0]["rows"], **{flag: True}))
+        view["tracks"].append(
+            dict(id="ambiguous", rows=[[i, p | dict(provisional=True)] for i, p in view["tracks"][0]["rows"]])
+        )
+        payload = json.dumps(dict(field=field, view=view, config=CONFIG))
+        script = """
+        global.window = {};
+        require(process.argv[1]);
+        const {field, view, config} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+        const api = window.GUVSizeEvents;
+        const rows = api.detect(field, view, config).map(e => api.row(field, e, config));
+        console.log(JSON.stringify([api.headers, rows]));
+        """
+        result = subprocess.run(
+            ["node", "-e", script, str(path)],
+            input=payload,
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+            timeout=15,
+        )
+        headers, actual = json.loads(result.stdout)
+        expected = [events.row(field, e, tracks, CONFIG) for e in events.detect(tracks, CONFIG)]
+        self.assertEqual(headers, events.HEADERS)
+        self.assertEqual(actual, expected)
+
+
+def observed(n, d, *, measured=True, clear=True, certain=True):
+    """Minimal saved measurement, using the same field layout as analysis.measurement_rows."""
+    p = [None] * 26
+    p[0] = f"01_00_G{n:02d}"
+    p[1:4] = [24 * (n - 1), 40, 2]
+    p[8] = "逐帧全场" if certain else "身份待定"
+    p[13] = {"1": [150, 150, 100, 50, 1, 0, 40, "实测"]}
+    if measured:
+        p[19:21] = [d * d * 0.75, d]
+        p[22] = "原图闭合轮廓"
+    p[23] = d
+    p[24] = dict(keep=clear, reasons=[])
+    return p
+
+
+class Rows(list):
+    writerow = list.append
+
+
+def field_of(*frames, size=(10, 12)):
+    return FIELD | dict(
+        smartSizeRange=size,
+        signalUnit="ADU",
+        primary=1,
+        cohortMode="all_frames",
+        channels=[dict(id=1, name="GFP")],
+        frames=[dict(sourceFrame=t, minute=(t - 1) * 0.5, objects=rows) for t, rows in enumerate(frames, 1)],
+    )
+
+
+def selected(field, mode="all", masks=(), **kwargs):
+    writers = {key: Rows() for key in simple_stats.FILES}
+    writers["masks"] = {field["key"]: masks}
+    cohort = cohortrules.normalize(dict(mode=mode, frames={field["key"]: 2}), [field])
+    report, _ = simple_stats._write_field(
+        cohortrules.analysis_window(field, cohort),
+        kwargs.pop("clear_only", False),
+        writers,
+        lambda *args: None,
+        lambda: None,
+        cohortrules.membership_frame(cohort, field["key"]),
+        **kwargs,
+    )
+    result = {k: [dict(zip(simple_stats.HEADERS[k], row)) for row in writers[k]] for k in simple_stats.FILES}
+    return report, result
+
+
+class EventSelection(unittest.TestCase):
+    def export(self, directory, field, **options):
+        stage = Path(directory) / "stats"
+        study = dict(fields=[field], simpleAnalysis=options)
+        # Exercise the real CSV publication pipeline without drawing figures.
+        with patch.object(simple_stats, "_figures", return_value=[]):
+            simple_stats.write_results(directory, stage, clear_only=True, study=study)
+        return stage
+
+    def test_anchor_keeps_ids_through_size_change_never_refills_missing_frames(self):
+        field = field_of(
+            [observed(1, 8)],
+            [observed(1, 10), observed(2, 12), observed(3, 13)],
+            [observed(1, 14), observed(3, 11)],
+            [observed(2, 6), observed(3, 11)],
+        )
+        for mode, expected in [
+            ("anchor", [(2, 2), (3, 1), (4, 1)]),
+            ("reference", [(1, 1), (2, 2), (3, 1), (4, 1)]),
+            ("since", [(2, 2), (3, 1), (4, 1)]),
+            ("all", [(1, 0), (2, 2), (3, 1), (4, 1)]),
+        ]:
+            with self.subTest(mode=mode):
+                report, tables = selected(field, mode)
+                counts = tables["counts"]
+                self.assertEqual([(r["原始帧"], r["入选数"]) for r in counts], expected)
+                later = [r["GUV编号"] for r in tables["observations"] if r["原始帧"] > 2]
+                if mode in ("anchor", "reference"):
+                    self.assertEqual(report["referenceMembers"], ["01_00_G01", "01_00_G02"])
+                    self.assertEqual(later, ["01_00_G01", "01_00_G02"])
+                    self.assertEqual(counts[-1]["本帧对照组缺测数"], 1)
+                else:
+                    self.assertEqual(later, ["01_00_G03", "01_00_G03"])
+        self.assertEqual(len(field["frames"]), 4)  # changing modes must leave source data intact
+
+    def test_exact_diameter_cutoff_and_missing_measurements_are_distinct(self):
+        field = field_of(
+            [observed(1, 9.99), observed(2, 10, measured=False), observed(3, 10.01)], size=(10, 10)
+        )
+        _, tables = selected(field)
+        (count,) = tables["counts"]
+        self.assertEqual((count["入选数"], count["尺寸实测数"]), (1, 0))
+        self.assertIsNone(count["实测直径中位数"])
+        self.assertIsNone(tables["observations"][0]["实测截面积"])
+        self.assertEqual(tables["signals"][0]["原始均值"], 150)
+
+    def test_event_csv_uses_only_valid_selected_observations(self):
+        field = field_of(
+            *[
+                [
+                    observed(1, d),
+                    observed(2, 22 - d),
+                    observed(3, d, clear=False),
+                    observed(4, d, certain=False),
+                    observed(5, d, measured=(d != 11)),
+                    observed(6, d),
+                ]
+                for d in (10, 11, 12)
+            ]
+        )
+        for masks, expected in [((), {"变大": 1, "变小": 1, "一大一小": 1}), (("2:01_00_G01",), {"变小": 1})]:
+            with self.subTest(masks=masks), TemporaryDirectory() as directory:
+                stage = self.export(
+                    directory,
+                    field,
+                    eventDetection=CONFIG,
+                    excludedObservations={field["key"]: list(masks)},
+                    excludedIds={field["key"]: ["01_00_G06"]},
+                )
+                settings = json.loads((stage / "统计设置.json").read_text(encoding="utf8"))
+                self.assertEqual(settings["eventCounts"], expected)
+                with (stage / events.FILE).open(encoding="utf-8-sig", newline="") as stream:
+                    out = list(csv.DictReader(stream))
+                self.assertEqual(len(out), sum(expected.values()))
+                if not masks:
+                    (pair,) = [r for r in out if r["B编号"]]
+                    self.assertEqual((pair["A编号"], pair["B编号"]), ("01_00_G01", "01_00_G02"))
+                    # Centers are 24 native pixels apart at 0.5 µm/px.
+                    self.assertAlmostEqual(float(pair["最小有符号边缘间距"]), 1)
+                    self.assertAlmostEqual(float(pair["同步变化重合(%)"]), 100)
+
+    def test_group_export_uses_valid_per_ball_denominators_and_paired_differences(self):
+        a, b, c = [observed(i, d) for i, d in enumerate((10, 11, 12), 1)]
+        field = field_of([observed(4, 10)], [a, b, c], [])
+        field["regionFluorescence"] = region_signal.method((2, 3, 1))
+        field["channels"].append(dict(id=2, name="Cy5"))
+        a[13]["1"] = [0, 0, 100, -100, None, 0, 10, "实测"]
+        b[13]["1"] = [200, 200, 100, 100, 1, 0, 1000, "实测"]
+        c[13]["1"] = [500, 450, 100, 400, None, 1, 100, "达到编码上限"]
+        missing = [None, None, 0, None, "有效像素不足"]
+        a[25] = {"1": [500, 400, 100, 0, "实测", 300, 200, 900, 0, "实测"]}
+        b[25] = {"1": [300, 200, 50, 0, "实测", *missing]}
+        c[25] = {"1": [*missing, 500, 400, 50, 0, "实测"]}
+        with TemporaryDirectory() as directory:
+            stage = self.export(directory, field, cohort=dict(mode="anchor", frames={"01_00": 2}))
+            self.assertFalse((stage / events.FILE).exists())
+            with (stage / "入选组逐帧汇总.csv").open(encoding="utf-8-sig", newline="") as stream:
+                gfp, cy5, empty_gfp, empty_cy5 = csv.DictReader(stream)
+        for channel in (gfp, cy5):
+            self.assertEqual(
+                (channel["原始帧"], channel["入选数"], channel["等效直径有效数"]), ("2", "3", "3")
+            )
+            self.assertAlmostEqual(float(channel["等效直径均值"]), 11)
+            self.assertAlmostEqual(float(channel["等效直径样本标准差"]), 1)
+        self.assertEqual(gfp["原始荧光有效数"], "2")
+        self.assertAlmostEqual(float(gfp["原始荧光均值"]), 100)
+        self.assertAlmostEqual(float(gfp["原始荧光样本标准差"]), 100 * 2**0.5)
+        self.assertAlmostEqual(float(gfp["扣背景荧光均值"]), 0)
+        self.assertAlmostEqual(float(gfp["膜区原始荧光均值"]), 400)
+        self.assertAlmostEqual(float(gfp["内部原始荧光均值"]), 400)
+        self.assertEqual(gfp["膜区减内部有效数"], "1")
+        self.assertAlmostEqual(float(gfp["膜区减内部均值"]), 200)
+        self.assertEqual(gfp["膜区减内部样本标准差"], "")
+        self.assertEqual([float(gfp[k]) for k in region_signal.WIDTH_HEADERS], [2, 3, 1])
+        self.assertEqual((cy5["原始荧光有效数"], cy5["原始荧光均值"]), ("0", ""))
+        for channel in (empty_gfp, empty_cy5):
+            self.assertEqual((channel["原始帧"], channel["入选数"], channel["等效直径均值"]), ("3", "0", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

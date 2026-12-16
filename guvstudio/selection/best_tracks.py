@@ -1,0 +1,453 @@
+"""Rank fixed GUV identities by the number and continuity of credible native observations."""
+
+import csv
+import math
+from pathlib import Path
+from statistics import median
+
+from guvstudio.selection.clear_rules import LABELS as CLARITY
+from guvstudio.selection.clear_rules import evaluate, saved
+from guvstudio.selection.clear_rules import validate as validate_clarity
+from guvstudio.selection.track_control import STABILITY_LABELS, saved_stability, validate_stability
+from guvstudio.selection.track_stability import evaluate as evaluate_stability
+from guvstudio.selection.track_stability import signed_numbers
+
+AUDIT_NAME = "固定数量选球排名.csv"
+METHOD = {
+    "version": 1,
+    "scale": 1000,
+    "compositeWeights": {"identity": 60, "boundary": 40},
+    "identityWeights": {"eligibleFrameCoverage": 50, "adjacentRawFramePairs": 30, "longestRun": 20},
+    "boundaryWeights": {"meanEdgeCoverage": 60, "oneMinusMeanLargestEdgeGap": 20, "measuredSizeFraction": 20},
+    "minimumFrames": "每视野至少 max(2, ceil(采集帧数/2)) 个合格观测，且至少一对原始帧号相邻。",
+    "motion": "相邻原始帧至少有5个可信共同编号才估计全场平移（原生像素，两分量中位数）。"
+    "连续三帧中，两次扣漂移后位移均超过3 px与三帧最小检测直径的0.8倍两者中较大者，"
+    "且总位移不超过较短一步的一半时，排除中间观测。",
+    "observation": "合格行须身份明确、圆心及检测直径有效、原图边缘覆盖率至少0.65、最大连续边缘缺口比例至多0.25，"
+    "且通过形态判定。关闭仅清晰单球时，可接受仅因非圆或轮廓不规则被排除的观测。",
+    "rounding": "各比例转千分取最近整数，恰半向上。相邻对数分母为视野采集帧数减一。",
+    "tieBreak": "综合分相同依次比较追踪分、边界分、合格帧数、最长连续帧、相邻帧对数、尺寸实测帧数、边缘覆盖率，最后取较小球号。",
+}
+REASONS = {
+    "no_reference": "对照帧没有该编号",
+    "reference_rejected": "对照帧大小或观测证据不合格",
+    "provisional": "全部观测身份待定",
+    "no_supported": "没有身份明确且边界可信的观测",
+    "outside_size": "可信观测均未落入直径范围",
+    "single_frame": "单帧无法判断追踪连续性",
+    "short": "合格观测不足最低帧数",
+    "no_adjacent": "没有相邻原始帧的合格观测",
+}
+
+
+def validate_limit(value):
+    if value is not None and (type(value) is not int or not 1 <= value <= 500):
+        raise ValueError("固定数量应为每视野 1 至 500 个编号，或选择不限数量")
+    return value
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _positive(value):
+    return _finite(value) and value > 0
+
+
+def _round_ratio(numerator, denominator):
+    return (2 * numerator + denominator) // (2 * denominator) if denominator else 0
+
+
+def _supported(o, clear_only, strictness="standard"):
+    if len(o) <= 24 or not _finite(o[1]) or not _finite(o[2]) or not _positive(o[23]):
+        return False
+    evidence = o[24]
+    if not isinstance(evidence, dict) or type(evidence.get("keep")) is not bool:
+        return False
+    coverage = evidence.get("edgeCoverage")
+    gap = evidence.get("gapFraction")
+    reasons = evidence.get("reasons")
+    if (
+        not _finite(coverage)
+        or not 0.65 <= coverage <= 1
+        or not _finite(gap)
+        or not 0 <= gap <= 0.25
+        or not isinstance(reasons, list)
+    ):
+        return False
+    decision = evaluate(evidence, strictness) if clear_only and strictness != "standard" else evidence
+    if decision["keep"]:
+        return not decision["reasons"]
+    return not clear_only and bool(reasons) and all(r in ("nonround", "irregular_outline") for r in reasons)
+
+
+def _measured(o, circle):
+    if circle:
+        return _positive(o[4]) and _positive(o[11]) and isinstance(o[14], str) and o[14].startswith("原图")
+    return _positive(o[20]) and _positive(o[19])
+
+
+def _reversals(frames, signed_frames, scale, check):
+    suspect = set()
+    if len(frames) < 3 or not _positive(scale):
+        return suspect
+    previous = {}
+    older = {}
+    prior_t = None
+    prev_drift = None
+    for frame, signed in zip(frames, signed_frames, strict=True):
+        check()
+        t = frame["sourceFrame"]
+        current = {
+            n: o for n, o in zip(signed, frame["objects"], strict=True) if n > 0 and _supported(o, False)
+        }
+        common = current.keys() & previous.keys()
+        drift = None
+        if prior_t == t - 1 and len(common) >= 5:
+            drift = tuple(median(current[n][axis] - previous[n][axis] for n in common) for axis in (1, 2))
+        if drift is not None and prev_drift is not None:
+            for n in common & older.keys():
+                a, b, c = older[n], previous[n], current[n]
+                vx = b[1] - a[1] - prev_drift[0]
+                vy = b[2] - a[2] - prev_drift[1]
+                wx = c[1] - b[1] - drift[0]
+                wy = c[2] - b[2] - drift[1]
+                shortest = min(math.hypot(vx, vy), math.hypot(wx, wy))
+                if (
+                    shortest > max(3, 0.8 * min(a[23], b[23], c[23]) / scale)
+                    and math.hypot(vx + wx, vy + wy) <= 0.5 * shortest
+                ):
+                    suspect.add((prior_t, n))
+        older, previous = previous, current
+        prior_t = t
+        prev_drift = drift
+    return suspect
+
+
+def rank(
+    field,
+    *,
+    top_n,
+    clear_only,
+    clear_strictness="standard",
+    size_range=None,
+    reference_frame=None,
+    id_frames=None,
+    stability="off",
+    stability_result=None,
+    check=lambda: None,
+):
+    """Return fixed numeric IDs, ranking evidence and kept zero-based row indices for each frame.
+
+    id_frames optionally contains currently projected signed IDs (negative means provisional).
+    In reference mode size applies only at entry. In full-field mode it applies to each observation.
+    """
+    validate_clarity(clear_strictness)
+    validate_stability(stability)
+    limit = validate_limit(top_n)
+    if limit is None:
+        raise ValueError("计算固定数量排名需先指定目标数量")
+    frames = field["frames"]
+    total = len(frames)
+    required = max(2, (total + 1) // 2)
+    low, high = size_range if size_range is not None else field["smartSizeRange"]
+    if id_frames is None:
+        id_frames = signed_numbers(field)
+    if stability != "off":
+        if stability_result is None:
+            stability_result = evaluate_stability(
+                field,
+                stability,
+                clear_only=clear_only,
+                clear_strictness=clear_strictness,
+                id_frames=id_frames,
+                check=check,
+            )
+        allowed = [set(row) for row in stability_result["kept"]]
+    if len(id_frames) != total:
+        raise ValueError("追踪编号和采集帧数不一致")
+    scale = field.get("pixelScale") or (1 if field.get("spatialUnit") == "px" else None)
+    suspect = _reversals(frames, id_frames, scale, check)
+    circle = field.get("circleSize") is True
+    records = {}
+    approved = []
+    has_ref = set()
+    valid_ref = set()
+    prev_time = None
+    for j, frame in enumerate(frames):
+        check()
+        t = frame["sourceFrame"]
+        objects = frame["objects"]
+        good_rows = []
+        if prev_time is not None and t <= prev_time:
+            raise ValueError("视野原始帧号必须严格递增")
+        prev_time = t
+        if len(id_frames[j]) != len(objects):
+            raise ValueError("追踪编号和观测行数不一致")
+        seen = set()
+        for index, o in enumerate(objects):
+            signed = id_frames[j][index]
+            if type(signed) is not int or signed == 0 or abs(signed) in seen:
+                raise ValueError("观测中含无效或同帧重复的追踪编号")
+            number = abs(signed)
+            seen.add(number)
+            r = records.get(number)
+            if r is None:
+                r = dict(
+                    id=number,
+                    seenFrames=0,
+                    positiveFrames=0,
+                    supportedFrames=0,
+                    goodFrames=0,
+                    adjacentPairs=0,
+                    longestRun=0,
+                    measuredFrames=0,
+                    motionOutliers=0,
+                    edgeSum=0,
+                    gapSum=0,
+                    lastGood=None,
+                    run=0,
+                )
+                records[number] = r
+            r["seenFrames"] += 1
+            if t == reference_frame:
+                has_ref.add(number)
+            if signed < 0:
+                continue
+            r["positiveFrames"] += 1
+            if (t, number) in suspect:
+                r["motionOutliers"] += 1
+                continue
+            if stability != "off" and index not in allowed[j]:
+                continue
+            if not _supported(o, clear_only, clear_strictness):
+                continue
+            r["supportedFrames"] += 1
+            inside = (not low or o[23] >= low) and (not high or o[23] <= high)
+            if t == reference_frame and inside:
+                valid_ref.add(number)
+            if reference_frame is None and not inside:
+                continue
+            consecutive = r["lastGood"] == t - 1
+            r["adjacentPairs"] += int(consecutive)
+            r["run"] = r["run"] + 1 if consecutive else 1
+            r["longestRun"] = max(r["longestRun"], r["run"])
+            r["lastGood"] = t
+            r["goodFrames"] += 1
+            r["measuredFrames"] += int(_measured(o, circle))
+            r["edgeSum"] += math.floor(o[24]["edgeCoverage"] * 1000 + 0.5)
+            r["gapSum"] += math.floor(o[24]["gapFraction"] * 1000 + 0.5)
+            good_rows.append((index, number))
+        approved.append(good_rows)
+    for number, r in records.items():
+        if reference_frame is not None and number not in has_ref:
+            reason = "no_reference"
+        elif reference_frame is not None and number not in valid_ref:
+            reason = "reference_rejected"
+        elif not r["positiveFrames"]:
+            reason = "provisional"
+        elif not r["supportedFrames"]:
+            reason = "no_supported"
+        elif not r["goodFrames"]:
+            reason = "outside_size"
+        elif total == 1:
+            reason = "single_frame"
+        elif r["goodFrames"] < required:
+            reason = "short"
+        elif r["adjacentPairs"] == 0:
+            reason = "no_adjacent"
+        else:
+            reason = ""
+        good = r["goodFrames"]
+        edge = _round_ratio(r.pop("edgeSum"), good)
+        gap = _round_ratio(r.pop("gapSum"), good)
+        r.pop("lastGood")
+        r.pop("run")
+        identity = _round_ratio(
+            50 * _round_ratio(1000 * good, total)
+            + 30 * _round_ratio(1000 * r["adjacentPairs"], max(0, total - 1))
+            + 20 * _round_ratio(1000 * r["longestRun"], total),
+            100,
+        )
+        boundary = (
+            _round_ratio(
+                60 * edge + 20 * (1000 - gap) + 20 * _round_ratio(1000 * r["measuredFrames"], good), 100
+            )
+            if good
+            else 0
+        )
+        r.update(
+            reason=reason,
+            eligible=not reason,
+            rank=None,
+            selected=False,
+            edgePermille=edge,
+            gapPermille=gap,
+            identityScore=identity,
+            boundaryScore=boundary,
+            score=_round_ratio(60 * identity + 40 * boundary, 100),
+        )
+    eligible = sorted(
+        (r for r in records.values() if r["eligible"]),
+        key=lambda r: (
+            -r["score"],
+            -r["identityScore"],
+            -r["boundaryScore"],
+            -r["goodFrames"],
+            -r["longestRun"],
+            -r["adjacentPairs"],
+            -r["measuredFrames"],
+            -r["edgePermille"],
+            r["id"],
+        ),
+    )
+    for pos, r in enumerate(eligible, 1):
+        r.update(rank=pos, selected=pos <= limit)
+    selected = [r["id"] for r in eligible[:limit]]
+    members = set(selected)
+    rejected = sorted((r for r in records.values() if not r["eligible"]), key=lambda r: r["id"])
+    return dict(
+        version=1,
+        requested=limit,
+        selected=selected,
+        eligible=len(eligible),
+        totalFrames=total,
+        minimumFrames=required,
+        referenceCandidateCount=len(valid_ref) if reference_frame is not None else None,
+        rows=eligible + rejected,
+        kept=[[i for i, n in row if n in members] for row in approved],
+    )
+
+
+AUDIT_HEADERS = [
+    "视野编号",
+    "来源",
+    "视野",
+    "原始对照帧",
+    "大小下限",
+    "大小上限",
+    "尺寸单位",
+    "仅清晰单球",
+    "每视野目标数",
+    "实际入选编号数",
+    "可用采集帧数",
+    "最低合格帧数",
+    "名次",
+    "GUV编号",
+    "入选",
+    "判定",
+    "综合分(千分)",
+    "追踪连续性分(千分)",
+    "边界证据分(千分)",
+    "有观测帧数",
+    "身份明确帧数",
+    "瞬时折返疑点帧数",
+    "原图与身份连续性证据合格帧数",
+    "合格帧数",
+    "最长连续原始帧数",
+    "合格相邻帧对数",
+    "正式边界实测帧数",
+    "平均边缘覆盖率(千分比)",
+    "平均最长边缘缺口比例(千分比)",
+    "清晰筛选档位",
+    "稳定性筛选档位",
+]
+
+
+def audit_rows(
+    field,
+    result,
+    clear_only,
+    size_range,
+    reference_frame,
+    clear_strictness="standard",
+    stability="off",
+    excluded=(),
+    included=(),
+):
+    # Preserve automatic ranks and never promote a runner-up after a manual removal.
+    excluded_numbers = {int(x.rsplit("_G", 1)[1]) for x in excluded}
+    included_numbers = {int(x.rsplit("_G", 1)[1]) for x in included}
+    final = (set(result["selected"]) - excluded_numbers) | included_numbers
+    count = len(final)
+    base = [
+        field["key"],
+        field.get("source", ""),
+        field["label"],
+        reference_frame,
+        *size_range,
+        field["spatialUnit"],
+        "是" if clear_only else "否",
+        result["requested"],
+        count,
+        result["totalFrames"],
+        result["minimumFrames"],
+    ]
+    for r in result["rows"]:
+        note = REASONS.get(r["reason"]) or ("入选" if r["selected"] else "符合证据要求，超出目标名额")
+        if r["id"] in excluded_numbers:
+            note = "复核时手动移除"
+        elif r["id"] in included_numbers:
+            note = f"复核时手动加入（自动判定为{note}）"
+        yield [
+            *base,
+            r["rank"],
+            f"{field['key']}_G{r['id']:02d}",
+            "是" if r["id"] in final else "否",
+            note,
+            r["score"],
+            r["identityScore"],
+            r["boundaryScore"],
+            r["seenFrames"],
+            r["positiveFrames"],
+            r["motionOutliers"],
+            r["supportedFrames"],
+            r["goodFrames"],
+            r["longestRun"],
+            r["adjacentPairs"],
+            r["measuredFrames"],
+            r["edgePermille"],
+            r["gapPermille"],
+            CLARITY[clear_strictness] if clear_only else "关闭",
+            STABILITY_LABELS[stability],
+        ]
+
+
+def write_audit(stage, study, check=lambda: None):
+    options = study.get("simpleAnalysis") or {}
+    limit = validate_limit(options.get("topN"))
+    path = Path(stage) / "results" / AUDIT_NAME
+    if limit is None:
+        path.unlink(missing_ok=True)
+        return None
+    from guvstudio.selection.cohort import analysis_window, membership_frame, normalize
+
+    fields = study["fields"]
+    cohort = normalize(options.get("cohort"), fields, allow_extra=bool(study.get("previewOnly")))
+    clear = study["smartAnalysis"]["clearOnly"]
+    strictness = saved(study)
+    stability = saved_stability(study)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(AUDIT_HEADERS)
+        for f in fields:
+            f = analysis_window(f, cohort)
+            ref = membership_frame(cohort, f["key"])
+            bounds = f["smartSizeRange"]
+            result = rank(
+                f,
+                top_n=limit,
+                clear_only=clear,
+                clear_strictness=strictness,
+                stability=stability,
+                size_range=bounds,
+                reference_frame=ref,
+                check=check,
+            )
+            excluded = options.get("excludedIds", {}).get(f["key"], [])
+            included = options.get("includedIds", {}).get(f["key"], [])
+            writer.writerows(
+                audit_rows(f, result, clear, bounds, ref, strictness, stability, excluded, included)
+            )
+    return path

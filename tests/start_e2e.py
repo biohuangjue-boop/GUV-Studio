@@ -1,0 +1,184 @@
+"""Run the desktop handoff against a temporary five-frame sequence.
+
+Run directly with Python on Windows. No browser launches or real project changes.
+"""
+
+import os
+import sys
+import tempfile
+import tkinter as tk
+from pathlib import Path
+from time import monotonic, sleep
+from tkinter import messagebox
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import App
+from guvstudio.review.session import DesktopReviewServer
+from guvstudio.selection.postselection import load_project
+
+
+def make_sequence(path):
+    path.mkdir()
+    for frame in range(5):
+        plane = np.zeros((240, 320), np.uint16)
+        for x, y, r in [(60, 60, 24), (110, 110, 26), (208, 80, 32), (220, 175, 40)]:
+            cv2.circle(plane, (x + frame, y), r, 2000, 3)
+        plane = cv2.GaussianBlur(plane, (5, 5), 1.0)
+        cv2.imencode(".png", plane)[1].tofile(path / f"frame{frame + 8}.png")
+
+
+def exercise(root, folder):
+    errors = []
+
+    def fail(*args, **kwargs):
+        errors.append(args)
+
+    root.report_callback_exception = fail
+    messagebox.showerror = messagebox.showwarning = fail
+    app = App(root)
+    p = app.simple
+    pages = []
+    app.open_simple_page = lambda project, **kw: pages.append((Path(project), kw))
+    app.directory.set(str(folder / "result"))
+    app.params["workers"].set("2")
+
+    def wait(until, timeout=75):
+        deadline = monotonic() + timeout
+        while not until():
+            root.update()
+            if errors:
+                raise AssertionError(errors)
+            if monotonic() >= deadline:
+                raise AssertionError((app.task, app.status.get()))
+            sleep(0.015)
+        root.update()
+        if errors:
+            raise AssertionError(errors)
+
+    testdata = folder / "sequence"
+    make_sequence(testdata)
+    app.import_files(list(reversed(sorted(testdata.glob("*.png")))))
+    assert app.busy and app.task == "intake"
+    wait(lambda: not app.busy)
+    assert len(app.sources) == 1
+    info = next(iter(app.source_info.values()))
+    assert [f.stem for f in info.files] == [f"frame{n}" for n in range(8, 13)]
+    app.import_files([testdata])
+    wait(lambda: not app.busy)
+    assert len(app.sources) == 1
+    p.use_trial.set(True)
+    p.detection_box.current(2)
+    p.change_detection_policy()
+    p.outline_box.current(1)
+    p.change_outline_mode()
+    assert not p.clear_only.get()
+    p.run_button.invoke()
+    assert app.task == "simple_trial"
+    wait(lambda: not app.busy)
+    assert p.trial and pages[-1][1]["review"]
+    assert len(p.trial.fields[0]["frames"]) == 3
+    assert pages[-1][1]["query"]["workers"] == 2
+    assert pages[-1][1]["query"]["trialFrames"] == 3
+    p.draw()
+    assert len(p.pick_points) == 4, (len(p.pick_points), p.counts_label["text"])
+    old_photo = p.photo
+    p.toggle_raw()
+    assert all(p.canvas.itemcget(i, "state") == "hidden" for i in p.canvas.find_withtag("overlay"))
+    p.toggle_raw()
+    p.ranges["px"][0].set("30")
+    p.strength_value.set(10)
+    p.draw()
+    assert p.photo is old_photo and "补测" not in p.stale_label["text"]
+    p.strength_value.set(5)
+    trial = p.trial
+    assert "无需读取原图" in p.retry_explanation(), p.retry_explanation()
+    p.trial_count.set("5")
+    assert "试跑窗口" in p.retry_explanation(), p.retry_explanation()
+    p.trial_count.set("3")
+    p.retry_button.invoke()
+    wait(lambda: not app.busy)
+    assert p.trial.root != trial.root
+    assert p.trial.study["simpleAnalysis"]["reusedFrom"] == trial.study["study"]
+    assert p.trial.study["smartAnalysis"]["ranges"]["px"] == [30, 0]
+    print("Trial preview, frame overlays, channel intake and cached trial filters passed.", flush=True)
+    p.limit_enabled.set(True)
+    p.limit_value.set("2")
+    p.scope_box.current(3)
+    p.edit_scope()
+    p.scope_number.set("2")
+    p.strength_value.set(7)
+    wanted = p.run_settings()
+    p.run_button.invoke()
+    assert app.busy and app.task == "simple_full"
+    wait(lambda: not app.busy)
+    result = load_project(p.finished)
+    cfg = result.study["simpleAnalysis"]
+    assert cfg["topN"] == 2 and cfg["cohort"] == wanted.cohort
+    assert cfg["relink"] == wanted.relink
+    assert cfg["workers"] == 2
+    assert len(result.fields[0]["frames"]) == 5
+    assert p.can_continue_review()
+    assert pages[-1][0] == result.root and not pages[-1][1].get("review")
+    assert not (result.root / "正式统计").exists()
+    p.scope_box.current(2)
+    p.edit_scope()
+    p.scope_number.set("3")
+    p.run_button.invoke()
+    wait(lambda: not app.busy)
+    after = load_project(p.finished)
+    assert after.study["simpleAnalysis"]["reusedFrom"] == result.study["study"]
+    assert after.study["simpleAnalysis"]["cohort"] == {"mode": "reference", "frames": {"01_00": 3}}
+    print("Full run, top N, relink level, timeline, reference and cached rescreen passed.", flush=True)
+    server = DesktopReviewServer(
+        activity=lambda state: app.messages.put(("web_activity", state)), task_lock=app.task_lock
+    )
+    app.review_server = server
+    server._url(after.root, "单球原图与轨迹.html")
+    settings = p.run_settings().payload()
+    settings.update(workers=3, clearOnly=True, topN=1)
+    status, _ = server.submit(server.by_root[after.root], settings)
+    assert status == 202, status
+    wait(lambda: app.handled_web_job == 1 and not app.busy)
+    assert app.params["workers"].get() == "3"
+    assert p.limit_value.get() == "1" and p.clear_only.get() and p.can_continue_review()
+    assert p.finished != after.root
+    result = p.finished
+    server._url(result, "单球原图与轨迹.html")
+    status, _ = server.submit(server.by_root[result], dict(action="confirm"))
+    assert status == 202, status
+    wait(lambda: app.handled_web_job == 2 and not app.busy)
+    assert p.finished != result
+    assert (p.finished / "正式统计/入选组逐帧汇总.csv").is_file()
+    assert p.can_continue_review()
+    p.share_button.invoke()
+    assert app.task == "archive"
+    wait(lambda: not app.busy)
+    package = p.finished.with_name(p.finished.name + ".zip")
+    with ZipFile(package) as zipped:
+        assert zipped.testzip() is None
+        expected = [
+            "正式统计/入选组逐帧汇总.csv",
+            "单球原图与轨迹.html",
+            "viewer.js",
+            "review_data.js",
+            "data/study.js",
+        ]
+        assert all(p.finished.name + "/" + name in zipped.namelist() for name in expected)
+    assert not errors, errors
+    print(
+        "Desktop review server, browser parameter adoption, confirmed statistics and ZIP passed.", flush=True
+    )
+    app.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="guv-start-") as path:
+        with patch.dict(os.environ, LOCALAPPDATA=path):
+            root = tk.Tk()
+            root.withdraw()
+            exercise(root, Path(path))

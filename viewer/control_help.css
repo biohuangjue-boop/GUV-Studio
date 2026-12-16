@@ -1,0 +1,9 @@
+#control-tip {
+  position:fixed; z-index:1200; max-width:min(360px,calc(100vw - 20px)); padding:10px 13px;
+  background:#102f38; color:white; border-radius:7px; box-shadow:0 4px 14px #09252d26;
+  font:13px/1.6 "Microsoft YaHei UI",sans-serif; pointer-events:none; overflow-wrap:anywhere
+}
+button.help {
+  width:18px; height:18px; padding:0; border-radius:50%; font:bold 12px/16px Arial,sans-serif;
+  background:transparent; color:#326b73; border:1px solid #8badb2; cursor:help
+}

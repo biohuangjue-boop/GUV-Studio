@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>参数与追踪复核 · GUV</title>
+<link rel="stylesheet" href="track_compare.css">
+</head>
+<body>
+<header><div class="wrap mast"><a id="back" href="index.html">← 逐球复核</a><h1>参数与追踪复核</h1><span id="studyName"></span></div></header>
+<main class="wrap">
+<p id="failure" hidden role="alert"></p>
+<div id="app" hidden>
+<section class="nav panel"><label>视野<select id="field"></select></label><button id="play" aria-label="同步播放左右方案" aria-pressed="false">▶ 同步播放</button><label class="speed">播放速度<select id="fps"><option value="0.5">0.5 帧/秒</option><option value="1">1 帧/秒</option><option value="2" selected>2 帧/秒</option><option value="4">4 帧/秒</option><option value="8">8 帧/秒</option></select></label><div class="frameBox"><span>原始帧</span><div class="inline"><button id="prev" aria-label="上一帧">‹</button><select id="frame" aria-label="浏览原始帧"></select><button id="next" aria-label="下一帧">›</button></div></div><label class="grow">同步浏览<input type="range" id="time" min="0" step="1"></label><button id="resetView">适合画面</button></section>
+<p id="availability" class="note"></p>
+<div class="pair" id="controls"></div><div class="handoff"><p id="chooseNote" class="note">记住各视野采用的方案后，可合并下载一份 JSON，交给桌面程序确认。未选的视野不进入这份文件。</p><p id="chosen" class="note" role="status"></p></div>
+<section id="basketPanel" class="panel basket"><div class="toolbar"><h2>已选视野</h2><button id="bundle" disabled>打包已选视野（0）</button><button id="clearBasket" disabled>清空已选</button></div>
+<p id="basketNote" class="note"></p><details><summary>查看或移除已选方案</summary><ul id="basketItems"></ul></details></section>
+<p id="error" role="alert" hidden></p>
+<section class="view panel">
+<div class="toolbar"><h2>同帧原图</h2><label><input id="outlines" type="checkbox" checked> 显示轮廓</label><button id="zoomOut" aria-label="缩小">−</button><span id="zoom">1×</span><button id="zoomIn" aria-label="放大">＋</button><label><input id="trail" type="checkbox" checked> 选中球轨迹</label><label><input id="follow" type="checkbox"> 跟随选中球</label></div>
+<div class="pair" id="images"></div>
+<div class="legend"><span><b class="dot match"></b>位置对应</span><span><b class="dot only"></b>本侧独有</span><span><b class="dot amb"></b>对应待定</span><span><b class="dot focus"></b>选中</span><span>虚线为检测等效圆示意；缺直径用十字标记。选中后可看同一方案前后各三帧的圆心轨迹。实线向前回看，虚线向后查看，缺测断开。</span></div>
+</section>
+<div class="pair bottom">
+<section class="panel detail"><h2>逐球跨帧查看</h2><div class="inline"><label>编号来自<select id="trackSide"><option value="a">左侧方案</option><option value="b">右侧方案</option></select></label><label class="grow">原编号<input id="trackID" list="trackIDs" placeholder="输入完整编号或 G 号"><datalist id="trackIDs"></datalist></label><button id="find">选中编号</button><button id="center">放大到球</button></div><p id="picked" aria-live="polite"></p><div id="strip" aria-label="选中编号的逐帧状态"></div><p id="stripKey" class="muted"></p></section>
+<section class="panel detail"><h2>当前帧对应</h2><p id="stats" aria-live="polite"></p><label>最大中心距离（原图 px，0 为自动）<input type="number" min="0" step="0.5" id="tol" value="0"></label><details id="changes"><summary>本帧独有、待定与编号变化</summary><p id="changeText"></p></details><details><summary>如何判定两侧是同一个球</summary><p>在原图坐标寻找空间邻近且大小相容的球，只有双方互为最佳候选、并且与次选有足够分数差距时才建立一对一对应。相邻候选难区分时标为待定。相同编号不参与配对。自动距离随较小球直径变化。独有和待定均需结合原图核实。</p></details></section>
+</div>
+<section class="panel timeline"><div class="toolbar"><h2>逐帧变化</h2><button id="prevRisk">上一疑点帧</button><button id="nextRisk">下一疑点帧</button><button id="download">下载逐帧对比 CSV</button><label><input id="diffOnly" type="checkbox"> 只看有差异或缺算的帧</label></div><div class="scroll"><table><thead><tr><th>原始帧</th><th>左侧入选</th><th>右侧入选</th><th>右 − 左</th><th>位置对应</th><th>仅左 / 仅右</th><th>待定 左 / 右</th><th>配对编号变化</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted" id="tableNote">点击行可查看原图。编号变化按同一左侧编号最近一次有把握的右侧对应比较。母项目的面积与荧光报表使用母项目原有方案。</p></section>
+</div></main>
+<script src="data/study.js"></script><script src="data/review_variants.js"></script><script src="track_compare.js"></script>
+</body></html>
+

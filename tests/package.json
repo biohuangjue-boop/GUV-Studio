@@ -1,0 +1,11 @@
+{
+  "name": "guv-studio-review-tests",
+  "private": true,
+  "description": "Offline browser interaction tests for GUV Studio",
+  "scripts": {
+    "test": "node --test review_data.test.cjs review_ui_workspace.test.cjs"
+  },
+  "dependencies": {
+    "jsdom": "26.1.0"
+  }
+}

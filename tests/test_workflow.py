@@ -1,0 +1,271 @@
+"""Complete synthetic microscopy projects. No user images or installation required."""
+
+import csv
+import gc
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np
+import tifffile
+
+import analysis
+from guvstudio.pipeline.smart import run
+from guvstudio.project.originals import _restore_plan
+from guvstudio.project.registry import _local_record
+from guvstudio.reporting.statistics import FILES, FRAME_COUNTS
+from guvstudio.review.apply import apply
+from guvstudio.review.plan import plan_update, read_context
+from guvstudio.selection.observation_filter import key as observation_key
+from guvstudio.selection.postselection import load_project
+
+
+def sample(path):
+    y, x = np.indices((280, 400))
+    a = np.full((7, 2, *x.shape), 100, np.uint16)
+    for t, (rim, gfp) in enumerate(a):
+        for i, (xc, yc, r) in enumerate(
+            [(72, 68, 27), (175, 72, 25), (302, 70, 30), (108, 190, 24), (264, 194, 38)]
+        ):
+            d = np.hypot(x - xc - (t // 3), y - yc)
+            rim += np.rint(3900 * np.exp(-0.5 * ((d - r) / 1.45) ** 2)).astype(np.uint16)
+            gfp[d < r - 3] = 3700 - 600 * t + i
+    tifffile.imwrite(
+        path,
+        a,
+        ome=True,
+        photometric="minisblack",
+        metadata=dict(
+            axes="TCYX", Channel=dict(Name=["At647", "EGFP"]), PhysicalSizeX=0.2, PhysicalSizeY=0.2
+        ),
+    )
+    return analysis.Source(str(path), 1, 0, 0, 0.2, locator_channel=0)
+
+
+def rows(path):
+    with path.open(encoding="utf-8-sig", newline="") as inp:
+        return list(csv.DictReader(inp))
+
+
+def settings(**changes):
+    return dict(
+        dict(
+            action="full",
+            ranges={"µm": [0, 0]},
+            clearOnly=False,
+            stability="off",
+            trackingFit="recommended",
+            trialFrames=None,
+            workers=2,
+        ),
+        **changes,
+    )
+
+
+class Workflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        d = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(d.cleanup)
+        cls.root = Path(d.name)
+        env = patch.dict(os.environ, LOCALAPPDATA=str(cls.root / "registry"))
+        env.start()
+        cls.addClassCleanup(env.stop)
+        cls.addClassCleanup(cls.close_reader)
+        cls.src = sample(cls.root / "原图.ome.tif")
+        cls.trial = run(
+            [cls.src],
+            {"µm": [0, 0]},
+            cls.root,
+            workers=2,
+            trial_frames=3,
+            clear_only=False,
+            stability="off",
+            strategy=dict(candidate_mode="free_outline", detection_policy="quantity"),
+        )
+        cls.full = apply(cls.trial, settings())
+        cls.project = load_project(cls.full)
+        cls.field = cls.project.fields[0]
+        cls.key = cls.field["key"]
+
+    @staticmethod
+    def close_reader():
+        if hasattr(analysis._readers, "load"):
+            for reader, _ in analysis._readers.load.items.values():
+                if hasattr(reader, "reader") and hasattr(reader.reader, "close"):
+                    reader.reader.close()
+            analysis._readers.load.cache_clear()
+        gc.collect()
+
+    def test_preview_to_full_and_fixed_measurements(self):
+        self.assertTrue(load_project(self.trial).study["previewOnly"])
+        self.assertEqual(len(self.field["frames"]), 7)
+        self.assertFalse((self.full / "正式统计").exists())
+        self.assertRaises(ValueError, apply, self.trial, {"action": "confirm"})
+        self.assertEqual(self.field["locator"], 0)
+        self.assertTrue(self.field.get("referenceAll"))
+        original = rows(self.full / self.field["referenceCsv"])
+        self.assertEqual(len(original), sum(len(f["objects"]) for f in self.field["frames"]))
+        self.assertEqual(tuple(original[0]), analysis.REFERENCE_HEADERS)
+        ids = [set(o[0] for o in f["objects"]) for f in self.field["frames"]]
+        self.assertGreaterEqual(len(set.intersection(*ids)), 5)
+        timer = json.loads((self.full / "计算记录.json").read_text("utf8"))
+        self.assertEqual(timer["updatePlan"]["kind"], "extend")
+        self.assertEqual(timer["fields"][self.key]["replayed"], 3)
+        self.assertEqual(plan_update(read_context(self.full), settings()).kind, "filter")
+
+    def test_noop_reuses_only_identical_draft(self):
+        before = set(self.root.iterdir())
+        with patch(
+            "guvstudio.review.apply.copy_for_review", side_effect=AssertionError("同样设置又复制项目")
+        ):
+            self.assertEqual(apply(self.full, settings()), self.full)
+        self.assertEqual(set(self.root.iterdir()), before)
+        first = self.field["frames"][0]["objects"][0][0]
+        version = apply(self.full, settings(excludedIds={self.key: [first]}))
+        self.assertNotEqual(version, self.full)
+        self.assertEqual(apply(version, settings(excludedIds={self.key: [first]})), version)
+        self.assertNotEqual(apply(version, settings(excludedIds={})), version)
+
+    def test_forward_window_keeps_unassigned_candidates_and_restores_all(self):
+        early = [1, 2, 3]
+        forward = apply(self.full, settings(cohort=dict(mode="forward", frames={self.key: 4})))
+        version = load_project(forward)
+        self.assertEqual([f["sourceFrame"] for f in version.fields[0]["frames"]], [4, 5, 6, 7])
+        db = sqlite3.connect((forward / "data/GUV候选库.sqlite").as_uri() + "?mode=ro", uri=True)
+        try:
+            active = db.execute("SELECT version FROM revisions ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+            self.assertEqual(
+                [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT frame FROM frames WHERE version=? AND in_scope=0 ORDER BY frame", (active,)
+                    )
+                ],
+                early,
+            )
+            count, ids = db.execute(
+                "SELECT COUNT(*), COUNT(track) FROM membership WHERE version=? AND frame<4 AND state=?",
+                (active, "早于追踪起始帧"),
+            ).fetchone()
+            expected = sum(len(row["objects"]) for row in self.field["frames"][:3])
+            self.assertEqual((count, ids), (expected, 0))
+            self.assertGreater(expected, 0)
+        finally:
+            db.close()
+        restored = apply(forward, settings(cohort=dict(mode="all", frames={})))
+        final = load_project(restored).fields[0]
+        self.assertEqual([r["sourceFrame"] for r in final["frames"]], list(range(1, 8)))
+        self.assertEqual(
+            [r["candidateKeys"] for r in final["frames"]], [r["candidateKeys"] for r in self.field["frames"]]
+        )
+
+    def test_optional_outline_search(self):
+        self.assertNotIn("localRecovery", self.field)
+        new = apply(self.full, settings(searchMissing=True))
+        self.assertNotEqual(new, self.full)
+        f = load_project(new).fields[0]
+        self.assertEqual(f["localRecovery"]["outlineSearch"], 1)
+        self.assertNotIn("localRecovery", load_project(self.full).fields[0])
+        self.assertEqual(
+            [fr["candidateKeys"] for fr in self.field["frames"]], [fr["candidateKeys"] for fr in f["frames"]]
+        )
+
+    def test_offline_filter_masks_anchor_and_final_reference_subset(self):
+        f = self.field
+        first = f["frames"][0]["objects"][0][0]
+        second = f["frames"][4]["objects"][1][0]
+        m = observation_key(f["frames"][4], 1)
+        params = settings(
+            cohort=dict(mode="anchor", frames={self.key: 4}),
+            excludedIds={self.key: [first]},
+            excludedObservations={self.key: [m]},
+        )
+        with patch("guvstudio.imaging.sources.source_data", side_effect=AssertionError("重读了原图")):
+            new = apply(self.full, params)
+            version = load_project(new)
+            self.assertEqual(version.fields[0]["frames"], f["frames"])
+            self.assertFalse((new / "正式统计").exists())
+            cfg = dict(action="confirm", eventDetection=dict(change=10, gap=30))
+            out = apply(new, cfg)
+            self.assertEqual(out, apply(new, cfg))
+        folder = out / "正式统计"
+        self.assertTrue((folder / "GUV大小事件.csv").is_file())
+        self.assertTrue((folder / "入选组逐帧汇总.csv").is_file())
+        obj = rows(folder / FILES["observations"])
+        expected = {
+            (fr["sourceFrame"], o[0])
+            for fr in f["frames"][3:]
+            for o in fr["objects"]
+            if o[0] != first and (fr["sourceFrame"], o[0]) != (5, second)
+        }
+        got = {(int(row["原始帧"]), row["GUV编号"]) for row in obj}
+        self.assertTrue(expected)
+        self.assertEqual(expected, got)
+        self.assertEqual(len(rows(folder / FILES["signals"])), 2 * len(expected))
+        for name in (FRAME_COUNTS, FILES["counts"]):
+            self.assertEqual([int(r["原始帧"]) for r in rows(folder / name)], [4, 5, 6, 7])
+        refs = rows(folder / "入选组参考格式" / (self.key + ".csv"))
+        self.assertEqual({(int(r["Time"]), r["Name"]) for r in refs}, expected)
+        self.assertEqual(len(refs), len(obj))
+        all_refs = rows(self.full / f["referenceCsv"])
+        self.assertEqual(refs, [r for r in all_refs if (int(r["Time"]), r["Name"]) in expected])
+        self.assertFalse((self.full / "正式统计").exists())
+
+    def test_region_measure_and_offline_restore(self):
+        cfg = self.project.study["simpleAnalysis"]
+        new = apply(self.full, settings(regionWidths=[2, 4, 2]))
+        self.assertEqual(load_project(new).study["simpleAnalysis"]["updatePlan"]["kind"], "regions")
+        with patch("guvstudio.imaging.sources.source_data", side_effect=AssertionError("还原时读了原图")):
+            restored = apply(new, settings(regionWidths=cfg["regionWidths"]))
+        for fr, old in zip(load_project(restored).fields[0]["frames"], self.field["frames"], strict=True):
+            self.assertEqual(fr["objects"], old["objects"])
+
+    def test_top_n_and_manual_reintroduction(self):
+        limited = apply(self.full, settings(topN=2))
+        version = apply(limited, dict(action="confirm"))
+        counts = rows(version / "正式统计" / FILES["counts"])
+        self.assertEqual([int(x["入选数"]) for x in counts], [2] * 7)
+        all_ids = set(o[0] for o in self.field["frames"][0]["objects"])
+        chosen = {x["GUV编号"] for x in rows(version / "正式统计" / FILES["observations"])}
+        self.assertEqual(len(chosen), 2)
+        add = min(all_ids - chosen)
+        more = apply(limited, dict(action="confirm", includedIds={self.key: [add]}))
+        self.assertNotEqual(more, version)
+        self.assertIn(add, {x["GUV编号"] for x in rows(more / "正式统计" / FILES["observations"])})
+
+    def test_changed_raw_fingerprint_blocks_replay(self):
+        data = analysis.source_data(self.src)
+        plane = data.plane
+
+        def changed(*args):
+            buf = plane(*args).copy()
+            buf[0, 0] += 1
+            return buf
+
+        with patch.object(data, "plane", side_effect=changed):
+            with self.assertRaisesRegex(ValueError, "定位像素"):
+                _restore_plan(self.project, self.field, self.src, lambda: None)
+        self.assertTrue(_local_record(self.full.name).is_file())
+
+    def test_cancelled_filter_leaves_parent_unchanged(self):
+        files = set(self.root.iterdir())
+
+        def stop():
+            return any(p.name.endswith(".running") for p in self.root.iterdir())
+
+        with self.assertRaises(analysis.Cancelled):
+            apply(self.full, settings(topN=2), stopped=stop)
+        self.assertEqual(files, set(self.root.iterdir()))
+        self.assertEqual(self.project.study, load_project(self.full).study)
+
+
+if __name__ == "__main__":
+    unittest.main()

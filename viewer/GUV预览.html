@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>GUV 逐帧原图</title>
+<link rel="stylesheet" href="simple.css">
+<link rel="stylesheet" href="review_workspace.css"><script src="review_workspace.js" defer></script>
+<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script></head>
+<body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a></nav></header>
+<p id="tuning-version" class="hint"></p><p id="guide"></p>
+<div class="trial-grid"><aside>
+<div class="controls tuning">
+<h2>入选条件 <button type="button" class="help" data-tip-source="stability-guide" aria-label="参数如何生效">?</button></h2>
+<label><input id="clear" type="checkbox"> 只选清晰单球</label><label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口；标准沿用原判；严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
+<label class="tracking-strength-control" data-tip="调高可放宽同一编号的断轨接回阈值。">接回力度 <input id="tracking-strength" type="range" min="0" max="10" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label><label>时间入选条件 <select id="stability-mode"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option></select></label>
+<label>最小直径 <input id="lo" data-tip="按等效直径过滤，填 0 表示不限下限。" type="number" min="0" step="any"></label><input id="loBar" aria-label="最小直径滑杆" type="range" min="0">
+<label>最大直径 <input id="hi" data-tip="填 0 表示不限上限。" type="number" min="0" step="any"></label><input id="hiBar" aria-label="最大直径滑杆" type="range" min="0">
+<span id="units"></span>
+</div>
+<p id="stability-guide" hidden></p>
+<details id="top-panel" class="top-ranking"><summary>按质量限选与排名 <span id="top-badge" class="hint"></span></summary>
+<div class="toolRow"><label><input id="top-enabled" data-tip="根据置信度和追踪稳定性优先保留可靠编号。" type="checkbox"> 限制每个视野的入选数</label>
+<label id="top-limit-label" hidden>每视野最多 <input id="top-limit" type="number" min="1" max="500" step="1" value="70" required> 颗</label></div>
+<div id="top-rank-content"></div></details>
+<div class="controls trial-run">
+  <label data-tip="只影响浏览范围和下一次试跑。全段运行会处理全部帧。"><input id="subset" type="checkbox"> 只看前</label>
+  <label><input id="n" aria-label="试跑帧数" type="number" min="3" max="10" step="1" value="5" required> 帧</label>
+  <label data-tip="本次原图计算最多使用的并行进程数。">进程上限 <input id="trial-workers" type="number" min="1" max="12" step="1" value="10" required></label>
+</div>
+<footer><div><button id="applyFull" type="button">运行全段并复核</button> <button id="applyTrial" type="button">重新试跑</button>
+  <button id="trial-reset" type="button" hidden>撤销参数修改</button></div>
+  <div id="review-progress" hidden>
+    <progress id="review-progress-value" aria-label="当前步骤进度"></progress>
+    <span id="review-cancel-status" role="status"></span><button id="review-cancel" type="button" hidden>取消任务</button>
+  </div>
+  <span id="apply-impact" class="hint"></span><span id="status" role="status"></span>
+</footer>
+</aside>
+<article>
+<div class="controls timeline">
+<label>视野 <select id="field"></select></label><button id="prev" type="button">上一帧</button><label>原始帧 <select id="frame"></select></label>
+<button id="next" type="button">下一帧</button><button id="play" type="button">播放</button>
+<label title="显示选中球的橙色膜区取样范围"><input id="show-membrane" type="checkbox"> 膜区</label> <label title="显示选中球的青色内部取样范围"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="excluded" type="checkbox" checked> 显示未入选</label></div>
+<section aria-live="polite"><strong id="count"></strong><button type="button" class="help" data-tip-source="settings" aria-label="查看追踪详情">?</button><span id="settings" hidden></span></section>
+<div class="image"><canvas id="canvas" aria-label="原始定位图及入选、排除轮廓"></canvas></div>
+<div class="legend"><span><i class="kept"></i>入选</span><span><i class="uncertain"></i>身份待定</span><span id="waiting-key" hidden><i class="waiting"></i>稳定性不足</span><span><i class="rejected"></i>未入选</span><span id="changedKey" hidden>◆ 蓝点 · 编号或待定状态改变</span></div>
+<p id="details">点击轮廓可查看编号、大小和入选依据。</p><a id="track" hidden>查看单球数据</a>
+</article>
+</div>
+<div id="expert-controls" tabindex="-1"></div>
+<nav><a href="#title">返回预览</a></nav>
+</main></body></html>

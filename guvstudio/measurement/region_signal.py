@@ -1,0 +1,351 @@
+"""Two disjoint native-pixel regions per measured contour, reused across channels."""
+
+import gzip
+import hashlib
+import json
+from contextlib import ExitStack
+
+import cv2
+import numpy as np
+
+HEADERS = [
+    zone + metric
+    for zone in ("膜区", "内部")
+    for metric in ("原始均值", "扣背景均值", "像素数", "达到编码上限(%)", "定量状态")
+]
+DEFAULT = (1.5, 1.5, 1.5)  # inward, outward, unused gap in native pixels
+
+
+def normalize(widths=None):
+    if widths is None:
+        return DEFAULT
+    if (
+        not isinstance(widths, (list, tuple))
+        or len(widths) != 3
+        or any(type(x) not in (int, float) or not 0 <= x <= 20 or x * 2 != int(x * 2) for x in widths)
+    ):
+        raise ValueError("膜区内宽、外宽和间隔需为 0–20 的数值，步长 0.5 像素。")
+    if widths[0] + widths[1] == 0:
+        raise ValueError("膜区内宽和外宽不能同时为零。")
+    return tuple(float(x) for x in widths)
+
+
+def method(widths=None):
+    inward, outward, gap = normalize(widths)
+    return dict(
+        version=2,
+        inwardPx=inward,
+        outwardPx=outward,
+        gapPx=gap,
+        interiorInsetPx=inward + gap,
+        minimumPixels=9,
+        minimumRetainedFraction=0.5,
+        description=f"膜区沿实测轮廓向内 {inward:g}、向外 {outward:g} 个原图像素，"
+        f"向内再留 {gap:g} 像素间隔，内部距轮廓超过 {inward + gap:g} 像素。"
+        "剔除与同帧其他已测轮廓或膜区重合的像素。各区独立计算每像素均值，"
+        "减去同帧同通道外部背景 P20 得扣背景值。膜区可能混入两侧信号，不能直接表示膜上浓度。",
+    )
+
+
+METHOD = method()
+WIDTH_HEADERS = ["膜区内宽(px)", "膜区外宽(px)", "内部间隔(px)"]
+DELTA = "膜区减内部"
+
+
+def saved_widths(field):
+    info = field.get("regionFluorescence") or {}
+    if not info:
+        return [None] * 3
+    # 1.42 stored only a symmetric half width and a total inset.
+    half = info.get("membraneHalfWidthPx", DEFAULT[0])
+    inward = info.get("inwardPx", half)
+    return [inward, info.get("outwardPx", half), info.get("gapPx", info.get("interiorInsetPx", 3) - inward)]
+
+
+def paired_difference(regions):
+    # Only pair two valid regions of the very same observation and channel.
+    if regions[4] != "实测" or regions[9] != "实测" or regions[0] is None or regions[5] is None:
+        return None
+    return regions[0] - regions[5]
+
+
+def _crop(obj, width, height, ratio, widths):
+    inward, outward, gap = widths
+    if not obj:
+        return "追踪缺测"
+    outline = obj.get("poly") if obj["edge_status"].startswith("原图") else obj.get("measured_outline")
+    if outline is None:
+        return "缺少实测轮廓"
+    xy = (np.asarray(outline, dtype=np.float32).reshape(-1, 2) + 0.5) * ratio - 0.5
+    if len(xy) < 3 or not np.isfinite(xy).all() or cv2.contourArea(xy) < 1:
+        return "轮廓无效"
+    left, top = xy.min(axis=0)
+    right, bottom = xy.max(axis=0)
+    clipped = left < outward or top < outward or right > width - 1 - outward or bottom > height - 1 - outward
+    pad = int(np.ceil(outward)) + 1
+    x, y = max(0, int(left) - pad), max(0, int(top) - pad)
+    w, h = min(width, int(right) + pad + 1) - x, min(height, int(bottom) + pad + 1) - y
+    if w <= 0 or h <= 0:
+        return "轮廓超出原图"
+    # Rasterise geometry only. Intensities are never interpolated or rescaled.
+    k = 3 if w * h <= 1_000_000 else 1
+    points = np.rint((xy - (x, y)) * k).astype(np.int32)
+    grid = np.ones((h * k, w * k), np.uint8)
+    cv2.polylines(grid, [points], True, 0)
+    distance = cv2.distanceTransform(grid, cv2.DIST_L2, 5)[::k, ::k].copy()
+    grid.fill(0)
+    cv2.fillPoly(grid, [points], 1)
+    inside = grid[::k, ::k].astype(bool)
+    rim = ((distance <= inward * k) & inside) | ((distance <= outward * k) & ~inside)
+    return (np.s_[y : y + h, x : x + w], rim, inside, distance > (inward + gap) * k, clipped)
+
+
+def apertures(active, plan, detector_side, widths=None, neighbours=()):
+    widths = normalize(widths)
+    height, width = plan["height"], plan["width"]
+    ratio = plan["size"] / detector_side
+    crops = {key: _crop(obj, width, height, ratio, widths) for key, obj, _, _ in active}
+    if not crops:
+        return {}
+    counts = np.zeros((height, width), np.uint16)
+    for outline in neighbours:
+        item = _crop({"edge_status": "原图", "poly": outline}, width, height, ratio, widths)
+        if not isinstance(item, str):
+            bounds, rim, inside, _, _ = item
+            counts[bounds] += rim | inside
+    for item in crops.values():
+        if not isinstance(item, str):
+            bounds, rim, inside, _, _ = item
+            counts[bounds] += rim | inside
+    for key, item in crops.items():
+        if isinstance(item, str):
+            continue
+        bounds, rim, inside, deep, clipped = item
+        if clipped:
+            crops[key] = "膜区超出原图"
+            continue
+        unique = counts[bounds] == 1
+        masks = []
+        for mask in (rim, inside & deep):
+            kept = mask & unique
+            n = int(np.count_nonzero(kept))
+            status = ""
+            if n < METHOD["minimumPixels"]:
+                status = "有效像素不足"
+            elif n < METHOD["minimumRetainedFraction"] * np.count_nonzero(mask):
+                status = "与邻球重叠过多"
+            masks.append((kept, n, status))
+        crops[key] = (bounds, masks)
+    return crops
+
+
+def measure(raw, aperture, bg, status):
+    if raw is None or isinstance(aperture, str):
+        return [None, None, 0, None, status or (aperture if isinstance(aperture, str) else "通道缺测")] * 2
+    bounds, masks = aperture
+    result = []
+    limit = np.iinfo(raw.dtype).max
+    for mask, n, reason in masks:
+        if reason:
+            result.extend([None, None, n, None, reason])
+            continue
+        pixels = raw[bounds][mask]
+        clipped = int(np.count_nonzero(pixels == limit))
+        mean = None if clipped else float(pixels.mean())
+        result.extend(
+            [
+                mean,
+                None if mean is None or bg is None else mean - bg,
+                n,
+                round(100 * clipped / n, 5),
+                "达到编码上限" if clipped else "实测",
+            ]
+        )
+    return result
+
+
+def from_observation(row, channel):
+    regions = row[25] if len(row) > 25 and isinstance(row[25], dict) else {}
+    return regions.get(str(channel)) or [None, None, None, None, "未保存分区读数"] * 2
+
+
+CACHE_FILE = "previous-regions.jsonl.gz"
+
+
+def _digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _available_cache(project, widths):
+    previous = project.study["simpleAnalysis"].get("previousRegions")
+    if not isinstance(previous, dict) or previous.get("widths") != list(widths):
+        return None
+    path = project.root / "data" / CACHE_FILE
+    try:
+        if path.is_file() and not path.is_symlink() and previous.get("sha256") == _digest(path):
+            return path
+    except OSError:
+        pass
+    return None
+
+
+def _snapshot(project, stage, check):
+    """Retain one previous set of measurements, never an image or a second full study."""
+    settings = project.study["simpleAnalysis"]
+    settings.pop("previousRegions", None)
+    if not all(f.get("regionFluorescence") for f in project.fields):
+        return
+    widths = normalize(settings.get("regionWidths"))
+    target = stage / "data" / CACHE_FILE
+    with gzip.open(target, "wt", encoding="utf8", compresslevel=1, newline="") as cache:
+        for field in project.fields:
+            for frame in field["frames"]:
+                check()
+                values = [[o[0], o[25]] for o in frame["objects"]]
+                line = [field["key"], frame["sourceFrame"], values]
+                cache.write(
+                    json.dumps(line, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+                )
+    settings["previousRegions"] = dict(widths=list(widths), sha256=_digest(target))
+
+
+def _restore(cache, field, frame):
+    # Bound decompression per frame and match the complete ordered identity list.
+    rows = frame["objects"]
+    channels = {str(c["id"]) for c in field["channels"]}
+    limit = 1024 + len(rows) * (512 + len(channels) * 1024)
+    key, t, values = json.loads(cache.readline(limit))
+    if key != field["key"] or t != frame["sourceFrame"] or len(rows) != len(values):
+        raise ValueError("缓存帧与当前视野不匹配，未改动原项目。")
+    for o, (name, signals) in zip(rows, values, strict=True):
+        if (
+            name != o[0]
+            or set(signals) != channels
+            or any(not isinstance(v, list) or len(v) != 10 for v in signals.values())
+        ):
+            raise ValueError("缓存中的编号或通道与当前帧不匹配，未改动原项目。")
+        o[25] = signals
+
+
+def saved_contours(rows):
+    active = []
+    for o in rows:
+        outline = (o[21] if o[21] is not None else o[10]) if o[19] is not None else None
+        active.append((o[0], dict(edge_status="原图", poly=outline), 0, None))
+    return active
+
+
+class PreviewContours:
+    """Index native contour bounds once, then rasterise only neighbours of the selected GUV."""
+
+    def __init__(self, rows, neighbours, plan, side):
+        self.plan, self.side = plan, side
+        self.objects = saved_contours(rows)
+        self.objects.extend((None, {"edge_status": "原图", "poly": p}, 0, None) for p in neighbours)
+        self.index = {key: i for i, (key, *_) in enumerate(self.objects) if key is not None}
+        self.bounds = np.full((len(self.objects), 4), np.nan)
+        for i, (_, obj, _, _) in enumerate(self.objects):
+            if obj["poly"] is None:
+                continue
+            xy = (np.asarray(obj["poly"], np.float32).reshape(-1, 2) + 0.5) * (plan["size"] / side) - 0.5
+            if len(xy):
+                self.bounds[i] = [*xy.min(axis=0), *xy.max(axis=0)]
+
+    def aperture(self, key, widths):
+        i = self.index[key]
+        selected = self.objects[i]
+        # Each crop adds ceil(outward)+1 pixels plus integer rounding on both sides.
+        pad = 2 * (np.ceil(widths[1]) + 3)
+        left, top, right, bottom = self.bounds[i]
+        x, y, r, b = self.bounds.T
+        nearby = np.flatnonzero(
+            (x <= right + pad) & (y <= bottom + pad) & (r >= left - pad) & (b >= top - pad)
+        )
+        neighbours = [self.objects[j][1]["poly"] for j in nearby if j != i]
+        return apertures([selected], self.plan, self.side, widths, neighbours)[key]
+
+
+def remeasure(project, stage, widths, progress, check):
+    """Update a private staged copy from saved contours. Never run the tracker."""
+    import csv
+
+    from guvstudio.core import geometry
+    from guvstudio.imaging import sources as source_io
+    from guvstudio.project.originals import _attach, _restore_plan
+
+    widths = normalize(widths)
+    previous = _available_cache(project, widths)
+    if previous is None:
+        try:
+            sources = _attach(project, None)
+        except (ValueError, OSError) as exc:
+            raise ValueError("调整膜区需要原图。请在原分析电脑恢复原图路径，或重新载入原图分析。") from exc
+        inputs = dict(zip(dict.fromkeys(f["file"] for f in project.fields), sources, strict=True))
+    path = stage / "results" / "多通道荧光实测.csv"
+    total = sum(len(f["frames"]) for f in project.fields)
+    done = 0
+    progress(0, total, "保留上一组分区读数")
+    _snapshot(project, stage, check)
+    with ExitStack() as stack:
+        cache = stack.enter_context(gzip.open(previous, "rb")) if previous else None
+        src = stack.enter_context(
+            (project.root / "results" / path.name).open(encoding="utf-8-sig", newline="")
+        )
+        dst = stack.enter_context(path.open("w", encoding="utf-8-sig", newline=""))
+        reader = csv.reader(src)
+        writer = csv.writer(dst)
+        header = next(reader)
+        if len(header) not in (18, 18 + len(HEADERS)):
+            raise ValueError("多通道荧光表的列与当前版本不兼容，请重新分析原图。")
+        writer.writerow([*header[:18], *HEADERS])
+        for index, field in enumerate(project.fields, 1):
+            check()
+            legacy = (field.get("regionFluorescence") or {}).get("version") == 1
+            title = f"视野 {index}/{len(project.fields)} · {field['label']}"
+            if not cache:
+                progress(done, total, f"{title} · 核对原图和已保存轮廓")
+                plan = _restore_plan(project, field, inputs[field["file"]], check)
+                source = plan["source"]
+                data = source_io.source_data(source)
+            for t, frame in enumerate(field["frames"]):
+                check()
+                action = "恢复上一组分区读数" if cache else "重测分区荧光"
+                progress(done, total, f"{title} · {action} · 第 {t + 1}/{len(field['frames'])} 帧")
+                rows = frame["objects"]
+                if cache:
+                    _restore(cache, field, frame)
+                else:
+                    active = saved_contours(rows)
+                    for o in rows:
+                        o.extend([None] * (26 - len(o)))
+                        if legacy and len(o) == 26:
+                            o.append(o[25])
+                        o[25] = {}
+                    zones = apertures(active, plan, geometry.SIDE, widths, frame.get("neighbourOutlines", ()))
+                    for c in plan["channels"]:
+                        check()
+                        status = plan["availability"][t][c]
+                        raw = None if status else data.plane(plan["scene"], source.z, plan["times"][t], c)
+                        for o in rows:
+                            saved = (
+                                o[26].get(str(c))
+                                if widths == DEFAULT and len(o) > 26 and isinstance(o[26], dict)
+                                else None
+                            )
+                            o[25][str(c)] = (
+                                saved
+                                if saved is not None
+                                else measure(raw, zones[o[0]], o[13][str(c)][2], status)
+                            )
+                records = {(o[0], int(c) + 1): v for o in rows for c, v in o[25].items()}
+                for _ in range(len(records)):
+                    row = next(reader, None)
+                    if not row or int(row[4]) != frame["sourceFrame"] or (row[6], int(row[7])) not in records:
+                        raise ValueError("原有多通道明细和已保存轨迹不对应，已停止分区重测。")
+                    writer.writerow([*row[:18], *records.pop((row[6], int(row[7])))])
+                done += 1
+            field["regionFluorescence"] = method(widths)
+        if next(reader, None) is not None or (cache and cache.read(1)):
+            raise ValueError("原有分区明细中存在无法匹配的帧。")
+    progress(total, total, "已恢复上一组分区读数" if previous else "已按保存的轮廓重测膜区和内部荧光")

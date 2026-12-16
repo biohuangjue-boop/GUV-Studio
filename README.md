@@ -1,2 +1,45 @@
-# GUV-Studio
-GUV Studio • Windows desktop software for tracking, reviewing and measuring giant unilamellar vesicles in microscopy time series.
+# GUV Studio 1.52.0
+
+Windows x64 · Python 3.13 · Tk / HTML
+
+在二维显微图像里追踪 GUV，按帧查看清晰单球、尺寸分布和各通道荧光。全量观测和入选组分开保存，确认名单后再生成正式统计。
+
+## 开始使用
+
+本仓库维护软件源码、测试、使用说明和构建工具。原始显微图像、实验结果、复核意见和安装包保存在本机。已有发行包时，运行带版本号的安装器，或完整解压便携版并双击 `GUV Studio.exe`。两者均自带运行库。当前安装包未签名。
+
+1. 将原图、视频或整组连续图片拖入窗口。核对帧序、定位通道和尺寸单位。直接全跑，或选 3–10 帧试跑。
+2. 在追踪复核页点击轮廓或编号，查看单球直径与荧光。调节大小、清晰度、稳定性、入组范围和名单。更改定位、边界、追踪或取样时，页顶会提示计算范围。
+3. 确认后生成独立统计结果。下次用「打开项目」按数据名、日期和阶段查找。分享结果用「打包分享」，接收者解压整个目录再打开 `index.html`。重测仍需匹配的原图。
+
+单帧项目只能测该帧。图片序列保留导出的颜色分量，合并 RGB 图的亮度可能受调色、曝光和饱和影响。
+
+## 常用入口
+
+| 需要做什么 | 从哪里开始 |
+| --- | --- |
+| 查按钮、查输出文件 | [使用指南](viewer/阅读说明.md) |
+| 确认测量口径 | [分析方法](viewer/分析方法.md) |
+| 查看变化与复查版本 | [版本记录](CHANGELOG.md) · [提交和发布](CONTRIBUTING.md) |
+| 维护代码 | [架构和计算范围](docs/需求与架构.md) · [迁移对照](docs/模块迁移.md) |
+| 本地开发、检查或发布 | [Windows 构建说明](docs/从源码构建.md) |
+
+## 对开发者
+
+`app.py` 和 `python -m guvstudio` 进入同一个桌面程序。Python 接口见 [guvstudio/api.py](guvstudio/api.py)，批处理使用 [guvstudio/batch.py](guvstudio/batch.py)。`analysis.py` 仅保留旧脚本常用的导入名称。界面在 `guvstudio/desktop` 和 `viewer`，计算流程在 `guvstudio/pipeline`，安装器在 `installer`。测试样品、虚拟环境、构建缓存及安装包都放在源码之外。
+
+## 从新的克隆启动
+
+使用 Windows x64、带 Tcl/Tk 和 pip 的 CPython 3.13，以及 Node.js 和 npm。进入仓库根目录后，在 PowerShell 中运行以下命令。
+
+```powershell
+.\prepare.ps1
+.\check.ps1
+& ..\.guv_build\dependencies\python\Scripts\python.exe -B -X utf8 -m guvstudio
+```
+
+首次准备会下载锁定的开发依赖，已备齐离线包可执行 `.\prepare.ps1 -Offline`。默认开发缓存和发布目录均位于仓库的上一级。构建前用 `.\build.ps1 -CheckOnly` 核对依赖。完整命令和独立缓存配置见 [构建说明](docs/从源码构建.md)。
+
+## 结果解释
+
+逐球观测按帧计数。连续三帧观测同一个编号会产生三条记录。对软件版本做复现测试只能验证结果是否一致。评价检出率、边界误差与身份关联准确率需要独立标注。

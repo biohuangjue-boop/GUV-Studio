@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+# Retain packaged templates byte for byte when validating previously frozen builds.
+viewer/** -text whitespace=cr-at-eol
+*.ps1 -text whitespace=cr-at-eol
+*.cjs -text whitespace=cr-at-eol
+*.cs -text whitespace=cr-at-eol
+*.manifest -text whitespace=cr-at-eol
+*.ico binary
