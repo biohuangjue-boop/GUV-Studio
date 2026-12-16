@@ -6,8 +6,10 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from test_workflow import sample
@@ -51,6 +53,69 @@ class ToolContracts(unittest.TestCase):
         self.root = Path(folder.name)
         self.s = Scope(self.root / "projects")
         self.write = Scope(self.root / "projects", self.root, True, 2)
+
+    def _progress(self):
+        job = "f" * 32
+        folder = jobs._folder(self.s, job)
+        folder.mkdir(parents=True)
+        state = folder / "status.json"
+        record = dict(
+            status="running",
+            job=job,
+            pid=os.getpid(),
+            created=time.time(),
+            updated=time.time(),
+            done=0,
+            total=80,
+        )
+        jobs.atomic_json(state, record)
+        return state, record
+
+    def test_progress_while_writer_replaces_snapshot(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            state, record = self._progress()
+            start = Barrier(4, timeout=20)
+
+            def observe():
+                start.wait()
+                last = 0
+                for _ in range(130):
+                    reply = task(self.s, "guv_job", job=record["job"])
+                    self.assertEqual(reply["job"], record["job"])
+                    self.assertLessEqual(last, reply["done"])
+                    self.assertNotIn("pid", reply)
+                    last = reply["done"]
+                    time.sleep(0.0005)
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                readers = [pool.submit(observe) for _ in range(3)]
+                start.wait()
+                for i in range(1, 81):
+                    jobs.atomic_json(state, dict(record, done=i, updated=time.time()))
+                for future in readers:
+                    future.result(timeout=30)
+            self.assertEqual(task(self.s, "guv_job", job=record["job"])["done"], 80)
+            self.assertFalse(list(state.parent.glob("*.writing")))
+
+    def test_temporary_progress_contention_does_not_restart_work(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            state, record = self._progress()
+            job = record["job"]
+            data = state.read_bytes()
+            with patch.object(Path, "read_bytes", side_effect=[PermissionError(), data]) as read:
+                self.assertEqual(task(self.s, "guv_job", job=job)["done"], 0)
+                self.assertEqual(read.call_count, 2)
+            with (
+                patch.object(Path, "read_bytes", side_effect=PermissionError()),
+                patch.object(jobs, "start", side_effect=AssertionError()),
+            ):
+                error = call(self.s, "guv_job", {"job": job})["error"]
+                self.assertEqual(error["code"], "job_busy")
+                self.assertTrue(error["retryable"])
+            self.assertEqual(task(self.s, "guv_job", job=job)["status"], "running")
+            # Previously saved jobs have no separate lock file.
+            (state.parent / "progress.lock").unlink(missing_ok=True)
+            self.assertEqual(task(self.s, "guv_job", job=job)["job"], job)
 
     def test_default_is_read_only(self):
         readonly = {a["name"] for a in catalog(self.s)["tools"]}

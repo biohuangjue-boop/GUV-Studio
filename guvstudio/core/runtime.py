@@ -42,7 +42,7 @@ class TrackingImages:
     on each pass. Retain only the leading subset which fits in the byte budget.
     """
 
-    def __init__(self, budget=None, *, locator=None, frames=0):
+    def __init__(self, budget=None, *, locator=None, frames=0, temporary=None):
         self.dynamic = budget is None
         if budget is None:
             available = available_memory()
@@ -57,6 +57,21 @@ class TrackingImages:
         self.values = {}
         self.hits = self.loads = 0
         self.peak = self.used = 0
+        self.temporary = None
+        if temporary is not None and frames > 1:
+            from guvstudio.core.temporary_planes import TemporaryPlanes
+
+            self.temporary = TemporaryPlanes(temporary)
+
+    def close(self):
+        self.values.clear()
+        if self.temporary is not None:
+            self.temporary.close()
+
+    def _overflow(self, key, raw):
+        if self.temporary is not None and raw is not None:
+            self.temporary.put(key, raw)
+        return raw
 
     def get(self, key, load):
         if self.dynamic and self.remaining + self.used and (self.hits + self.loads) % 16 == 0:
@@ -67,6 +82,11 @@ class TrackingImages:
         if key in self.values:
             self.hits += 1
             return self.values[key]
+        if self.temporary is not None:
+            cached = self.temporary.get(key)
+            if cached is not None:
+                self.hits += 1
+                return cached
         self.loads += 1
         raw = load()
         if raw is not None and 0 < raw.nbytes <= self.remaining:
@@ -76,7 +96,7 @@ class TrackingImages:
             if not primary and self.locator is not None:
                 reserve = max(0, self.frames - self.cached_locator) * raw.nbytes
                 if raw.nbytes + reserve > self.remaining:
-                    return raw
+                    return self._overflow(key, raw)
             if raw.base is not None:
                 try:
                     raw = raw.copy()
@@ -88,7 +108,8 @@ class TrackingImages:
             self.remaining -= raw.nbytes
             self.used += raw.nbytes
             self.peak = max(self.used, self.peak)
-        return raw
+            return raw
+        return self._overflow(key, raw)
 
 
 def tracking_plane(plan, t, channel):

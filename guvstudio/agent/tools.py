@@ -248,6 +248,17 @@ def call(scope, name, args):
             }[name]
             data = function(scope, **args)
         return dict(ok=True, api_version=API_VERSION, app_version=__version__, result=data)
+    except jobs.ProgressBusy:
+        return dict(
+            ok=False,
+            api_version=API_VERSION,
+            error=dict(
+                code="job_busy",
+                message="暂时无法读取任务进度，请稍后使用同一任务号或请求编号重试。",
+                retryable=True,
+                retry_after_ms=1000,
+            ),
+        )
     except RequestError as exc:
         return dict(ok=False, api_version=API_VERSION, error={"code": "invalid_request", "message": str(exc)})
     except (

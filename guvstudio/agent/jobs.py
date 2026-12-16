@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import Thread
 
 from guvstudio.agent.access import RequestError, require
-from guvstudio.agent.storage import atomic_json
+from guvstudio.agent.storage import atomic_json, status_access
 from guvstudio.project.registry import local_folder
 
 FINISHED = {"succeeded", "cancelled", "failed", "interrupted"}
@@ -32,9 +32,26 @@ def _folder(scope, job):
     return path
 
 
+class ProgressBusy(Exception):
+    """The current job is still owned by the worker. Only the status read needs retrying."""
+
+
 def _read(file):
-    require(file.is_file() and not file.is_symlink(), "任务不存在或尚未就绪。")
-    return json.loads(file.read_text("utf8"))
+    for delay in (0.015, 0.04, 0.10, 0.25, None):
+        try:
+            with status_access(file):
+                require(not file.is_symlink(), "任务文件无效。")
+                content = file.read_bytes()
+            return json.loads(content)
+        except FileNotFoundError:
+            if not file.parent.is_dir() or delay is None:
+                raise RequestError("任务不存在或尚未就绪。") from None
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            if delay is None:
+                raise ProgressBusy from None
+        time.sleep(delay)
 
 
 def _running(pid):
@@ -217,7 +234,12 @@ def worker(scope, job):
         if current - last < 0.35 and total == record["total"] and done != total and done:
             return
         last = current
-        save(done=int(done), total=int(total), message=str(message)[:450])
+        try:
+            save(done=int(done), total=int(total), message=str(message)[:450])
+        except PermissionError:
+            # An external reader may not allow replacement. Drop only this
+            # progress sample. Starting and terminal states still require a write.
+            return
 
     save(pid=os.getpid(), status="running", message="准备分析")
     try:

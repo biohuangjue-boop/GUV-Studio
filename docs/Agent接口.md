@@ -1,6 +1,6 @@
 # GUV Agent 1.0
 
-GUV Studio 1.53.0 起包含本地命令行程序 `GUV Agent.exe`。普通用户继续使用 `GUV Studio.exe`。两个入口共用读图、计算、追踪和项目文件格式。Agent 可以读取 1.52.0 或 1.53.0 保存的智能分析项目。无需启动桌面窗口，不监听网络端口。
+GUV Studio 1.53.0 起包含本地命令行程序 `GUV Agent.exe`。普通用户继续使用 `GUV Studio.exe`。两个入口共用读图、计算、追踪和项目文件格式。Agent 可以读取 1.52.0 和 1.53 系列保存的智能分析项目。无需启动桌面窗口，不监听网络端口。
 
 ## 先只读查一个项目
 
@@ -92,6 +92,10 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
 `mode="full"` 表示从原图全跑。已有试跑时用 `guv_extend_trial`，传入 `project` 和新的 `request_id`。请求编号由客户端生成，同一组根目录、进程上限和参数重试时使用相同编号即可取回任务。任务描述和进度保存在 `%LOCALAPPDATA%\GUV Studio\Agent任务`，其中可能有原图相对名称。变更设置或重新分析时换用新编号。
 
 任务状态包括 queued、running、cancelling、cancelled、succeeded、failed、interrupted。每隔几秒调用 `guv_job` 检查状态。`done` 和 `total` 是当前步骤进度，可能随阶段重置。后台任务独立于连接，只有成功后才会返回新的项目目录名。取消会等到计算到达可安全退出的位置。桌面程序打开新项目后可继续复核。正式确认、修改名单和删除数据不在本接口范围内。
+
+### 查询中断时
+
+1.53.1 起，进度文件读写使用短时互斥。查询失败时先保留任务号。若返回 `error.code="job_busy"`，按 `retry_after_ms` 等待后，用同一任务号调用 `guv_job`。当提交响应丢失时，可用同样的根目录、参数和 `request_id` 查询原任务。换用新的请求编号会启动新计算。不要将短暂的进度读取失败解释为任务终止。
 
 ## 接入 MCP 客户端
 

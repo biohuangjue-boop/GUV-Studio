@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from guvstudio.core.models import Cancelled, Options
-from guvstudio.core.runtime import StageLog, analysis_pool_size
+from guvstudio.core.runtime import StageLog, TrackingImages, analysis_pool_size
 from guvstudio.imaging import sources as source_io
 from guvstudio.imaging.planning import plans
 from guvstudio.imaging.sources import spatial_unit
@@ -262,13 +262,19 @@ def _process_field(job: Execution, item, ordinal, pool, writer, multi_writer):
     job.timer.begin("校准", item["key"])
     opts, seed, report = configure_field(job, item, label, pool)
     detected, version = detect_field(job, item, label, pool, opts, seed)
-    tracks, summary, on_frame = track_and_refine(job, item, label, pool, opts, detected)
-    frames, csv_path, slots = measure_frames(
-        job, item, label, pool, opts, detected, tracks, writer, multi_writer
-    )
-    field = field_record(job, item, opts, detected, tracks, summary, report, frames, csv_path, slots)
-    save_associations(job, item, label, pool, opts, field, detected, tracks, version, on_frame)
-    job.fields.append(field)
+    with ExitStack() as resources:
+        if job.request.review and not job.request.live:
+            cache = TrackingImages(locator=item["locator"], frames=len(detected), temporary=job.stage)
+            item["_tracking_images"] = cache
+            resources.callback(cache.close)
+            resources.callback(item.pop, "_tracking_images", None)
+        tracks, summary, on_frame = track_and_refine(job, item, label, pool, opts, detected)
+        frames, csv_path, slots = measure_frames(
+            job, item, label, pool, opts, detected, tracks, writer, multi_writer
+        )
+        field = field_record(job, item, opts, detected, tracks, summary, report, frames, csv_path, slots)
+        save_associations(job, item, label, pool, opts, field, detected, tracks, version, on_frame)
+        job.fields.append(field)
 
 
 @contextmanager

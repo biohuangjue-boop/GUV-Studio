@@ -2,11 +2,13 @@
 
 import os
 import sys
+import tempfile
 import time
 import unittest
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -138,6 +140,70 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(cache.get(0, read).sum(), 16)
             self.assertFalse(cache.values)
             self.assertEqual(cache.remaining, 0)
+
+    def test_decoded_plane_spill_preserves_pixels_and_closes_on_cancel(self):
+        with (
+            tempfile.TemporaryDirectory() as scratch,
+            patch(
+                "guvstudio.core.temporary_planes.shutil.disk_usage",
+                return_value=SimpleNamespace(free=10 * 1024**3),
+            ),
+        ):
+            frames = [np.arange(192, dtype=np.uint16).reshape(8, 8, 3)[:, :, i] for i in (1, 2)]
+            cache = rt.TrackingImages(0, locator=0, frames=2, temporary=scratch)
+            try:
+                for i, frame in enumerate(frames):
+                    cache.get((i, 0), lambda: frame)
+                for i, frame in enumerate(frames):
+                    value = cache.get((i, 0), lambda: self.fail("unexpected decode"))
+                    self.assertEqual(value.dtype, frame.dtype)
+                    np.testing.assert_array_equal(value, frame)
+                self.assertEqual((cache.loads, cache.hits, cache.temporary.hits), (2, 2, 2))
+                self.assertEqual(cache.temporary.used, sum(x.nbytes for x in frames))
+                self.assertEqual(cache.used, 0)
+                raise analysis.Cancelled("test")
+            except analysis.Cancelled:
+                pass
+            finally:
+                cache.close()
+            self.assertFalse(list(Path(scratch).iterdir()))
+
+    def test_spill_skips_low_disk_space_and_recovers_damaged_data(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            frame = np.arange(81, dtype=np.uint8).reshape(9, 9)
+            for free in [0, 10 * 1024**3]:
+                cache = rt.TrackingImages(0, locator=0, frames=2, temporary=scratch)
+                with patch(
+                    "guvstudio.core.temporary_planes.shutil.disk_usage",
+                    return_value=SimpleNamespace(free=free),
+                ):
+                    try:
+                        cache.get((1, 0), lambda: frame)
+                        if free:
+                            file = cache.temporary.file
+                            file.seek(0)
+                            file.write(b"bad")
+                        else:
+                            self.assertIsNone(cache.temporary.file)
+                        restored = cache.get((1, 0), lambda: frame)
+                        np.testing.assert_array_equal(restored, frame)
+                        self.assertEqual((cache.loads, cache.hits), (2, 0))
+                        self.assertTrue(cache.temporary.disabled)
+                    finally:
+                        cache.close()
+                self.assertFalse(list(Path(scratch).iterdir()))
+
+    def test_in_memory_hits_and_live_preview_never_create_temp_planes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            cache = rt.TrackingImages(128, locator=0, frames=4, temporary=scratch)
+            raw = np.ones((8, 8), np.uint8)
+            cache.get((0, 0), lambda: raw)
+            self.assertIs(cache.get((0, 0), lambda: None), raw)
+            self.assertIsNone(cache.temporary.file)
+            self.assertIsNone(rt.TrackingImages(0, locator=0, frames=1, temporary=scratch).temporary)
+            self.assertIsNone(rt.TrackingImages(0, locator=0, frames=30).temporary)
+            cache.close()
+            self.assertFalse(list(Path(scratch).iterdir()))
 
     def test_sparse_motion_matches_independent_directions_across_gap(self):
         rng = np.random.default_rng(42)

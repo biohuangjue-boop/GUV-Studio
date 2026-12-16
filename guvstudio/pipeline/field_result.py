@@ -168,6 +168,11 @@ def save_associations(
                 rawPlaneReuse=images.hits,
                 peakPlaneCacheMiB=round(images.peak / 1024**2, 2),
             )
+            if images.temporary is not None:
+                timer.fields[item["key"]].update(
+                    temporaryPlaneReuse=images.temporary.hits,
+                    temporaryPlaneMiB=round(images.temporary.used / 1024**2, 2),
+                )
             images.values.clear()
     if req.compare:
         from guvstudio.review.variants import build_field

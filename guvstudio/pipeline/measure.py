@@ -8,7 +8,6 @@ from dataclasses import replace
 import numpy as np
 
 from guvstudio.core.geometry import REFERENCE_HEADERS, track_guv_id
-from guvstudio.core.runtime import TrackingImages
 from guvstudio.imaging import sources as source_io
 from guvstudio.measurement.quantification import (
     AT647_NAME,
@@ -43,7 +42,6 @@ def track_and_refine(job: Execution, item, label, pool, field_options, detected)
     if req.review and not req.live:
         from guvstudio.tracking.motion_samples import prepare
 
-        item["_tracking_images"] = TrackingImages(locator=item["locator"], frames=len(detected))
         timer.begin("测量相邻帧运动", item["key"])
         prepare(
             detected,
