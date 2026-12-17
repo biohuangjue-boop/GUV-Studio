@@ -105,7 +105,7 @@ def install(archive, state):
             (candidate / "runtime").symlink_to(runtime, target_is_directory=True)
         else:
             candidate = snapshot
-        print("正在检查启动窗口和拖放组件…", flush=True)
+        print("正在检查启动窗口和拖放组件，首次加载可能需要几分钟…", flush=True)
         run(candidate / "runtime/bin/python", "-E", "-s", "-B", "-X", "utf8", "-c", CHECK, cwd=candidate / "app")
         if candidate != snapshot:
             candidate.rename(snapshot)

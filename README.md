@@ -38,9 +38,11 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 
 ## 在 Apple Silicon Mac 上使用
 
-在 macOS 14 或更新版本上，解压 `GUVStudio-<版本>-macOS-arm64.zip`，将 `GUV Studio.app` 拖到「应用程序」后双击打开。可以从 Finder 拖入显微图像、视频或图片目录，也可使用窗口内的文件选择按钮。结果目录默认在「文稿/GUV分析结果」。本地复核记录保存在 `~/Library/Application Support/GUV Studio`。
+适用于 Apple 芯片和 macOS 14 及以上版本。[下载 Mac 在线安装器](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装)，打开磁盘映像，双击「安装 GUV Studio.command」。安装器会从本仓库的 `main` 获取源码，在当前用户的目录中准备独立的 Python 和依赖。安装期间请保持联网。
 
-Mac 压缩包使用本机临时签名（ad hoc），未经 Apple 公证。若 Gatekeeper 阻止打开，请先核对发布者提供的 SHA-256，确认来源后按 Apple 的「隐私与安全性」提示打开。Mac 版通过替换应用手动更新。
+在 Finder 按 ⇧⌘G，输入 `~/Applications/GUV Studio`。双击「启动 GUV Studio.command」可离线启动。保存复核并退出后，双击「更新 GUV Studio.command」获取最新源码。安装器显示所用提交号，窗口和拖放自检通过后才切换版本。结果默认保存在「文稿/GUV分析结果」，复核记录位于 `~/Library/Application Support/GUV Studio`。
+
+维护 Mac 在线安装器时，若运行依赖有变更，请同步更新 [Apple Silicon 依赖哈希](installer/macos/runtime.lock)。[下载脚本](installer/macos/install.command)会读取同一份源码快照中的安装逻辑与依赖清单。
 
 ### 在 Mac 上从源码构建
 
