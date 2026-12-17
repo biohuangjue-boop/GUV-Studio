@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """One shared runtime, two entry points. Only the agent inherits standard streams."""
 
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
 
@@ -46,3 +47,23 @@ runtime_data = [
     if not item[0].replace("\\", "/").startswith("matplotlib/mpl-data/sample_data/")
 ]
 coll = COLLECT(desktop, agent, a.binaries, runtime_data, strip=False, upx=False, name="GUV Studio")
+
+if sys.platform == "darwin":
+    from runpy import run_path
+
+    version = run_path(str(root / "guvstudio/__init__.py"))["__version__"]
+
+    app = BUNDLE(
+        desktop,
+        coll,
+        name="GUV Studio.app",
+        icon=icon,
+        version=version,
+        bundle_identifier="com.github.biohuangjue-boop.guvstudio",
+        info_plist={
+            "CFBundleVersion": version,
+            "LSMinimumSystemVersion": "14.0",
+            "NSHighResolutionCapable": True,
+            "LSBackgroundOnly": False,
+        },
+    )

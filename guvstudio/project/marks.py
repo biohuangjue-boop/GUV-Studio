@@ -94,8 +94,7 @@ def _record(raw, collection, fields):
 
 @contextmanager
 def _locked(path):
-    # Windows locks this byte across application instances; the thread lock
-    # also serializes read-modify-write requests within one desktop session.
+    # Serialize edits both across application instances and within this process.
     with _thread_lock, path.open("a+b") as handle:
         if os.name == "nt":
             import msvcrt
@@ -105,6 +104,10 @@ def _locked(path):
                 handle.flush()
             handle.seek(0)
             msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield
         finally:

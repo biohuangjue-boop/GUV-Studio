@@ -100,7 +100,7 @@ class DesktopLaunchTests(unittest.TestCase):
             second = root / "second.png"
             Image.new("L", (48, 40), 9).save(second)
             raw.unlink()
-            self.assertEqual(dataset(str(root)).files, [second])
+            self.assertEqual(dataset(str(root)).files, [second.resolve()])
 
     def test_confirmation_manifest_identity_and_project_drop(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,10 +129,10 @@ class DesktopLaunchTests(unittest.TestCase):
             self.assertFalse(list(Path(tmp).glob("*.tmp")))
 
 
-@unittest.skipUnless(os.name == "nt", "This Tk application targets Windows.")
+@unittest.skipUnless(sys.platform in {"win32", "darwin"}, "Requires a supported desktop")
 class WidgetStateTests(unittest.TestCase):
     def test_desktop_controls_and_cancel(self):
-        with tempfile.TemporaryDirectory() as tmp, patch("guvstudio.desktop.window.FileDrop"):
+        with tempfile.TemporaryDirectory() as tmp, patch("guvstudio.desktop.window.attach"):
             root = tk.Tk()
             root.withdraw()
             app = App(root)
@@ -152,7 +152,7 @@ class WidgetStateTests(unittest.TestCase):
                 raw = Path(tmp) / "test.png"
                 Image.new("RGB", (48, 40)).save(raw)
                 app.add([raw])
-                root.update()
+                root.update_idletasks()
                 self.assertIsNone(panel.detached_trial)
                 panel.use_trial.set(True)
                 self.assertEqual(panel.run_button["text"], "开始试跑")

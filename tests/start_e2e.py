@@ -1,12 +1,11 @@
 """Run the desktop handoff against a temporary five-frame sequence.
 
-Run directly with Python on Windows. No browser launches or real project changes.
+Run directly with Python on Windows or macOS. No browser launches or real project changes.
 """
 
 import os
 import sys
 import tempfile
-import tkinter as tk
 from pathlib import Path
 from time import monotonic, sleep
 from tkinter import messagebox
@@ -19,6 +18,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import App
 from guvstudio import __version__, updates
+from guvstudio.cli import create_root
 from guvstudio.review.session import DesktopReviewServer
 from guvstudio.selection.postselection import load_project
 
@@ -65,64 +65,12 @@ def exercise(root, folder):
     with patch("guvstudio.desktop.update_ui.webbrowser.open", return_value=True) as browser:
         p.feedback_button.invoke()
         browser.assert_called_once_with(updates.FEEDBACK)
-    current = updates.Release(__version__, 100, "0" * 64, "test")
-    with patch.object(updates, "check_latest", return_value=current):
-        p.update_button.invoke()
-        ui = app.update_window
-        wait(lambda: ui.title.get() == "当前无需更新")
-        assert not ui.action.winfo_manager()
-        ui.dismiss.invoke()
-        assert ui.closed and not app.busy
-    with patch.object(
-        updates, "check_latest", side_effect=[updates.LocalProxyUnavailable("local proxy"), current, current]
-    ) as network:
-        p.update_button.invoke()
-        ui = app.update_window
-        wait(lambda: ui.title.get() == "本机代理连接失败")
-        assert not ui.direct and network.call_count == 1 and ui.action["text"] == "直连重试"
-        ui.action.invoke()
-        wait(lambda: ui.title.get() == "当前无需更新")
-        assert network.call_args.kwargs["direct"] is True
-        ui.close()
-        p.update_button.invoke()
-        ui = app.update_window
-        wait(lambda: ui.title.get() == "当前无需更新")
-        assert not ui.direct and network.call_args.kwargs["direct"] is False
-        ui.close()
-    new = updates.Release("9999.0.1", 100, "1" * 64, "mock version")
-    with (
-        patch.object(updates, "check_latest", return_value=new),
-        patch.object(updates, "installation", return_value=folder),
-        patch.object(updates, "download") as download,
-        patch.object(updates, "launch") as launch,
-    ):
-        p.update_button.invoke()
-        ui = app.update_window
-        wait(lambda: ui.title.get().startswith("发现新版"))
-        assert ui.action["text"] == "下载并更新" and not download.called
-        app.task_lock.acquire()
-        try:
-            ui.action.invoke()
-            assert ui.title.get() == "正在分析或复核" and not download.called
-        finally:
-            app.task_lock.release()
-        dest = folder / "mock.exe"
-        dest.write_bytes(b"synthetic")
-        download.return_value = dest
-        launch.side_effect = OSError("blocked")
-        ui.action.invoke()
-        wait(lambda: ui.title.get() == "未能启动安装")
-        launch.assert_called_once_with(dest, new)
-        assert not app.task_lock.locked()
-        ui.close()
-        assert not dest.exists()
-    with patch.object(updates, "check_latest", side_effect=updates.UpdateError("offline")):
-        p.update_button.invoke()
-        ui = app.update_window
-        wait(lambda: ui.title.get() == "更新未完成")
-        assert ui.action["text"] == "重试" and ui.detail.get() == "offline"
-        ui.close()
-    print("Update, feedback, busy-task guard and error recovery passed.", flush=True)
+    if sys.platform == "win32":
+        check_windows_updates(app, p, folder, wait)
+    elif sys.platform == "darwin":
+        root.after_cancel(app.drop_timer)
+        app.enable_drop()
+        assert app.drop is not None and not hasattr(p, "update_button")
     testdata = folder / "sequence"
     make_sequence(testdata)
     app.import_files(list(reversed(sorted(testdata.glob("*.png")))))
@@ -239,9 +187,70 @@ def exercise(root, folder):
     app.close()
 
 
+def check_windows_updates(app, p, folder, wait):
+    current = updates.Release(__version__, 100, "0" * 64, "test")
+    with patch.object(updates, "check_latest", return_value=current):
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "当前无需更新")
+        assert not ui.action.winfo_manager()
+        ui.dismiss.invoke()
+        assert ui.closed and not app.busy
+    with patch.object(
+        updates, "check_latest", side_effect=[updates.LocalProxyUnavailable("local proxy"), current, current]
+    ) as network:
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "本机代理连接失败")
+        assert not ui.direct and network.call_count == 1 and ui.action["text"] == "直连重试"
+        ui.action.invoke()
+        wait(lambda: ui.title.get() == "当前无需更新")
+        assert network.call_args.kwargs["direct"] is True
+        ui.close()
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "当前无需更新")
+        assert not ui.direct and network.call_args.kwargs["direct"] is False
+        ui.close()
+    new = updates.Release("9999.0.1", 100, "1" * 64, "mock version")
+    with (
+        patch.object(updates, "check_latest", return_value=new),
+        patch.object(updates, "installation", return_value=folder),
+        patch.object(updates, "download") as download,
+        patch.object(updates, "launch") as launch,
+    ):
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get().startswith("发现新版"))
+        assert ui.action["text"] == "下载并更新" and not download.called
+        app.task_lock.acquire()
+        try:
+            ui.action.invoke()
+            assert ui.title.get() == "正在分析或复核" and not download.called
+        finally:
+            app.task_lock.release()
+        dest = folder / "mock.exe"
+        dest.write_bytes(b"synthetic")
+        download.return_value = dest
+        launch.side_effect = OSError("blocked")
+        ui.action.invoke()
+        wait(lambda: ui.title.get() == "未能启动安装")
+        launch.assert_called_once_with(dest, new)
+        assert not app.task_lock.locked()
+        ui.close()
+        assert not dest.exists()
+    with patch.object(updates, "check_latest", side_effect=updates.UpdateError("offline")):
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "更新未完成")
+        assert ui.action["text"] == "重试" and ui.detail.get() == "offline"
+        ui.close()
+    print("Update, feedback, busy-task guard and error recovery passed.", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="guv-start-") as path:
         with patch.dict(os.environ, LOCALAPPDATA=path):
-            root = tk.Tk()
+            root = create_root()
             root.withdraw()
             exercise(root, Path(path))

@@ -1,0 +1,8 @@
+-r requirements.txt
+
+tkinterdnd2==0.4.3
+PyInstaller==6.21.0
+pyinstaller-hooks-contrib==2026.6
+macholib==1.16.4
+altgraph==0.17.5
+setuptools==82.0.1

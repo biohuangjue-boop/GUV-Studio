@@ -1,6 +1,7 @@
 """Preview a few frames, review the whole acquisition, then publish confirmed statistics."""
 
 import json
+import sys
 import tkinter as tk
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -115,11 +116,12 @@ class SimplePanel(ttk.Frame):
         )
         self.saved_button.pack(side="right", padx=(0, 7))
         hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
-        self.update_button = ttk.Button(
-            head, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
-        )
-        self.update_button.pack(side="right", padx=(0, 7))
-        hint(self.update_button, "查询 GitHub 最新正式版。安装前可查看说明，分析时不会自动更新。")
+        if sys.platform == "win32":
+            self.update_button = ttk.Button(
+                head, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
+            )
+            self.update_button.pack(side="right", padx=(0, 7))
+            hint(self.update_button, "查询 GitHub 最新正式版。安装前可查看说明，分析时不会自动更新。")
         self.feedback_button = ttk.Button(
             head, text="反馈", style="Header.TButton", width=0, command=lambda: open_link(app, updates.FEEDBACK)
         )
@@ -811,7 +813,7 @@ class SimplePanel(ttk.Frame):
         try:
             if not self.app.directory.get().strip():
                 raise ValueError("请选择结果输出目录。")
-            destination = Path(self.app.directory.get().strip()).expanduser().absolute()
+            destination = Path(self.app.directory.get().strip()).expanduser().resolve()
             counts = [int(self.app.tree.item(key, "values")[1]) for key, _ in self.source_signature]
             cohort = resolved_cohort(self.scope_mode, self.reference_frames, self.reference_frame, counts)
             return RunSettings(

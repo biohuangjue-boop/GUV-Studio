@@ -1,13 +1,13 @@
 import math
-from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib import font_manager
 from matplotlib.colors import SymLogNorm
+
+from guvstudio.reporting.fonts import report_fonts
 
 
 def vectors(field, column):
@@ -182,10 +182,7 @@ def plot_clear_selection(out, field, rows):
 
 
 def plot_figures(fields, out):
-    fonts = Path("C:/Windows/Fonts/msyh.ttc")
-    if fonts.exists():
-        font_manager.fontManager.addfont(str(fonts))
-        plt.rcParams["font.family"] = "Microsoft YaHei"
+    plt.rcParams["font.family"] = report_fonts()
     plt.rcParams.update({"axes.unicode_minus": False, "axes.spines.top": False, "axes.spines.right": False})
     signals = {}
     sizes = {}

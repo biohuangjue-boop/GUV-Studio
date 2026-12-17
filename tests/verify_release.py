@@ -1,4 +1,4 @@
-"""Verify the Windows installer, an optional in-place upgrade and a portable copy.
+"""Verify a macOS application bundle or the Windows installer and portable copy.
 
 The test installs only to a newly created scratch directory. It never registers
 a system-wide application or starts a desktop window.
@@ -33,7 +33,7 @@ from package_setup import (
 
 def call(args, work, *, timeout=240, data=None):
     env = dict(os.environ)
-    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+    for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "TCL_LIBRARY", "TK_LIBRARY"):
         env.pop(name, None)
     env.update(LOCALAPPDATA=str(work / "profile"), MPLCONFIGDIR=str(work / "mpl"))
     return subprocess.run(
@@ -41,7 +41,7 @@ def call(args, work, *, timeout=240, data=None):
         env=env,
         cwd=work,
         timeout=timeout,
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         capture_output=True,
         input=data,
     )
@@ -203,6 +203,14 @@ def verify_interrupted_install(setup, install, work):
 
 
 def verify(release, work, previous=None):
+    if sys.platform == "darwin" and release.suffix == ".app":
+        if previous:
+            raise ValueError("--previous applies only to Windows installers")
+        executables = release / "Contents" / "MacOS"
+        desktop, agent = executables / "GUV Studio", executables / "GUV Agent"
+        audit = verify_analysis(work, desktop, desktop, agent, agent)
+        print("Verified macOS application bundle", audit, flush=True)
+        return
     version = release_version()
     stem = "GUVStudio-" + version
     new = release / (stem + "-Setup-x64.exe")
@@ -295,6 +303,13 @@ def verify(release, work, previous=None):
         copies.keys() == expected.keys() and all(digest(p) == digest(copies[k]) for k, p in expected.items()),
         "Installed files differ from portable",
     )
+    audit = verify_analysis(
+        work, install / "app" / ENTRY, portable / ENTRY, install / "app" / AGENT_ENTRY, portable / AGENT_ENTRY
+    )
+    print("Verified installed and portable copies", len(copies), "files", audit, flush=True)
+
+
+def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
     # This exercises the actual frozen worker entry point and TIFF decoder.
     microscopy = work / "样例.ome.tif"
     y, x = np.indices((204, 300))
@@ -316,7 +331,7 @@ def verify(release, work, previous=None):
     strategy = dict(candidate_mode="free_outline", detection_policy="quantity")
     ranges = {"µm": [0, 0]}
     trial = batch(
-        install / "app" / ENTRY,
+        desktop,
         work,
         "trial",
         dict(
@@ -332,7 +347,7 @@ def verify(release, work, previous=None):
     )
     check(validate(trial)["totals"]["frames"] == 3, "Preview length")
     full = batch(
-        portable / ENTRY,
+        portable_desktop,
         work,
         "full",
         dict(
@@ -350,7 +365,7 @@ def verify(release, work, previous=None):
     )
     check(validate(full)["totals"]["frames"] == 5, "Full project length")
     same = batch(
-        install / "app" / ENTRY,
+        desktop,
         work,
         "reuse",
         dict(
@@ -367,12 +382,12 @@ def verify(release, work, previous=None):
         ),
     )
     check(same == full, "Duplicate unchanged project created")
-    formal = batch(install / "app" / ENTRY, work, "confirm", dict(task="simple_confirm", project=str(full)))
+    formal = batch(desktop, work, "confirm", dict(task="simple_confirm", project=str(full)))
     audit = validate(formal)
     check(audit["totals"]["selected"] > 0 and not (full / "正式统计").exists(), "Unexpected confirmation")
     check((formal / "review_data.js").is_file(), "Missing review script")
-    verify_agent(install / "app" / AGENT_ENTRY, portable / AGENT_ENTRY, work, microscopy, formal)
-    print("Verified installed and portable copies", len(copies), "files", audit, flush=True)
+    verify_agent(agent, portable_agent, work, microscopy, formal)
+    return audit
 
 
 if __name__ == "__main__":

@@ -1,7 +1,6 @@
 """Interactive post-analysis screening of saved, per-frame GUV observations."""
 
 import json
-import os
 import tkinter as tk
 from collections import Counter, OrderedDict
 from functools import partial
@@ -14,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
+from guvstudio.desktop.files import open_local
 from guvstudio.selection import postselection
 
 MODES = {"逐帧筛选": "per_frame", "对照帧固定编号": "reference"}
@@ -36,10 +36,6 @@ SAVED_SCOPE = "已载入的一组视野"
 
 def open_dialog(parent, project_path=None, on_export=None):
     return PostselectionDialog(parent, project_path, on_export)
-
-
-def _open_local(path):
-    os.startfile(str(path))
 
 
 def _frame_image(project, field, index, attachment=None):
@@ -1046,7 +1042,7 @@ class PostselectionDialog:
     def open_result(self):
         if self.latest is not None:
             index = self.latest / "index.html"
-            _open_local(index if index.is_file() else self.latest)
+            open_local(index if index.is_file() else self.latest)
 
     def _poll(self):
         while not self.closed:
