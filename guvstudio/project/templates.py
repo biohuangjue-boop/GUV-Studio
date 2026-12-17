@@ -30,6 +30,8 @@ TEMPLATES = {
         "track_compare.js",
         "筛选后导出.html",
         "阅读说明.md",
+        "使用说明.html",
+        "给AI的说明.md",
         "追踪与尺寸测量方法.html",
     )
 }

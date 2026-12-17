@@ -96,15 +96,20 @@ class SimplePanel(ttk.Frame):
         styles(self)
         head = tk.Frame(self, bg="#112D34", padx=18, pady=11)
         head.pack(fill="x")
-        logo(head)
-        tk.Label(head, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
+        brand = tk.Frame(head, bg="#112D34")
+        actions = tk.Frame(head, bg="#112D34")
+        brand.grid(row=0, column=0, sticky="w")
+        head.columnconfigure(1, weight=1)
+        actions.grid(row=0, column=1, sticky="e")
+        logo(brand)
+        tk.Label(brand, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
             side="left"
         )
-        tk.Label(head, text="智能分析", bg="#112D34", fg="#A4CED1", font=("Microsoft YaHei UI", 12)).pack(
+        tk.Label(brand, text="智能分析", bg="#112D34", fg="#A4CED1", font=("Microsoft YaHei UI", 12)).pack(
             side="left", padx=14
         )
         self.advanced_button = ttk.Button(
-            head, text="高级分析", style="Header.TButton", width=0, command=app.show_advanced
+            actions, text="高级分析", style="Header.TButton", width=0, command=app.show_advanced
         )
         self.advanced_button.pack(side="right")
         hint(
@@ -112,21 +117,42 @@ class SimplePanel(ttk.Frame):
             "打开独立的高级分析流程，可指定抽样、逐帧检测和追踪方案。智能分析的参数可在右侧调整。",
         )
         self.saved_button = ttk.Button(
-            head, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
+            actions, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
         )
         self.saved_button.pack(side="right", padx=(0, 7))
         hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
         if sys.platform == "win32":
             self.update_button = ttk.Button(
-                head, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
+                actions, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
             )
             self.update_button.pack(side="right", padx=(0, 7))
             hint(self.update_button, "查询 GitHub 最新正式版。安装前可查看说明，分析时不会自动更新。")
+        self.manual_button = ttk.Button(
+            actions, text="使用说明", style="Header.TButton", width=0, command=app.show_manual
+        )
+        self.manual_button.pack(side="right", padx=(0, 7))
+        hint(self.manual_button, "离线查阅操作、参数、统计与 AI 接入方法（F1）。")
         self.feedback_button = ttk.Button(
-            head, text="反馈", style="Header.TButton", width=0, command=lambda: open_link(app, updates.FEEDBACK)
+            actions,
+            text="反馈",
+            style="Header.TButton",
+            width=0,
+            command=lambda: open_link(app, updates.FEEDBACK),
         )
         self.feedback_button.pack(side="right", padx=(0, 7))
         hint(self.feedback_button, "到 GitHub 报告问题或提建议。内容公开，请先移除原图、样本名和本机路径。")
+
+        def layout_header(event):
+            wrap = event.width < brand.winfo_reqwidth() + actions.winfo_reqwidth() + 48
+            actions.grid_configure(
+                row=1 if wrap else 0,
+                column=0 if wrap else 1,
+                columnspan=2 if wrap else 1,
+                sticky="w" if wrap else "e",
+                pady=(7 if wrap else 0, 0),
+            )
+
+        head.bind("<Configure>", layout_header)
 
         footer = ttk.Frame(self, style="Card.TFrame", padding=(16, 10))
         footer.pack(side="bottom", fill="x")

@@ -166,7 +166,7 @@ def write_preliminary(stage, study, cancel):
             + "</section>"
         )
     html.append(
-        '<nav><a href="智能分析记录.json" download>下载智能分析记录</a><a href="追踪与尺寸测量方法.html">查看分析方法</a></nav></main></html>'
+        '<nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><a href="智能分析记录.json" download>下载智能分析记录</a><a href="追踪与尺寸测量方法.html">查看分析方法</a></nav></main></html>'
     )
     if not study.get("simpleAnalysis"):
         (stage / "智能分析结果.html").write_text("".join(html), "utf8")

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from guvstudio import __version__
 from guvstudio.agent import API_VERSION, jobs, results
 from guvstudio.agent.access import RequestError, require
+from guvstudio.agent.guide import guidance
 
 
 def number(low=0, high=1_000_000, kind="integer", **more):
@@ -221,6 +222,7 @@ def catalog(scope):
         api_version=API_VERSION,
         app_version=__version__,
         allow_run=scope.allow_run,
+        instructions=guidance(scope),
         tools=[t.schema() for t in definitions(scope).values()],
     )
 

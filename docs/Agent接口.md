@@ -1,16 +1,34 @@
 # GUV Agent 1.0
 
-GUV Studio 1.53.0 起包含本地命令行程序 `GUV Agent.exe`。普通用户继续使用 `GUV Studio.exe`。两个入口共用读图、计算、追踪和项目文件格式。Agent 可以读取 1.52.0 和 1.53 系列保存的智能分析项目。无需启动桌面窗口，不监听网络端口。
+GUV Studio 1.53.0 起包含本地命令行程序 `GUV Agent.exe`。普通用户继续使用 `GUV Studio.exe`。两个入口共用读图、计算、追踪和项目文件格式。Agent 可读取兼容的 1.52 至 1.54 系列智能分析项目。无需启动桌面窗口，不监听网络端口。
+
+## 初次接入
+
+先打开应用的「使用说明」→「给 AI 使用」，或直接阅读[给 AI 的说明](../viewer/给AI的说明.md)。1.54.2 起，终端可运行 `guide` 获得当前权限下的 JSON 示例。它不扫描项目。`tools` 和 MCP 建连时也会返回操作提示。先查看工具清单，再按需申请运行权限。
+
+Mac 安装版可在终端执行以下命令。项目父目录和项目名请替换为用户允许读取的值。
+
+```sh
+agent="/Applications/GUV Studio.app/Contents/MacOS/GUV Agent"
+"$agent" --version
+"$agent" --projects "/Users/Shared/GUV/结果" --only-project "示例项目" guide
+"$agent" --projects "/Users/Shared/GUV/结果" --only-project "示例项目" tools
+"$agent" --projects "/Users/Shared/GUV/结果" --only-project "示例项目" call guv_projects
+```
+
+MCP 客户端把上面的可执行文件绝对路径作为 command，参数列表最后一项改为 `mcp`。程序不会为客户端自动开权限。普通对话助手只能根据用户发给它的内容提供建议。
 
 ## 先只读查一个项目
 
-在已解压的便携版根目录执行。安装版可将第一行改为 `$agent = Join-Path $env:LOCALAPPDATA 'GUVStudio\app\GUV Agent.exe'`。源码环境可将 `& $agent` 换成 `python -m guvstudio.agent`。
+在已解压的便携版根目录执行。把示例项目及其父目录换为你指定的目录。安装版可将第一行改为 `$agent = Join-Path $env:LOCALAPPDATA 'GUVStudio\app\GUV Agent.exe'`。源码环境可将 `& $agent` 换成 `python -m guvstudio.agent`。
 
 ```powershell
 $agent = (Resolve-Path '.\GUV Agent.exe').Path
 & $agent --version
-& $agent tools
-& $agent call guv_projects
+$scope = @('--projects', 'D:\GUV\结果', '--only-project', '示例项目')
+& $agent @scope guide
+& $agent @scope tools
+& $agent @scope call guv_projects
 ```
 
 默认读取当前用户主目录下的 `Documents\GUV分析结果`，只列直接子目录。若需限定范围，在命令名前指定 `--projects <项目父目录>`。可重复设置 `--only-project <目录名>` 只开放指定项目。此时只提供 6 个项目查询工具，任务查询和原图访问一并关闭。若希望在独立目录中操作，可以将要授权的项目完整复制到该目录下。
@@ -20,11 +38,12 @@ $agent = (Resolve-Path '.\GUV Agent.exe').Path
 ```powershell
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function Invoke-GuvTool([string]$Name, [hashtable]$Params) {
-    $reply = ($Params | ConvertTo-Json -Depth 8 -Compress) | & $agent call $Name --stdin | ConvertFrom-Json
+    $reply = ($Params | ConvertTo-Json -Depth 8 -Compress) | & $agent @scope call $Name --stdin | ConvertFrom-Json
     if (-not $reply.ok) { throw $reply.error.message }
     return $reply.result
 }
-$projects = Invoke-GuvTool guv_projects @{ stage = 'review' }
+$projects = Invoke-GuvTool guv_projects @{}
+if ($projects.total -ne 1) { throw "请确认所授权的唯一项目" }
 $project = $projects.items[0].project
 $info = Invoke-GuvTool guv_project @{ project = $project }
 $field = $info.field_page.items[0].field
@@ -106,7 +125,7 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
   "mcpServers": {
     "guv-studio": {
       "command": "D:/Tools/GUV Studio/GUV Agent.exe",
-      "args": ["--projects", "D:/Data/SharedProjects", "mcp"]
+      "args": ["--projects", "D:/Data/SharedProjects", "--only-project", "示例项目", "mcp"]
     }
   }
 }
@@ -114,4 +133,4 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
 
 例如，只授权一个已保存的项目时可将参数设为 `["--projects","D:/Data/SharedProjects","--only-project","GUV待复核_示例","mcp"]`。项目名必须与磁盘上的文件夹名一致。
 
-需要开放计算时，请去掉所有 `--only-project` 项，在 `mcp` 前增加 `--inputs`、原图父目录和 `--allow-run`。本地程序不联网。客户端可能把返回的项目名、编号和数值提交给其所使用的服务，请按数据权限选择目录。当前实现支持 [MCP 初始化握手](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[标准输入输出传输](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) 与 [服务发现](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)，提供 tools/list 和 tools/call。
+需要开放计算时，请由用户明确授权，另选专用项目目录，去掉所有 `--only-project` 项，在 `mcp` 前增加 `--inputs`、原图父目录和 `--allow-run`。本地程序不联网。客户端可能把返回的项目名、编号和数值提交给其所使用的服务，请按数据权限选择目录。当前实现支持 [MCP 初始化握手](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[标准输入输出传输](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) 与 [服务发现](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)，提供 tools/list 和 tools/call。

@@ -1,4 +1,4 @@
-# GUV Studio 1.54.1
+# GUV Studio 1.54.2
 
 Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
@@ -6,7 +6,7 @@ Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 ## 开始使用
 
-本仓库维护源码、测试和发布工具。可直接分享[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
+本仓库维护源码、测试和发布工具。可直接分享[Windows 和 Mac 下载页](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
 
 Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆盖安装一次。1.54.0 起可在「智能分析」首页点「检查更新」，确认后下载、核验并重启。程序不会定时联网。1.54.1 起，若本机代理连接中断，用户可选择本次直连重试。便携版可查看更新，须从发行页另行安装。EXE 暂无 Windows 代码签名，软件内更新另行使用 Windows CNG 验证发布清单的签名和文件哈希。
 
@@ -15,6 +15,8 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 3. 确认后生成独立统计结果。下次用「打开项目」按数据名、日期和阶段查找。分享结果用「打包分享」，接收者解压整个目录再打开 `index.html`。重测仍需匹配的原图。
 
 单帧项目只能测该帧。图片序列保留导出的颜色分量，合并 RGB 图的亮度可能受调色、曝光和饱和影响。
+
+**随软件附带离线说明书。** 在主窗口点击「使用说明」或按 F1。复核页和新分享包也提供说明书。要交给助手，可从说明书中复制只读提示，或提供[给 AI 的说明](viewer/给AI的说明.md)。
 
 ## 常用入口
 
@@ -31,6 +33,8 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 ## 自动查询和计算
 
 `GUV Agent.exe` 与桌面版共用计算流程。在完整解压的目录运行 `& '.\GUV Agent.exe' tools` 查看可用工具。添加 `mcp` 子命令可通过标准输入输出接入 Agent。默认可读取本机项目。用 `--only-project` 可以只开放指定的实验。只有提供输入目录并显式启用 `--allow-run` 才允许试跑和全跑。Agent 不代替实验者确认统计。
+
+命令行助手可以先运行 `GUV Agent.exe guide` 或 `python -m guvstudio.agent guide` 了解当前授权范围和调用示例。Mac 入口为 `/Applications/GUV Studio.app/Contents/MacOS/GUV Agent`。整理结果时应保留缺测与统计窗口，按项目和视野使用原编号。
 
 ## 对开发者
 

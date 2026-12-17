@@ -22,6 +22,11 @@ summary {cursor:pointer}
 #review-progress:not([hidden]) + .review-feedback #apply-impact {display:none}
 #frame-hotkeys {margin-left:auto;font-size:12px}
 .navigation a {margin-left:0}
+.navigation .manual-link {display:inline-flex;align-items:center;color:#09655d}
+@media (max-width:700px) {
+  .navigation .manual-link {padding:8px 6px}
+  .navigation #frame-hotkeys {display:none}
+}
 .navigation #frame-hotkeys~a:last-child {padding-left:12px}
 .flow-panel>div:first-child {flex:1 1 auto}
 .flow-panel .flow-actions {gap:7px 10px}

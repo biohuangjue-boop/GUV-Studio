@@ -346,7 +346,8 @@ internal static class Setup
         dynamic link=shell.CreateShortcut(path);
         link.TargetPath=executable;
         link.Arguments=arguments;
-        link.IconLocation=executable+",0";
+        link.IconLocation=(executable.EndsWith(".html",StringComparison.OrdinalIgnoreCase)
+            ? Path.Combine(Path.GetDirectoryName(executable),ProgramName) : executable)+",0";
         link.WorkingDirectory=Path.GetDirectoryName(executable);
         link.Save();
     }
@@ -358,6 +359,7 @@ internal static class Setup
         string programs=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
         string desktopDirectory=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         Shortcut(Path.Combine(programs,"GUV Studio.lnk"),exe,"");
+        Shortcut(Path.Combine(programs,"GUV Studio 使用说明.lnk"),Path.Combine(root,"app","使用说明.html"),"");
         if (desktop) Shortcut(Path.Combine(desktopDirectory,"GUV Studio.lnk"),exe,"");
         using(var key=Registry.CurrentUser.CreateSubKey(RegistryKey)) {
             key.SetValue("DisplayName",Product);
@@ -392,6 +394,7 @@ internal static class Setup
             DeleteTree(Path.Combine(root,"app"),root);
             foreach (var location in new [] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.DesktopDirectory })
                 File.Delete(Path.Combine(Environment.GetFolderPath(location),"GUV Studio.lnk"));
+            File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"GUV Studio 使用说明.lnk"));
             Registry.CurrentUser.DeleteSubKeyTree(RegistryKey,false);
             File.Delete(Path.Combine(root,Marker));
             MoveFileEx(Self,null,4);

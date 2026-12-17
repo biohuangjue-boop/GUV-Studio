@@ -18,6 +18,21 @@ app="$dist/GUV Studio.app"
 archive="$dist/GUVStudio-$version-macOS-$arch.zip"
 tmp=$(mktemp -d "$dist/.zip.XXXXXX")
 trap 'rmdir "$tmp" 2>/dev/null || true' EXIT
-/usr/bin/ditto -c -k --keepParent "$app" "$tmp/app.zip"
+# Archive a directory with ditto so Unicode names, links and bundle metadata survive.
+"$python" - "$app" "$tmp" <<'PY'
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+app, tmp = map(Path, sys.argv[1:])
+with TemporaryDirectory(dir=tmp) as staging:
+    files = Path(staging)
+    subprocess.run(["/usr/bin/ditto", app, files / app.name], check=True)
+    for name in ("使用说明.html", "给AI的说明.md"):
+        shutil.copy2(Path("viewer") / name, files / name)
+    subprocess.run(["/usr/bin/ditto", "-c", "-k", files, tmp / "app.zip"], check=True)
+PY
 mv "$tmp/app.zip" "$archive"
 /usr/bin/shasum -a 256 "$archive"

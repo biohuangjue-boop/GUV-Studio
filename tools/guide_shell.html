@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>GUV Studio @@VERSION@@ · 使用说明</title>
+<style>
+:root{--ink:#12363c;--quiet:#45636a;--line:#d8e5e4;--accent:#006b62;--paper:#fff;--mist:#f2f7f6}
+*{box-sizing:border-box}
+html{scroll-padding-top:86px}
+body{margin:0;background:var(--mist);color:var(--ink);font:16px/1.8 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,p,ol,ul{margin:0}
+a{color:var(--accent);text-underline-offset:4px}
+a,button,input{font:inherit}
+:focus-visible{outline:3px solid #e69f39;outline-offset:3px}
+section:focus{outline:none}
+[hidden]{display:none!important}
+header{background:#10343a;color:#fff;position:sticky;top:0;z-index:5}
+.top,.layout{width:min(1200px,100%);margin:auto;padding-inline:28px}
+.top{display:flex;align-items:center;gap:14px;min-height:68px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:720;font-size:20px;text-decoration:none;color:#fff;letter-spacing:-.3px}
+.brand svg{width:35px;height:35px}
+.version{font-variant-numeric:tabular-nums;color:#a7d9d3;font-size:14px}
+.top .ai{margin-left:auto}
+.top .jump{color:white;text-decoration:none;font-size:15px;padding:5px 10px;border-radius:6px}
+.top .jump:focus-visible,.top .jump:hover{background:#235158}
+.layout{display:grid;grid-template-columns:235px minmax(0,1fr);gap:38px;align-items:start;padding-top:30px}
+aside{position:sticky;top:91px;max-height:calc(100vh - 106px);overflow:auto;padding:2px 8px 24px 3px}
+.search{display:flex;align-items:center;background:white;padding:5px 10px;gap:6px;border:1px solid #aec7c6;border-radius:9px}
+.search input{padding:3px 0;width:100%;min-width:0;border:none;background:none;color:var(--ink);font-size:15px}
+.search input:focus{outline:none}
+.search:focus-within{outline:2px solid var(--accent)}
+.search svg{width:19px;flex:none;color:var(--quiet)}
+#count{font-size:14px;color:var(--quiet);line-height:1.4;margin-top:8px}
+nav{display:grid;gap:3px}
+nav strong{font-size:13px;letter-spacing:.07em;color:#567377;margin:17px 9px 5px}
+nav a{padding:6px 9px;line-height:1.45;font-size:14px;color:#21484e;text-decoration:none;border-radius:6px}
+nav a:hover,nav a[aria-current]{background:#d8eeea;color:#005c54}
+nav a[aria-current]{font-weight:650}
+main{min-width:0;overflow-wrap:anywhere}
+.hero{background:#e0f1ed;border-radius:16px;padding:29px 32px 25px;position:relative;overflow:hidden;isolation:isolate}
+.hero h1{font-size:31px;letter-spacing:-.6px;line-height:1.35;margin-bottom:8px}
+.hero p{color:#2c555b;max-width:70%;font-size:15px}
+.illustration{position:absolute;right:1.5%;top:5px;width:180px;max-width:25%;z-index:-1}
+.steps{margin-top:24px;display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.steps a{color:var(--ink);padding:12px 13px;line-height:1.55;border:1px solid #c9e3de;background:#ffffffef;border-radius:10px;text-decoration:none;display:grid}
+.steps a:hover{border-color:var(--accent)}
+.steps small{font-size:12px;color:#196e65;font-weight:700;letter-spacing:.06em}
+.steps b{font-size:16px;margin:3px 0}
+.steps span{font-size:13px;color:var(--quiet)}
+section{margin-top:18px;padding:25px 32px 27px;border:1px solid var(--line);border-radius:13px;background:var(--paper)}
+section:target{border-color:#319786;box-shadow:inset 4px 0 #319786}
+h2{font-size:21px;line-height:1.45;margin-bottom:13px}
+p+p,p+ol,p+ul,ul+p,ol+p,.sheet+p{margin-top:12px}
+ol,ul{padding-left:1.5em}
+li+li{margin-top:9px}
+li::marker{color:var(--accent);font-weight:650}
+code{font: .92em/1.65 ui-monospace,"SFMono-Regular",Consolas,monospace;background:#edf4f3;color:#154c47;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;background:#14383e;color:#f5f9f9;border-radius:8px;padding:14px 17px;font-size:15px;line-height:1.55;overflow:auto}
+pre code{background:none;color:inherit;padding:0}
+.sheet{overflow-x:auto;margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;text-align:left;line-height:1.6}
+th,td{padding:10px 12px;border-bottom:1px solid #dce7e6;vertical-align:top}
+th{background:#e9f4f1;font-weight:650}
+td:first-child{font-weight:550;width:35%}
+#time table{min-width:550px}
+#files td:first-child{overflow-wrap:anywhere}
+#assistant{border-color:#a0cfc8;background:#f9fffd}
+#prompt{background:#e6f4f0;padding:16px 20px;border-radius:9px;user-select:all}
+#copied{font-size:14px;color:var(--accent)}
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+button,.secondary{border:1px solid var(--accent);border-radius:8px;padding:6px 15px;cursor:pointer;text-decoration:none;font-weight:600}
+button{background:var(--accent);color:#fff}
+.secondary{background:#fff;font-size:15px}
+button:hover,.secondary:hover{filter:brightness(.94)}
+#empty{padding:44px 8px}
+#empty button{margin-top:12px}
+footer{padding:25px 0 56px;color:var(--quiet);font-size:14px;display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap}
+mark{background:#ffe3a1;color:inherit}
+@media (max-width:960px){
+ .top,.layout{padding-inline:18px}.layout{gap:16px;grid-template-columns:210px minmax(0,1fr)}
+ .hero,section{padding:22px}.steps{grid-template-columns:repeat(2,1fr)}.hero h1{font-size:26px}
+}
+@media (max-width:740px){
+ .layout{display:block;padding:14px}.top{min-height:56px;padding:0 14px;gap:5px}.brand{font-size:17px;gap:6px}.brand svg{width:27px}
+ .version{display:none}.top .jump{font-size:14px;padding:5px 7px}
+ aside{max-height:none;position:static;overflow:visible;padding:0 0 12px}
+ nav{display:flex;overflow-x:auto;padding:8px 0 0}nav a{flex:none;background:#e2eeeb}
+ nav strong{display:none}
+ html{scroll-padding-top:68px}
+ .hero,section{padding:19px 17px}.hero h1{font-size:24px}.hero p{max-width:100%}
+ .illustration{display:none}h2{font-size:19px}.steps{margin-top:16px}.steps a{padding:10px 9px}
+ table{font-size:14px}td,th{padding:9px 6px}
+}
+@media print{
+ body{background:white;font-size:11pt;color:#000}.layout{display:block;padding:0}
+ header,aside,.steps,.actions,#empty,footer,.illustration,#copied{display:none}
+ .hero,section,section[hidden]{display:block!important;background:white;box-shadow:none;padding:8pt 0;margin:0;border:0}
+ h2,th{break-after:avoid}tr,li{break-inside:avoid}pre,code,#prompt,mark{color:inherit;background:none}
+}
+</style>
+</head>
+<body id="top">
+<header><div class="top">
+<a class="brand" href="#top"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="17" cy="23" r="14" fill="none" stroke="#7ae4c8" stroke-width="2.4"/><circle cx="30" cy="10" r="7" fill="#10343a" stroke="#fff" stroke-width="2"/><circle cx="14" cy="20" r="4" fill="#58b9a6"/></svg>GUV Studio</a>
+<span class="version">@@VERSION@@</span><a class="jump ai" href="#assistant">给 AI 使用</a><a class="jump" href="#files">找结果</a>
+</div></header>
+<div class="layout">
+<aside>
+<label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l5 5"/></svg><input id="query" type="search" placeholder="搜索参数、操作或文件" aria-label="搜索说明书"></label>
+<div id="count" role="status"></div>
+<nav aria-label="章节">@@NAV@@</nav>
+</aside>
+<main>
+<div class="hero" id="intro">
+<svg class="illustration" viewBox="0 0 180 115" aria-hidden="true">
+<g fill="none" stroke="#327b74" stroke-width="1.5">
+<circle cx="94" cy="62" r="41" fill="#bce9de"/><circle cx="94" cy="62" r="34" stroke-dasharray="3 4"/>
+<circle cx="141" cy="31" r="17" fill="#f6fffa"/><circle cx="40" cy="32" r="12" fill="#a5dbd2"/>
+<path d="M53 62h82M53 56v12m82-12v12"/><circle cx="94" cy="62" r="3" fill="#195953"/>
+</g></svg>
+<h1>GUV Studio 使用说明</h1>
+<p>先检查几个代表帧，再查看同一颗球的变化。确认入选名单后，生成正式统计。</p>
+<div class="steps">
+<a href="#start"><small>01</small><b>导入与试跑</b><span>核对帧序、通道与标定</span></a>
+<a href="#review"><small>02</small><b>检查追踪</b><span>查找漏球与编号变化</span></a>
+<a href="#time"><small>03</small><b>选择入组帧</b><span>决定统计哪一批球</span></a>
+<a href="#files"><small>04</small><b>确认与导出</b><span>区分实测与入选结果</span></a>
+</div>
+</div>
+<div id="empty" hidden>没有找到匹配章节。试试「膜区」「接回」「入组」或「CSV」。<br><button type="button" id="reset">显示全部</button></div>
+@@SECTIONS@@
+<footer>GUV Studio @@VERSION@@ · 离线使用说明 <a href="#top">返回顶部 ↑</a></footer>
+</main>
+</div>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const query = get("query");
+const chapters = Array.from(document.querySelectorAll("main section"));
+const nav = Array.from(document.querySelectorAll("nav a"));
+function search(){
+  const words = query.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll("mark").forEach(m => {
+    const parent = m.parentNode;
+    m.replaceWith(document.createTextNode(m.textContent));
+    parent.normalize();
+  });
+  let found=0;
+  for(const [i, chapter] of chapters.entries()){
+    const plain = chapter.textContent.toLowerCase();
+    const visible = words.every(w => plain.includes(w));
+    chapter.hidden = nav[i].hidden = !visible;
+    if(!visible) continue;
+    found++;
+    if(!words.length) continue;
+    const walker = document.createTreeWalker(chapter, NodeFilter.SHOW_TEXT);
+    const matches=[];
+    while(walker.nextNode()){
+      const node=walker.currentNode;
+      if(!node.parentElement.closest("a,button,pre,#prompt,#copied") &&
+         node.data.toLowerCase().includes(words[0])) matches.push(node);
+    }
+    for(const node of matches){
+      const pos = node.data.toLowerCase().indexOf(words[0]);
+      const here = node.splitText(pos);
+      here.splitText(words[0].length);
+      const mark=document.createElement("mark");
+      here.replaceWith(mark);
+      mark.appendChild(here);
+    }
+  }
+  get("intro").hidden = words.length>0;
+  get("empty").hidden = found!==0;
+  get("count").textContent = words.length ? "匹配 "+found+" 个章节" : "";
+  document.querySelectorAll("nav strong").forEach(title => {title.hidden = words.length>0;});
+}
+function selectChapter(){
+  nav.forEach(link => {
+    if(link.hash===location.hash) link.setAttribute("aria-current","location");
+    else link.removeAttribute("aria-current");
+  });
+}
+function reset(){query.value=""; search();}
+function goTop(){window.scrollTo(0,0);}
+get("reset").addEventListener("click",()=>{reset();goTop();query.focus();});
+query.addEventListener("input",()=>{search();goTop();});
+query.addEventListener("keydown",e=>{
+  if(e.key==="Enter") nav.find(a=>!a.hidden)?.click();
+  if(e.key==="Escape") {reset();goTop();}
+});
+document.addEventListener("click",e=>{
+  if(e.target.closest('a[href^="#"]') && query.value) reset();
+});
+window.addEventListener("hashchange",()=>{
+  if(query.value){reset();get(location.hash.slice(1))?.scrollIntoView();}
+  selectChapter();
+});
+selectChapter();
+get("copy").addEventListener("click", async ()=>{
+  const text=get("prompt").textContent.trim();
+  let ok=false;
+  try {await navigator.clipboard.writeText(text);ok=true;}
+  catch(_){
+    const range=document.createRange();
+    range.selectNodeContents(get("prompt"));
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try{ok=document.execCommand("copy");}catch(_){}
+    if(ok) selection.removeAllRanges();
+  }
+  get("copied").textContent = ok ? "已复制提示，粘贴给助手后再说明想看哪个项目。" :
+    "提示已选中。请按 Ctrl+C 或 ⌘C 复制。";
+});
+</script>
+</body></html>

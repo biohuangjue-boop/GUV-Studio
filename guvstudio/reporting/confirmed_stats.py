@@ -838,7 +838,7 @@ def _index(stage, reports, figures):
  font:16px/1.6 system-ui,sans-serif;color:#17342f}main{max-width:1120px;margin:auto;padding:24px}section{padding:18px;
  background:white;border:1px solid #d9e2df;border-radius:7px;margin:14px 0;overflow:auto}h1,h2{line-height:1.25}
  h2{font-size:21px}td,th{border-bottom:1px solid #dde5e2;text-align:left;padding:.35em .65em}table{border-collapse:collapse}
- a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><h1>已确认单球统计</h1>
+ a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><a href="../使用说明.html#files" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><h1>已确认单球统计</h1>
  <section><table><thead><tr><th>视野</th><th>来源</th><th>确认方案</th><th>入组</th><th>检测直径</th><th>帧数</th>
  <th>清晰确定球帧数</th><th>稳定球帧数</th><th>稳定编号数</th></tr></thead><tbody>"""
         + "".join(summary)

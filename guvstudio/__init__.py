@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "1.54.1"
+__version__ = "1.54.2"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENCV_FOR_THREADS_NUM"] = "1"

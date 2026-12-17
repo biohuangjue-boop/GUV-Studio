@@ -27,7 +27,7 @@ from guvstudio.imaging.media import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
 from guvstudio.pipeline import preview as preview_api
 from guvstudio.pipeline import runner
 from guvstudio.project.share import archive
-from guvstudio.project.templates import ICON
+from guvstudio.project.templates import ICON, VIEWER
 from guvstudio.segmentation import boundary as boundaries
 from guvstudio.segmentation import centers as center_modes
 from guvstudio.segmentation import segment as segmentation_modes
@@ -91,6 +91,7 @@ class App:
         if sys.platform == "win32" and icon.exists():
             root.iconbitmap(default=str(icon))
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.bind("<F1>", self.show_manual, add="+")
         self.styles()
         self.build()
         self.poll_timer = root.after(80, self.drain)
@@ -127,6 +128,23 @@ class App:
         s.configure("Treeview.Heading", background="#E8F2F3", borderwidth=0)
         s.map("Treeview", background=[("selected", "#B7E4E6")], foreground=[("selected", INK)])
         s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#E0E9EB", borderwidth=0)
+
+    def show_manual(self, event=None):
+        """Open only the bundled manual, regardless of the active project or task."""
+        guide = VIEWER / "使用说明.html"
+        try:
+            if not guide.is_file():
+                raise FileNotFoundError(guide)
+            open_local(guide)
+        except OSError:
+            fallback = VIEWER / "阅读说明.md"
+            path = guide if guide.is_file() else fallback
+            messagebox.showinfo(
+                "GUV Studio 使用说明",
+                f"无法自动打开说明书。请打开下面的文件，或重新安装完整软件。\n\n{path}",
+                parent=self.root,
+            )
+        return "break"
 
     def build_strategy_controls(self):
         self.params = {"start_frame": tk.StringVar(value="1")}
@@ -199,6 +217,9 @@ class App:
         tk.Label(heading, text="囊泡荧光分析", bg=INK, fg="#A4CED1").pack(side="left", padx=12)
         self.back_simple = ttk.Button(heading, text="返回智能分析", command=self.show_simple)
         self.back_simple.pack(side="left")
+        self.manual_button = ttk.Button(heading, text="使用说明", command=self.show_manual, width=0)
+        self.manual_button.pack(side="left", padx=(6, 0))
+        control_hint(self.manual_button, "打开离线使用说明和 AI 接入指南（F1）。")
         project_actions = tk.Frame(hero, bg=INK)
         hero.columnconfigure(1, weight=1)
         project_actions.grid(row=0, column=1, sticky="e")

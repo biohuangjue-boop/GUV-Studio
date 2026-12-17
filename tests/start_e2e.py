@@ -10,6 +10,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from tkinter import messagebox
 from unittest.mock import patch
+from urllib.request import ProxyHandler, build_opener
 from zipfile import ZipFile
 
 import cv2
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import App
 from guvstudio import __version__, updates
 from guvstudio.cli import create_root
+from guvstudio.project.templates import VIEWER
 from guvstudio.review.session import DesktopReviewServer
 from guvstudio.selection.postselection import load_project
 
@@ -65,6 +67,13 @@ def exercise(root, folder):
     with patch("guvstudio.desktop.update_ui.webbrowser.open", return_value=True) as browser:
         p.feedback_button.invoke()
         browser.assert_called_once_with(updates.FEEDBACK)
+    with patch("guvstudio.desktop.window.open_local") as opened:
+        assert "使用说明" in p.manual_button["text"] and root.bind("<F1>")
+        p.manual_button.invoke()
+        app.manual_button.invoke()
+        assert opened.call_count == 2
+        assert all(c.args == (VIEWER / "使用说明.html",) for c in opened.call_args_list)
+        assert (VIEWER / "使用说明.html").is_file()
     if sys.platform == "win32":
         check_windows_updates(app, p, folder, wait)
     elif sys.platform == "darwin":
@@ -150,6 +159,11 @@ def exercise(root, folder):
     )
     app.review_server = server
     server._url(after.root, "单球原图与轨迹.html")
+    local = build_opener(ProxyHandler({}))
+    for doc in ("使用说明.html", "给AI的说明.md"):
+        with local.open(server._url(after.root, doc), timeout=5) as guide:
+            assert guide.read() == (VIEWER / doc).read_bytes()
+    print("Desktop, F1 binding and local review documentation passed.", flush=True)
     settings = p.run_settings().payload()
     settings.update(workers=3, clearOnly=True, topN=1)
     status, _ = server.submit(server.by_root[after.root], settings)
@@ -173,6 +187,8 @@ def exercise(root, folder):
     with ZipFile(package) as zipped:
         assert zipped.testzip() is None
         expected = [
+            "使用说明.html",
+            "给AI的说明.md",
             "正式统计/入选组逐帧汇总.csv",
             "单球原图与轨迹.html",
             "viewer.js",
@@ -180,6 +196,8 @@ def exercise(root, folder):
             "data/study.js",
         ]
         assert all(p.finished.name + "/" + name in zipped.namelist() for name in expected)
+        for doc in ("使用说明.html", "给AI的说明.md"):
+            assert zipped.read(p.finished.name + "/" + doc) == (VIEWER / doc).read_bytes()
     assert not errors, errors
     print(
         "Desktop review server, browser parameter adoption, confirmed statistics and ZIP passed.", flush=True
