@@ -38,11 +38,13 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 
 ## 在 Apple Silicon Mac 上使用
 
-适用于 Apple 芯片和 macOS 14 及以上版本。打开「终端」，复制整行并按回车。安装脚本会优先用 Git 获取本仓库的 `main`，Git 不可用时自动下载 GitHub 源码快照。脚本会安装独立的 Python 和依赖，首次安装请保持联网。
+适用于 Apple 芯片和 macOS 14 及以上版本。打开「终端」，复制整行并按回车。安装脚本会优先用 Git 获取本仓库的 `main`，Git 不可用时自动下载 GitHub 源码快照。首次安装请保持联网。
 
 ```sh
 curl -qfsSL --retry 3 https://raw.githubusercontent.com/biohuangjue-boop/GUV-Studio/main/installer/macos/install.command | /bin/bash
 ```
+
+安装器优先使用本机原生 arm64 CPython 3.13 和 Tcl/Tk 8.6，把项目依赖装进独立虚拟环境。它会检查终端搜索路径、上次使用的解释器和常见安装目录，并在虚拟环境中实际创建窗口、注册拖放。找不到兼容环境时会复用或下载经 SHA-256 校验的备用 Python。使用本机 Python 时请保留它，若已移除或更换，重新运行安装命令即可。
 
 如果已用 Git 克隆本仓库，也可以在仓库根目录执行 `/bin/bash installer/macos/install.command --from-clone`。安装器使用本地 `HEAD` 中已提交的文件，后续双击更新会跟随 GitHub 的 `main`。
 
