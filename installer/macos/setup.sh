@@ -14,7 +14,7 @@ if [[ ! -x "$runtime/bin/python3.13" ]]; then
     temp=$(mktemp -d "$state/.python.XXXXXXXX")
     trap 'rm -rf "$temp"' EXIT
     curl -q --fail --location --show-error --progress-bar --proto '=https' --proto-redir '=https' \
-        --retry 3 --connect-timeout 20 --max-time 900 \
+        --retry 3 --retry-all-errors --connect-timeout 20 --max-time 900 \
         --output "$temp/python.tar.gz" \
         'https://github.com/astral-sh/python-build-standalone/releases/download/20250918/cpython-3.13.7%2B20250918-aarch64-apple-darwin-install_only.tar.gz'
     expected=7f5ec658219bdb1d1142c6abab89680322166c78350a017fb0af3c869dceee41
