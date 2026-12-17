@@ -1,7 +1,7 @@
-"""Windows desktop entry point."""
+"""Desktop application window."""
 
 import math
-import os
+import sys
 import tkinter as tk
 import traceback
 import webbrowser
@@ -15,7 +15,8 @@ from tkinter import filedialog, messagebox, ttk
 from guvstudio import __version__, updates
 from guvstudio.core import models
 from guvstudio.core.models import Options
-from guvstudio.desktop.dragdrop import FileDrop
+from guvstudio.desktop.dragdrop import attach
+from guvstudio.desktop.files import open_local
 from guvstudio.desktop.help_text import hint as control_hint
 from guvstudio.desktop.intake import dropped_project, inspect_inputs
 from guvstudio.desktop.review_compare_ui import PAGE as COMPARE_PAGE
@@ -87,7 +88,7 @@ class App:
         root.configure(bg=BG)
         root.option_add("*Font", ("Microsoft YaHei UI", 10))
         icon = ICON
-        if icon.exists():
+        if sys.platform == "win32" and icon.exists():
             root.iconbitmap(default=str(icon))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.styles()
@@ -276,7 +277,8 @@ class App:
             if str(event.widget).startswith(str(viewport) + ".") and not isinstance(
                 event.widget, (ttk.Combobox, ttk.Treeview)
             ):
-                viewport.yview_scroll(-int(event.delta / 120), "units")
+                steps = event.delta if sys.platform == "darwin" else int(event.delta / 120)
+                viewport.yview_scroll(-steps, "units")
 
         self.root.bind("<MouseWheel>", scroll_body, add="+")
         body.columnconfigure(0, weight=5)
@@ -646,7 +648,7 @@ class App:
     def enable_drop(self):
         self.drop_timer = None
         try:
-            self.drop = FileDrop(self.root, self.import_files)
+            self.drop = attach(self.root, self.import_files)
         except Exception:
             self.drop_panel.configure(text="点击添加显微图像或视频\n也可用图片序列与图片目录按钮")
             self.simple.drop_available = False
@@ -1817,7 +1819,7 @@ class App:
 
     def open_folder(self):
         if self.output:
-            os.startfile(self.output)
+            open_local(self.output)
 
     def pack(self):
         if self.output and not self.busy:

@@ -1,14 +1,14 @@
 # GUV Studio 1.54.1
 
-Windows x64 · Python 3.13 · Tk / HTML
+Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 在二维显微图像里追踪 GUV，按帧查看清晰单球、尺寸分布和各通道荧光。全量观测和入选组分开保存，确认名单后再生成正式统计。
 
 ## 开始使用
 
-本仓库私有，维护源码、测试和发布工具。可直接分享[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
+本仓库维护源码、测试和发布工具。可直接分享[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
 
-安装版自带运行环境。旧版用户先关闭软件，下载并覆盖安装一次。1.54.0 起可在「智能分析」首页点「检查更新」，确认后下载、核验并重启。程序不会定时联网。1.54.1 起，若本机代理连接中断，用户可选择本次直连重试。便携版可查看更新，须从发行页另行安装。EXE 暂无 Windows 代码签名，软件内更新另行使用 Windows CNG 验证发布清单的签名和文件哈希。
+Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆盖安装一次。1.54.0 起可在「智能分析」首页点「检查更新」，确认后下载、核验并重启。程序不会定时联网。1.54.1 起，若本机代理连接中断，用户可选择本次直连重试。便携版可查看更新，须从发行页另行安装。EXE 暂无 Windows 代码签名，软件内更新另行使用 Windows CNG 验证发布清单的签名和文件哈希。
 
 1. 将原图、视频或整组连续图片拖入窗口。核对帧序、定位通道和尺寸单位。直接全跑，或选 3–10 帧试跑。
 2. 在追踪复核页点击轮廓或编号，查看单球直径与荧光。调节大小、清晰度、稳定性、入组范围和名单。更改定位、边界、追踪或取样时，页顶会提示计算范围。
@@ -36,7 +36,27 @@ Windows x64 · Python 3.13 · Tk / HTML
 
 `app.py` 和 `python -m guvstudio` 进入同一个桌面程序。Python 接口见 [guvstudio/api.py](guvstudio/api.py)，批处理使用 [guvstudio/batch.py](guvstudio/batch.py)。`analysis.py` 仅保留旧脚本常用的导入名称。界面在 `guvstudio/desktop` 和 `viewer`，计算流程在 `guvstudio/pipeline`，安装器在 `installer`。测试样品、虚拟环境、构建缓存及安装包都放在源码之外。
 
-## 从新的克隆启动
+## 在 Apple Silicon Mac 上使用
+
+在 macOS 14 或更新版本上，解压 `GUVStudio-<版本>-macOS-arm64.zip`，将 `GUV Studio.app` 拖到「应用程序」后双击打开。可以从 Finder 拖入显微图像、视频或图片目录，也可使用窗口内的文件选择按钮。结果目录默认在「文稿/GUV分析结果」。本地复核记录保存在 `~/Library/Application Support/GUV Studio`。
+
+Mac 压缩包使用本机临时签名（ad hoc），未经 Apple 公证。若 Gatekeeper 阻止打开，请先核对发布者提供的 SHA-256，确认来源后按 Apple 的「隐私与安全性」提示打开。Mac 版通过替换应用手动更新。
+
+### 在 Mac 上从源码构建
+
+使用 Apple Silicon、带 Tcl/Tk 8.6 的 CPython 3.13（例如 python.org 安装包）以及 Xcode Command Line Tools。在仓库根目录执行
+
+```sh
+python3.13 -m venv ../.guv_build/mac-venv
+. ../.guv_build/mac-venv/bin/activate
+python -m pip install --only-binary=:all: -r requirements-macos-build.txt
+python -m guvstudio
+./build-macos.sh
+```
+
+脚本会生成并校验 `../.guv_build/macos-arm64/dist/GUV Studio.app` 及同目录的版本化 ZIP。可用 `python tests/verify_release.py "../.guv_build/macos-arm64/dist/GUV Studio.app"` 在临时目录验证打包后的试跑、全跑、确认导出及 Agent。独立命令行入口位于应用包的 `Contents/MacOS/GUV Agent`。
+
+## 在 Windows 上从新的克隆启动
 
 使用 Windows x64、带 Tcl/Tk 和 pip 的 CPython 3.13，以及 Node.js 和 npm。进入仓库根目录后，在 PowerShell 中运行以下命令。
 

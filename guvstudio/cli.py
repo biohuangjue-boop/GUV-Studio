@@ -3,6 +3,16 @@
 import argparse
 
 
+def create_root():
+    import sys
+
+    if sys.platform == "darwin":
+        from tkinterdnd2 import Tk
+    else:
+        from tkinter import Tk
+    return Tk()
+
+
 def main():
     parser = argparse.ArgumentParser(description="GUV Studio")
     parser.add_argument("--batch", help=argparse.SUPPRESS)
@@ -12,11 +22,9 @@ def main():
         from guvstudio.batch import batch
 
         return batch(args.batch)
-    import tkinter as tk
-
     from guvstudio.desktop.window import App
 
-    root = tk.Tk()
+    root = create_root()
     App(root, args.paths)
     root.mainloop()
     return 0

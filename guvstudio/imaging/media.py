@@ -120,6 +120,7 @@ def is_single_picture(path):
     if not path.is_file() or ext not in IMAGE_EXTENSIONS:
         return False
     if ext in TIFF_EXTENSIONS:
+        path = path.resolve()
         return _tiff_info(path, file_revision(path)).single
     if ext in (".gif", ".apng", ".webp", ".png"):
         with Image.open(path) as image:
@@ -213,7 +214,7 @@ def file_revision(path):
 
 
 def read_picture(path):
-    path = Path(path)
+    path = Path(path).resolve()
     return _decoded_picture(path, file_revision(path))
 
 
@@ -304,7 +305,7 @@ class ImageSeries(Media):
         elif path.is_dir():
             chosen = {file.resolve() for file in path.iterdir() if is_single_picture(file)}
         else:
-            chosen = {path}
+            chosen = {path.resolve()}
         self.files = sorted(chosen, key=natural_path)
         if not self.files:
             raise CziError("没有找到支持的图片")

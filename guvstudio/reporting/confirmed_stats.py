@@ -709,18 +709,13 @@ def _write_field(field, variants, s, spec, writers, check, advance):
 
 
 def _figures(stage, reports, plotted, check, *, selection_label=None):
-    from matplotlib import font_manager, rc_context
+    from matplotlib import rc_context
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    font = (
-        font_manager.FontProperties(fname="C:/Windows/Fonts/msyh.ttc")
-        if Path("C:/Windows/Fonts/msyh.ttc").is_file()
-        else None
-    )
-    family = font.get_name() if font else "sans-serif"
-    if font:
-        font_manager.fontManager.addfont(font.get_file())
+    from guvstudio.reporting.fonts import report_fonts
+
+    family = report_fonts()
     paths = []
     with rc_context({"font.family": family, "axes.unicode_minus": False, "font.size": 9}):
         for offset in range(0, len(reports), 3):

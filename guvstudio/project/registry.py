@@ -3,13 +3,17 @@
 import hashlib
 import json
 import os
+import sys
 import uuid
 from dataclasses import asdict
 from pathlib import Path
 
 
 def local_folder(name):
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "GUV Studio" / name
+    base = Path.home()
+    if sys.platform == "darwin":
+        base = base / "Library" / "Application Support"
+    return Path(os.environ.get("LOCALAPPDATA") or base) / "GUV Studio" / name
 
 
 def _local_record(project_name):

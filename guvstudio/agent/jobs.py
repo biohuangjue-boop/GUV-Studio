@@ -107,7 +107,8 @@ def cancel(scope, job):
 
 def _command(scope, job):
     frozen = getattr(sys, "frozen", False)
-    app = Path(sys.executable).resolve()
+    # Keep the virtual environment interpreter when it is a symlink on macOS.
+    app = Path(sys.executable)
     prefix = [str(app)] if frozen else [str(app), "-B", "-X", "utf8", "-m", "guvstudio.agent"]
     cwd = app.parent if frozen else Path(__file__).resolve().parents[2]
     return [

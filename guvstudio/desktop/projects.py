@@ -1,6 +1,5 @@
 """A read-only browser for GUV projects. Directory checks never load a microscopy image."""
 
-import os
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +7,7 @@ from queue import Empty, Queue
 from threading import Event, Thread
 from tkinter import filedialog, messagebox, ttk
 
+from guvstudio.desktop.files import open_local
 from guvstudio.desktop.help_text import hint
 from guvstudio.project.manifest import STAGES, STUDY, discover, project_location
 
@@ -273,7 +273,7 @@ class ProjectBrowser(tk.Toplevel):
         entry = self.active()
         if entry:
             try:
-                os.startfile(entry.root)
+                open_local(entry.root)
             except OSError as exc:
                 messagebox.showerror("无法打开文件夹", str(exc), parent=self)
 

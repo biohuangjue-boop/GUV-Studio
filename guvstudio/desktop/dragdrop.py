@@ -1,11 +1,36 @@
-"""Accept Explorer file drops on a Tk top-level window on Windows."""
+"""Accept native file drops on the desktop window."""
 
 import ctypes
-from ctypes import wintypes
+import sys
+
+
+def attach(root, callback):
+    if sys.platform == "darwin":
+        return FinderDrop(root, callback)
+    return FileDrop(root, callback)
+
+
+class FinderDrop:
+    def __init__(self, root, callback):
+        self.root = root
+
+        def dropped(event):
+            paths = root.tk.splitlist(event.data)
+            root.after_idle(callback, paths)
+            return "copy"
+
+        root.drop_target_register("DND_Files")
+        root.dnd_bind("<<Drop>>", dropped)
+
+    def close(self):
+        # Aqua tkdnd releases the native drop target when Tk destroys the window.
+        self.root.unbind("<<Drop>>")
 
 
 class FileDrop:
     def __init__(self, root, callback):
+        from ctypes import wintypes
+
         self.root = root
         root.update_idletasks()
         self.handle = int(root.tk.call("wm", "frame", root._w), 0)

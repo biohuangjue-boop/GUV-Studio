@@ -1,4 +1,4 @@
-"""Stable Windows entry point for source launches and the frozen executable."""
+"""Stable desktop entry point for source launches and the frozen executable."""
 
 if __name__ == "__main__":
     import multiprocessing
