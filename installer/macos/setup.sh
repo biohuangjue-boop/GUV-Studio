@@ -1,6 +1,8 @@
 #!/bin/bash
-# Run the installer in a private, checksum-pinned Apple Silicon Python.
+# Prefer a compatible local interpreter. Always install dependencies in a private venv.
 set -euo pipefail
+archive=$1
+installer="$(dirname "$0")/install.py"
 root="$HOME/Applications/GUV Studio"
 state="$root/.guv-online"
 if [[ -L $root || -L $state || ( -e $root && ! -d $state ) ]]; then
@@ -8,9 +10,56 @@ if [[ -L $root || -L $state || ( -e $root && ! -d $state ) ]]; then
     exit 1
 fi
 mkdir -p "$state"
+
+# Resolve venv and version-manager shims to their actual CPython installation.
+# Avoid the system Python shim, which may prompt to install developer tools.
+probe_python() {
+    "$1" -I -B -S -c '
+import os, platform, sys, sysconfig
+if (sys.implementation.name != "cpython" or sys.version_info[:2] != (3, 13)
+        or platform.machine() != "arm64" or sysconfig.get_config_var("Py_GIL_DISABLED")):
+    sys.exit(1)
+import ensurepip, tkinter, venv
+if (tkinter.TclVersion, tkinter.TkVersion) != (8.6, 8.6):
+    sys.exit(1)
+print(os.path.realpath(sys._base_executable))
+' 2>/dev/null
+}
+
+echo '正在检查本机 Apple Silicon Python 3.13 和 Tcl/Tk 8.6…'
+IFS=: read -r -a search_dirs <<< "${2:-$PATH}"
+search_dirs+=(
+    "$state/current/runtime/bin"
+    /Library/Frameworks/Python.framework/Versions/3.13/bin
+    /opt/homebrew/opt/python@3.13/bin /opt/homebrew/bin /usr/local/bin
+    "$HOME/.local/bin" "$HOME/.pyenv/shims"
+)
+tried=:
+for directory in "${search_dirs[@]}"; do
+    [[ $directory == /* && $directory != /usr/bin && $directory != /bin ]] || continue
+    for name in python3.13 python3 python; do
+        candidate="$directory/$name"
+        [[ -x $candidate && ! $candidate -ef /usr/bin/python3 ]] || continue
+        python=$(probe_python "$candidate") || continue
+        [[ $python == /* && -x $python && $python != "$state/"* ]] || continue
+        [[ $tried != *":$python:"* ]] || continue
+        tried="$tried$python:"
+        echo "尝试使用本机 Python：$python"
+        if "$python" -I -B -S "$installer" "$archive" "$state"; then
+            exit 0
+        else
+            status=$?
+            # Only interpreter, venv or Tk failures warrant trying another Python.
+            if [[ $status != 69 ]]; then
+                exit "$status"
+            fi
+        fi
+    done
+done
+
 runtime="$state/cpython-3.13.7-20250918"
 if [[ ! -x "$runtime/bin/python3.13" ]]; then
-    echo '正在获取独立 Python 3.13 和 Tk 8.6…'
+    echo '未找到兼容的本机环境，正在下载备用 Python 3.13 和 Tk 8.6…'
     temp=$(mktemp -d "$state/.python.XXXXXXXX")
     trap 'rm -rf "$temp"' EXIT
     curl -q --fail --location --show-error --progress-bar --proto '=https' --proto-redir '=https' \
@@ -35,5 +84,7 @@ except OSError:
     if not (target / "bin/python3.13").is_file():
         raise
 PY
+else
+    echo '正在复用已下载的备用 Python 和 Tk。'
 fi
-"$runtime/bin/python3.13" -I -B "$(dirname "$0")/install.py" "$1" "$state"
+"$runtime/bin/python3.13" -I -B -S "$installer" "$archive" "$state"

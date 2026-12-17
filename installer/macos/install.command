@@ -27,8 +27,9 @@ fetch_source() {
 }
 
 main() {
+    local python_search_path=$PATH
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-    unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TCL_LIBRARY TK_LIBRARY
+    unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TCL_LIBRARY TK_LIBRARY __PYVENV_LAUNCHER__
     umask 077
     local from_clone=no launch=yes option setup repo
     for option in "$@"; do
@@ -63,7 +64,7 @@ main() {
         echo '下载的源码缺少 Mac 安装程序，请稍后重试。' >&2
         return 1
     fi
-    /bin/bash "$setup" "$scratch/source.tar.gz"
+    /bin/bash "$setup" "$scratch/source.tar.gz" "$python_search_path"
     if [[ $launch == yes ]]; then
         open -R "$HOME/Applications/GUV Studio/启动 GUV Studio.command" || true
         "$HOME/Applications/GUV Studio/启动 GUV Studio.command"

@@ -21,17 +21,19 @@ unset PYTHONPATH PYTHONHOME VIRTUAL_ENV TCL_LIBRARY TK_LIBRARY
 cd -P "$(dirname "$0")/.guv-online/current/app"
 exec ../runtime/bin/python -E -s -B -X utf8 -m {module} "$@"
 """
-CHECK = """\
-import cv2, imagecodecs, matplotlib, numpy, scipy, tifffile, xlsxwriter, zstandard
-from guvstudio import __version__
+WINDOW_CHECK = """\
 from guvstudio.cli import create_root
-from guvstudio.desktop.window import App
 root = create_root()
 root.withdraw()
 root.drop_target_register("DND_Files")
 root.update_idletasks()
 print("Tk", root.tk.call("info", "patchlevel"), "TkDND", root.tk.call("package", "present", "tkdnd"))
 root.destroy()
+"""
+CHECK = """\
+import cv2, imagecodecs, matplotlib, numpy, scipy, tifffile, xlsxwriter, zstandard
+from guvstudio import __version__
+from guvstudio.desktop.window import App
 print("GUV Studio", __version__)
 """
 
@@ -42,7 +44,7 @@ def run(*args, cwd):
     subprocess.run(args, check=True, cwd=cwd, env=env)
 
 
-def requirements():
+def requirements(state):
     pins = {
         line.strip().lower()
         for line in (SOURCE / "requirements.txt").read_text().splitlines()
@@ -56,21 +58,34 @@ def requirements():
     data = LOCK.read_bytes()
     if {line.split()[0].lower() for line in data.decode().splitlines()} != pins:
         raise RuntimeError("源码与 Mac 依赖清单不匹配，请联系维护者更新 runtime.lock。")
-    return hashlib.sha256(data + sys.base_prefix.encode()).hexdigest()[:20]
+    identity = sys.base_prefix
+    if not Path(sys.base_prefix).is_relative_to(state):
+        # Local installations may be upgraded in place. Preserve the old bundled cache key.
+        identity += f"\0{sys.version}\0{Path(sys.executable).resolve()}"
+    return hashlib.sha256(data + identity.encode()).hexdigest()[:20]
 
 
 def environment(state):
     # Venv launch scripts embed absolute paths. Build at the final location under the installer lock.
-    runtime = state / ("env-" + requirements())
+    runtime = state / ("env-" + requirements(state))
     complete = runtime / ".ready"
     if complete.is_file():
         return runtime
     if runtime.exists():
         shutil.rmtree(runtime)
     print("正在准备独立环境，首次安装需要下载依赖…", flush=True)
-    run(sys.executable, "-I", "-m", "venv", runtime, cwd=state)
-    for name in ("tcl8.6", "tk8.6"):
-        (runtime / "lib" / name).symlink_to(Path(sys.base_prefix) / "lib" / name, target_is_directory=True)
+    try:
+        run(sys.executable, "-I", "-m", "venv", runtime, cwd=state)
+    except subprocess.CalledProcessError:
+        print("此 Python 无法建立虚拟环境。", file=sys.stderr)
+        sys.exit(os.EX_UNAVAILABLE)
+    # Framework and Homebrew builds can locate Tk outside the interpreter's lib/.
+    # Only link resources known to exist in this CPython installation.
+    for name, script in (("tcl8.6", "init.tcl"), ("tk8.6", "tk.tcl")):
+        folder = Path(sys.base_prefix) / "lib" / name
+        link = runtime / "lib" / name
+        if (folder / script).is_file() and not link.exists():
+            link.symlink_to(folder, target_is_directory=True)
     pip = [runtime / "bin/python", "-I", "-B", "-m", "pip", "--isolated", "--disable-pip-version-check"]
     run(
         *pip, "install", "--index-url", "https://pypi.org/simple", "--only-binary=:all:",
@@ -89,7 +104,8 @@ def install(archive, state):
     print(f"源码版本 {revision[:12]}", flush=True)
     runtime = environment(state)
     current = state / "current"
-    snapshot = state / revision
+    # The same commit can be reinstalled with a different interpreter.
+    snapshot = state / f"{revision}-{runtime.name}"
     root = state.parent
     scripts = {
         "启动 GUV Studio.command": LAUNCHER.format(module="guvstudio").encode(),
@@ -106,7 +122,13 @@ def install(archive, state):
         else:
             candidate = snapshot
         print("正在检查启动窗口和拖放组件，首次加载可能需要几分钟…", flush=True)
-        run(candidate / "runtime/bin/python", "-E", "-s", "-B", "-X", "utf8", "-c", CHECK, cwd=candidate / "app")
+        python = [candidate / "runtime/bin/python", "-E", "-s", "-B", "-X", "utf8", "-c"]
+        try:
+            run(*python, WINDOW_CHECK, cwd=candidate / "app")
+        except subprocess.CalledProcessError:
+            print("此环境的 Tk 窗口或拖放组件自检未通过。", file=sys.stderr)
+            sys.exit(os.EX_UNAVAILABLE)
+        run(*python, CHECK, cwd=candidate / "app")
         if candidate != snapshot:
             candidate.rename(snapshot)
         for name, data in scripts.items():
