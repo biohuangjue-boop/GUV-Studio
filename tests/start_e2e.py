@@ -73,6 +73,22 @@ def exercise(root, folder):
         assert not ui.action.winfo_manager()
         ui.dismiss.invoke()
         assert ui.closed and not app.busy
+    with patch.object(
+        updates, "check_latest", side_effect=[updates.LocalProxyUnavailable("local proxy"), current, current]
+    ) as network:
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "本机代理连接失败")
+        assert not ui.direct and network.call_count == 1 and ui.action["text"] == "直连重试"
+        ui.action.invoke()
+        wait(lambda: ui.title.get() == "当前无需更新")
+        assert network.call_args.kwargs["direct"] is True
+        ui.close()
+        p.update_button.invoke()
+        ui = app.update_window
+        wait(lambda: ui.title.get() == "当前无需更新")
+        assert not ui.direct and network.call_args.kwargs["direct"] is False
+        ui.close()
     new = updates.Release("9999.0.1", 100, "1" * 64, "mock version")
     with (
         patch.object(updates, "check_latest", return_value=new),

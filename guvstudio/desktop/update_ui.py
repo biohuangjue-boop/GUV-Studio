@@ -32,6 +32,7 @@ class UpdateWindow:
     def __init__(self, app):
         self.app = app
         self.closed = False
+        self.direct = False
         self.cancel = Event()
         self.queue = Queue()
         self.timer = self.ready = None
@@ -104,6 +105,8 @@ class UpdateWindow:
                     result.unlink(missing_ok=True)
                     return
                 queue.put(("done", result))
+            except updates.LocalProxyUnavailable as error:
+                queue.put(("proxy", str(error)))
             except updates.UpdateError as error:
                 queue.put(("error", str(error)))
             except Exception:
@@ -121,7 +124,9 @@ class UpdateWindow:
                     else:
                         self.progress.stop()
                         self.progress.configure(mode="determinate", value=0)
-                        if kind == "error":
+                        if kind == "proxy":
+                            self.display("本机代理连接失败", data, "直连重试", self.retry_direct)
+                        elif kind == "error":
                             self.display("更新未完成", data, "重试", self.check)
                         else:
                             completed(data)
@@ -132,12 +137,17 @@ class UpdateWindow:
         Thread(target=worker, name="GUV update", daemon=True).start()
         poll()
 
+    def retry_direct(self):
+        self.direct = True
+        self.check()
+
     def check(self):
-        self.display("正在检查更新", "正在向 GitHub 查询最新正式版。不会上传图像或项目。")
+        method = "本次直连 GitHub" if self.direct else "正在向 GitHub"
+        self.display("正在检查更新", method + " 查询最新正式版。不会上传图像或项目。")
         self.progress.configure(mode="indeterminate")
         self.progress.start(20)
-        cancel = self.cancel
-        self.work(lambda: updates.check_latest(cancel), self.checked)
+        cancel, direct = self.cancel, self.direct
+        self.work(lambda: updates.check_latest(cancel, direct=direct), self.checked)
 
     def checked(self, release):
         if not release.newer():
@@ -173,10 +183,10 @@ class UpdateWindow:
             self.display("安装位置已更改", "请从版本页下载安装包。")
             return
         self.display("正在连接 GitHub", "下载完成会校验安装包。取消不会影响已安装的版本。")
-        release, cancel, queue = self.release, self.cancel, self.queue
+        release, cancel, queue, direct = self.release, self.cancel, self.queue, self.direct
         self.work(
             lambda: updates.download(
-                release, root / "updates", cancel, lambda i, n: queue.put(("progress", (i, n)))
+                release, root / "updates", cancel, lambda i, n: queue.put(("progress", (i, n))), direct=direct
             ),
             self.install,
         )

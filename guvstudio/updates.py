@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -15,9 +16,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener, getproxies
 
 from guvstudio import __version__
 
@@ -44,6 +45,10 @@ NETWORK = (OSError, HTTPException, TimeoutError)
 
 class UpdateError(Exception):
     """A concise, safe message without URLs with temporary signatures or system paths."""
+
+
+class LocalProxyUnavailable(UpdateError):
+    """A local proxy failed during connection. Changing routes requires an explicit click."""
 
 
 class Cancelled(UpdateError):
@@ -164,12 +169,43 @@ class _GitHubOnly(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url, offset=0):
+def _local_proxy():
+    proxy = getproxies().get("https") or ""
+    try:
+        return urlsplit(proxy if "://" in proxy else "//" + proxy).hostname in {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        }
+    except ValueError:
+        return False
+
+
+def _open(url, offset=0, *, direct=False):
     _check_url(url)
     headers = {"User-Agent": "GUV-Studio-Updater", "Accept-Encoding": "identity", "Cache-Control": "no-cache"}
     if offset:
         headers["Range"] = f"bytes={offset}-"
-    return build_opener(_GitHubOnly()).open(Request(url, headers=headers), timeout=25)
+    handlers = [_GitHubOnly()]
+    if direct:
+        handlers.append(ProxyHandler({}))
+    try:
+        return build_opener(*handlers).open(Request(url, headers=headers), timeout=25)
+    except HTTPError:
+        raise
+    except (URLError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            raise UpdateError("无法验证 GitHub 的 HTTPS 证书。请检查系统时间和网络设置。") from exc
+        if (
+            not direct
+            and isinstance(reason, (ssl.SSLEOFError, TimeoutError, ConnectionError))
+            and _local_proxy()
+        ):
+            raise LocalProxyUnavailable(
+                "本机代理未能连接 GitHub。如网络允许，可选择仅本次更新直连 GitHub。不会更改系统设置。"
+            ) from exc
+        raise
 
 
 def _stop(cancel):
@@ -185,11 +221,11 @@ def _retry(exc, attempt, cancel):
     _stop(cancel)
 
 
-def check_latest(cancel):
+def check_latest(cancel, *, direct=False):
     for attempt in range(3):
         _stop(cancel)
         try:
-            with _open(f"{LATEST}/download/{MANIFEST}") as response:
+            with _open(f"{LATEST}/download/{MANIFEST}", direct=direct) as response:
                 raw = response.read(MAX_MANIFEST + 1)
             _stop(cancel)
             return parse_manifest(raw)
@@ -197,12 +233,12 @@ def check_latest(cancel):
             _retry(exc, attempt, cancel)
 
 
-def _stream(release, handle, cancel, progress):
+def _stream(release, handle, cancel, progress, *, direct=False):
     for attempt in range(3):
         _stop(cancel)
         try:
             start = handle.tell()
-            with _open(release.url, start) as response:
+            with _open(release.url, start, direct=direct) as response:
                 if response.status == 200:
                     handle.seek(0)
                     handle.truncate()
@@ -241,7 +277,7 @@ def verify_file(path, release):
             raise UpdateError("安装包校验失败，已停止更新。")
 
 
-def download(release, directory, cancel, progress):
+def download(release, directory, cancel, progress, *, direct=False):
     if not release.newer():
         raise UpdateError("已阻止安装相同或更旧的版本。")
     _stop(cancel)
@@ -251,7 +287,7 @@ def download(release, directory, cancel, progress):
     ) as handle:
         temp = Path(handle.name)
         try:
-            _stream(release, handle, cancel, progress)
+            _stream(release, handle, cancel, progress, direct=direct)
             handle.close()
             _stop(cancel)
             verify_file(temp, release)

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import ssl
 import sys
 import tempfile
 import threading
@@ -37,7 +38,7 @@ class Updates(unittest.TestCase):
         data = Path(__file__).with_name("update_fixture.json").read_bytes()
         with patch.object(u, "_open", return_value=Stream(data)) as server:
             self.assertEqual(u.check_latest(self.stop).version, "0.0.1")
-            server.assert_called_once_with(f"{u.LATEST}/download/{u.MANIFEST}")
+            server.assert_called_once_with(f"{u.LATEST}/download/{u.MANIFEST}", direct=False)
         for field in ("payload", "signature"):
             modified = json.loads(data)
             raw = bytearray(base64.b64decode(modified[field]))
@@ -45,6 +46,36 @@ class Updates(unittest.TestCase):
             modified[field] = base64.b64encode(raw).decode()
             with self.assertRaisesRegex(u.UpdateError, "签名"):
                 u.parse_manifest(json.dumps(modified).encode())
+
+    def test_proxy_failure_requires_manual_choice_and_never_ignores_certificates(self):
+        local = {"https": "http://127.0.0.1:5000"}
+        with patch.object(u, "getproxies", return_value=local), patch.object(u, "build_opener") as builder:
+            builder.return_value.open.side_effect = u.URLError(ssl.SSLEOFError("closed"))
+            with self.assertRaises(u.LocalProxyUnavailable):
+                u.check_latest(self.stop)
+            self.assertEqual(builder.call_count, 1)
+            self.assertEqual(len(builder.call_args.args), 1)
+            builder.return_value.open.side_effect = u.URLError(ssl.SSLCertVerificationError("invalid"))
+            for direct in (False, True):
+                with self.assertRaisesRegex(u.UpdateError, "证书") as blocked:
+                    u._open(u.LATEST, direct=direct)
+                self.assertNotIsInstance(blocked.exception, u.LocalProxyUnavailable)
+            self.assertEqual(builder.call_args.args[1].proxies, {})
+            self.assertIsInstance(builder.call_args.args[0], u._GitHubOnly)
+        with (
+            patch.object(u, "getproxies", return_value={"https": "http://proxy.example.org:3000"}),
+            patch.object(u, "build_opener") as builder,
+        ):
+            builder.return_value.open.side_effect = u.URLError(TimeoutError())
+            with self.assertRaises(u.URLError):
+                u._open(u.LATEST)
+        with self.assertRaises(u.UpdateError):
+            u._open("https://other.invalid/file", direct=True)
+
+    def test_direct_mode_applies_to_the_entire_download_only_when_selected(self):
+        with patch.object(u, "_open", return_value=Stream(self.data)) as server:
+            u.download(self.rel, self.folder, self.stop, Mock(), direct=True)
+            server.assert_called_once_with(self.rel.url, 0, direct=True)
 
     def test_schema_and_repo_are_pinned_even_with_valid_signature(self):
         good = u.manifest_payload(self.rel)
@@ -109,7 +140,7 @@ class Updates(unittest.TestCase):
                 path = u.download(self.rel, self.folder, self.stop, progress)
                 self.assertEqual(path.read_bytes(), self.data)
                 self.assertEqual(path.suffix, ".exe")
-                server.assert_called_with(self.rel.url, 6)
+                server.assert_called_with(self.rel.url, 6, direct=False)
                 progress.assert_called_with(len(self.data), len(self.data))
         self.assertFalse(list(self.folder.glob("*.part")))
 
