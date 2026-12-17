@@ -38,7 +38,13 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 
 ## 在 Apple Silicon Mac 上使用
 
-适用于 Apple 芯片和 macOS 14 及以上版本。[下载 Mac 在线安装器](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装)，打开磁盘映像，双击「安装 GUV Studio.command」。安装器会从本仓库的 `main` 获取源码，在当前用户的目录中准备独立的 Python 和依赖。安装期间请保持联网。
+适用于 Apple 芯片和 macOS 14 及以上版本。打开「终端」，复制整行并按回车。安装脚本会优先用 Git 获取本仓库的 `main`，Git 不可用时自动下载 GitHub 源码快照。脚本会安装独立的 Python 和依赖，首次安装请保持联网。
+
+```sh
+curl -qfsSL --retry 3 https://raw.githubusercontent.com/biohuangjue-boop/GUV-Studio/main/installer/macos/install.command | /bin/bash
+```
+
+如果已用 Git 克隆本仓库，也可以在仓库根目录执行 `/bin/bash installer/macos/install.command --from-clone`。安装器使用本地 `HEAD` 中已提交的文件，后续双击更新会跟随 GitHub 的 `main`。
 
 在 Finder 按 ⇧⌘G，输入 `~/Applications/GUV Studio`。双击「启动 GUV Studio.command」可离线启动。保存复核并退出后，双击「更新 GUV Studio.command」获取最新源码。安装器显示所用提交号，窗口和拖放自检通过后才切换版本。结果默认保存在「文稿/GUV分析结果」，复核记录位于 `~/Library/Application Support/GUV Studio`。
 
