@@ -1,4 +1,4 @@
-# GUV Studio 1.53.1
+# GUV Studio 1.54.0
 
 Windows x64 · Python 3.13 · Tk / HTML
 
@@ -6,7 +6,9 @@ Windows x64 · Python 3.13 · Tk / HTML
 
 ## 开始使用
 
-本仓库维护软件源码、测试、使用说明和构建工具。原始显微图像、实验结果、复核意见和安装包保存在本机。已有发行包时，运行带版本号的安装器，或完整解压便携版并双击 `GUV Studio.exe`。两者均自带运行库。当前安装包未签名。
+本仓库私有，维护源码、测试和发布工具。可直接分享[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
+
+安装版自带运行环境。旧版用户先关闭软件，下载并覆盖安装一次。1.54.0 起可在「智能分析」首页点「检查更新」，确认后下载、核验并重启。程序不会定时联网。便携版可查看更新，须从发行页另行安装。EXE 暂无 Windows 代码签名，软件内更新另行使用 Windows CNG 验证发布清单的签名和文件哈希。
 
 1. 将原图、视频或整组连续图片拖入窗口。核对帧序、定位通道和尺寸单位。直接全跑，或选 3–10 帧试跑。
 2. 在追踪复核页点击轮廓或编号，查看单球直径与荧光。调节大小、清晰度、稳定性、入组范围和名单。更改定位、边界、追踪或取样时，页顶会提示计算范围。
@@ -18,6 +20,7 @@ Windows x64 · Python 3.13 · Tk / HTML
 
 | 需要做什么 | 从哪里开始 |
 | --- | --- |
+| 收集反馈和准备新版 | [维护者指南](docs/反馈与更新.md) |
 | 接入本地 Agent 或脚本 | [JSON 命令行与 MCP](docs/Agent接口.md) |
 | 查按钮、查输出文件 | [使用指南](viewer/阅读说明.md) |
 | 确认测量口径 | [分析方法](viewer/分析方法.md) |

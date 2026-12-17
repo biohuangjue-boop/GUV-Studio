@@ -9,12 +9,14 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from guvstudio import updates
 from guvstudio.core.geometry import fixed_guv_id
 from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
 from guvstudio.desktop.help_text import heading, hint
 from guvstudio.desktop.jobs import RunSettings, resolved_cohort, run_snapshot, saved_settings
 from guvstudio.desktop.layout import ScrollCard, logo, styles
 from guvstudio.desktop.preview import FrameOverlay
+from guvstudio.desktop.update_ui import check_updates, open_link
 from guvstudio.imaging.sources import spatial_unit
 from guvstudio.selection.diameter_preview import validate_range
 from guvstudio.selection.postselection import FieldSelection, SelectionSpec, load_project
@@ -113,6 +115,16 @@ class SimplePanel(ttk.Frame):
         )
         self.saved_button.pack(side="right", padx=(0, 7))
         hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
+        self.update_button = ttk.Button(
+            head, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
+        )
+        self.update_button.pack(side="right", padx=(0, 7))
+        hint(self.update_button, "查询 GitHub 最新正式版。安装前可查看说明，分析时不会自动更新。")
+        self.feedback_button = ttk.Button(
+            head, text="反馈", style="Header.TButton", width=0, command=lambda: open_link(app, updates.FEEDBACK)
+        )
+        self.feedback_button.pack(side="right", padx=(0, 7))
+        hint(self.feedback_button, "到 GitHub 报告问题或提建议。内容公开，请先移除原图、样本名和本机路径。")
 
         footer = ttk.Frame(self, style="Card.TFrame", padding=(16, 10))
         footer.pack(side="bottom", fill="x")

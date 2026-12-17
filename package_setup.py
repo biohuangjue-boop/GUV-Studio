@@ -310,7 +310,7 @@ def manual(version):
     return (
         f"GUV Studio {version}    Windows 64 位\n\n"
         f"安装版\n关闭正在使用的 GUV Studio，把 GUVStudio-{version}-Setup-x64.exe 发给同伴即可。"
-        "无需另外安装 Python。安装包未签名，请核对来源和 SHA-256。\n\n"
+        "无需另外安装 Python。安装包无 Windows 代码签名，请核对来源和 SHA-256。\n\n"
         f"便携版\n将 GUVStudio-{version}-Portable-x64.zip 完整解压，双击 GUV Studio.exe，保留同目录的 _internal。\n\n"
         + re.sub(r"(?m)^#{1,4} ", "", text)
     )

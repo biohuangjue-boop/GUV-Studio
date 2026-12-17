@@ -40,4 +40,9 @@ def build_program(name, entry, console):
 
 desktop = build_program("GUV Studio", "app", False)
 agent = build_program("GUV Agent", "agent_entry", True)
-coll = COLLECT(desktop, agent, a.binaries, a.datas, strip=False, upx=False, name="GUV Studio")
+# Bundled Matplotlib tutorials contain unrelated sample images and CSVs.
+runtime_data = [
+    item for item in a.datas
+    if not item[0].replace("\\", "/").startswith("matplotlib/mpl-data/sample_data/")
+]
+coll = COLLECT(desktop, agent, a.binaries, runtime_data, strip=False, upx=False, name="GUV Studio")

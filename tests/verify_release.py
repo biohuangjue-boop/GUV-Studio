@@ -19,6 +19,7 @@ import tifffile
 from verify_project import check, validate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from guvstudio.updates import _lock_installer
 from package_setup import (
     AGENT_ENTRY,
     ENTRY,
@@ -161,6 +162,46 @@ def verify_agent(installed, portable, work, microscopy, formal):
     print("Verified Agent CLI, MCP, read-only scope, trial, retry and full analysis.", flush=True)
 
 
+def verify_interrupted_install(setup, install, work):
+    """The actual installer must reject a running Agent and restore the old app on metadata failure."""
+    app = install / "app"
+    prior_id = app.stat().st_ino
+    report = work / "upgrade-guard.txt"
+    cmd = [setup, "--quiet", "--target", install, "--report", report]
+    env = dict(os.environ, LOCALAPPDATA=str(work / "profile"), MPLCONFIGDIR=str(work / "mpl"))
+    with subprocess.Popen(
+        [str(app / AGENT_ENTRY), "--projects", str(work), "mcp"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        cwd=work,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    ) as agent:
+        try:
+            refusal = call(cmd, work)
+            check(
+                agent.poll() is None and refusal.returncode and "GUV Agent" in report.read_text("utf-8-sig"),
+                "Installer did not detect a running local Agent",
+            )
+        finally:
+            agent.communicate(timeout=60)
+    marker = install / ".guv-studio-install"
+    before = marker.read_bytes()
+    with _lock_installer(marker):
+        failed = call(cmd, work)
+    check(
+        failed.returncode and "Replace" in report.read_text("utf-8-sig"), "Failed to simulate a locked marker"
+    )
+    check(
+        app.stat().st_ino == prior_id
+        and marker.read_bytes() == before
+        and not [p for p in install.glob(".guv-*") if p != marker],
+        "Rollback did not restore the prior installation",
+    )
+    print("Running Agent guard and locked-marker rollback passed.", flush=True)
+
+
 def verify(release, work, previous=None):
     version = release_version()
     stem = "GUVStudio-" + version
@@ -203,7 +244,20 @@ def verify(release, work, previous=None):
     keep.write_bytes(b"outside-the-application")
     for i, exe in enumerate(([previous] if previous else []) + [new]):
         report = work / f"install-{i}.txt"
-        command = call([exe, "--quiet", "--target", install, "--report", report], work)
+        cmd = [exe, "--quiet", "--target", install, "--report", report]
+        if i and exe == new:
+            with subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(1.2)"],
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ) as parent:
+                started = time.monotonic()
+                command = call([*cmd, "--update-from", parent.pid], work)
+                check(
+                    parent.poll() is not None and time.monotonic() - started >= 1.0,
+                    "Did not wait for previous version",
+                )
+        else:
+            command = call(cmd, work)
         check(
             command.returncode == 0
             and report.read_text("utf-8-sig") == "OK"
@@ -220,6 +274,21 @@ def verify(release, work, previous=None):
         (install / ".guv-studio-install").read_text("utf-8-sig").strip() == "GUVStudio " + version,
         "Wrong version",
     )
+    marker = install / ".guv-studio-install"
+    saved_marker = marker.read_bytes()
+    try:
+        for older in ("GUVStudio 9999.99.99", "not an installation"):
+            marker.write_text(older, "utf-8-sig")
+            refused = call(
+                [new, "--quiet", "--target", install, "--report", work / "refused-upgrade.txt"], work
+            )
+            check(
+                refused.returncode and marker.read_text("utf-8-sig") == older, "Invalid upgrade was accepted"
+            )
+    finally:
+        marker.write_bytes(saved_marker)
+    check(keep.read_bytes() == b"outside-the-application", "User files changed")
+    verify_interrupted_install(new, install, work)
     copies = members(install / "app")
     expected = members(portable)
     check(

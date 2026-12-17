@@ -38,10 +38,18 @@ internal static class Setup
             return Remove();
         string target = Option(args, "--target");
         string report = Option(args, "--report");
+        int parent=0;
+        if (Array.IndexOf(args,"--update-from")>=0 &&
+            (!int.TryParse(Option(args,"--update-from"),out parent) || parent<=0))
+            return 2;
         if (target != null && Array.IndexOf(args,"--quiet")>=0)
         {
             try {
-                Install(target,false,false,null);
+                if (String.Equals(Path.GetFullPath(target).TrimEnd(Path.DirectorySeparatorChar),InstallHome,
+                                  StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("正式安装请使用图形界面。");
+                WaitForExit(parent);
+                Install(target,false,false,null,parent>0);
                 if (report != null) File.WriteAllText(report,"OK",Encoding.UTF8);
                 return 0;
             } catch (Exception e) {
@@ -49,7 +57,10 @@ internal static class Setup
                 return 1;
             }
         }
-        Application.Run(CreateWindow());
+        if (parent>0 && !String.Equals(Path.GetDirectoryName(Self),Path.Combine(InstallHome,"updates"),
+                                      StringComparison.OrdinalIgnoreCase))
+            return 2;
+        Application.Run(CreateWindow(parent));
         return 0;
     }
 
@@ -59,14 +70,44 @@ internal static class Setup
         return index>=0 && index+1<args.Length ? args[index+1] : null;
     }
 
-    static Form CreateWindow()
+    static void WaitForExit(int pid)
     {
+        if (pid<=0) return;
+        try {
+            using (Process parent=Process.GetProcessById(pid)) {
+                if (!parent.WaitForExit(45000))
+                    throw new IOException("原程序尚未退出，请保存复核并关闭 GUV Studio 后重试。");
+            }
+        } catch (ArgumentException) { /* The application has already exited. */ }
+    }
+
+    static void CheckRunning(string app)
+    {
+        string prefix=app+Path.DirectorySeparatorChar;
+        foreach (string name in new string[]{"GUV Studio","GUV Agent"}) {
+            foreach (Process process in Process.GetProcessesByName(name)) {
+                using (process) {
+                    string file=null;
+                    try { file=process.MainModule.FileName; }
+                    catch (InvalidOperationException) { continue; }
+                    catch (System.ComponentModel.Win32Exception) { continue; }
+                    if (file.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("还有 GUV Studio 或 GUV Agent 正在使用此版本。请等待任务完成，再关闭程序并重试。");
+                }
+            }
+        }
+    }
+
+    static Form CreateWindow(int parent)
+    {
+        bool updating=parent>0;
         var view = new Form {
             Text="安装 GUV Studio", ClientSize=new Size(565,315),
             FormBorderStyle=FormBorderStyle.FixedDialog, MaximizeBox=false,
             StartPosition=FormStartPosition.CenterScreen, BackColor=Color.White,
             AutoScaleMode=AutoScaleMode.Dpi, Font=new Font("Microsoft YaHei UI",9F)
         };
+        view.Text=(updating?"更新":"安装")+" GUV Studio "+ReleaseVersion.ToString(3);
         view.Icon=Icon.ExtractAssociatedIcon(Self);
         var hero = new Panel { Dock=DockStyle.Top, Height=93, BackColor=Color.FromArgb(17,45,52) };
         var name=new Label { Text=Product, ForeColor=Color.White,
@@ -86,6 +127,12 @@ internal static class Setup
             BackColor=Color.FromArgb(0,108,114), ForeColor=Color.White };
         install.FlatAppearance.BorderSize=0;
         var close=new Button {Text="关闭",Location=new Point(309,268),Size=new Size(106,32)};
+        if (updating) {
+            desktop.Checked=File.Exists(Path.Combine(Environment.GetFolderPath(
+                Environment.SpecialFolder.DesktopDirectory),"GUV Studio.lnk"));
+            install.Text="重试更新";
+            launch.Text="完成后重新打开";
+        }
         bool running=false;
         close.Click += delegate { if (!running) view.Close(); };
         view.FormClosing += delegate(object sender, FormClosingEventArgs e) { if (running) e.Cancel=true; };
@@ -97,11 +144,23 @@ internal static class Setup
             status.Text="正在安装程序与运行环境…";
             try {
                 bool makeDesktop=desktop.Checked;
-                await Task.Run(()=>Install(InstallHome,true,makeDesktop,onProgress));
+                if (updating) {
+                    status.Text="正在等待原程序退出…";
+                    await Task.Run(()=>WaitForExit(parent));
+                    status.Text="正在更新至 "+ReleaseVersion.ToString(3)+"…";
+                }
+                await Task.Run(()=>Install(InstallHome,true,makeDesktop,onProgress,updating));
                 progress.Value=100;
                 status.Text="安装完成";
                 running=false;
-                if (launch.Checked) Process.Start(Path.Combine(InstallHome,"app",ProgramName));
+                if (launch.Checked) {
+                    try {
+                        string app=Path.Combine(InstallHome,"app");
+                        Process.Start(new ProcessStartInfo(Path.Combine(app,ProgramName)) { WorkingDirectory=app });
+                    } catch(Exception e) {
+                        MessageBox.Show(view,"安装完成。请从开始菜单打开 GUV Studio。\r\n"+e.Message,Product);
+                    }
+                }
                 view.Close();
             } catch(Exception e) {
                 status.Text="安装失败";
@@ -113,6 +172,7 @@ internal static class Setup
         view.Controls.AddRange(new Control[]{desktop,launch,progress,status,install,close});
         view.AcceptButton=install;
         view.CancelButton=close;
+        if (updating) view.Shown += delegate { install.PerformClick(); };
         return view;
     }
 
@@ -151,18 +211,53 @@ internal static class Setup
         }
     }
 
-    static void Install(string root,bool register,bool desktop,IProgress<int> progress)
+    static void Install(string root,bool register,bool desktop,IProgress<int> progress,bool updating)
+    {
+        root=Path.GetFullPath(root);
+        if (root.Length<=Path.GetPathRoot(root).Length) throw new IOException("安装位置无效。");
+        root=root.TrimEnd(Path.DirectorySeparatorChar);
+        if (root.Length<3) throw new IOException("安装位置无效。");
+        Directory.CreateDirectory(root);
+        using (var guard=new FileStream(Path.Combine(root,".guv-installing"),FileMode.CreateNew,
+                    FileAccess.ReadWrite,FileShare.None,8,FileOptions.DeleteOnClose)) {
+            InstallLocked(root,register,desktop,progress,updating);
+        }
+    }
+
+    static void InstallLocked(string root,bool register,bool desktop,IProgress<int> progress,bool updating)
     {
         root=Path.GetFullPath(root);
         Directory.CreateDirectory(root);
         string app=Path.Combine(root,"app");
         string marker=Path.Combine(root,Marker);
-        if (Directory.Exists(app) && !File.Exists(marker))
+        if (Directory.Exists(app) && (!File.Exists(marker) ||
+            (File.GetAttributes(app)&FileAttributes.ReparsePoint)!=0))
             throw new IOException("目标位置已有同名 app 目录。");
+        if (File.Exists(marker)) {
+            Version old;
+            string info=File.ReadAllText(marker,Encoding.UTF8).Trim();
+            if ((File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0 ||
+                !info.StartsWith("GUVStudio ") || !Version.TryParse(info.Substring(10),out old))
+                throw new IOException("安装标记异常，已保留原目录。");
+            Version current=new Version(ReleaseVersion.ToString(3));
+            if (old>current || (updating && old>=current))
+                throw new IOException("本机已有相同或更新的版本，已停止更新。");
+        } else if (updating) {
+            throw new IOException("未找到已安装的 GUV Studio，请从版本页手动下载安装。");
+        }
+        if (updating && !File.Exists(Path.Combine(app,ProgramName)))
+            throw new IOException("原程序不完整，请重新安装。");
+        CheckRunning(app);
         string token=Guid.NewGuid().ToString("N");
         string stage=Path.Combine(root,".guv-stage-"+token);
         string saved=Path.Combine(root,".guv-backup-"+token);
         string temp=Path.Combine(root,".guv-payload-"+token+".zip");
+        string uninstaller=Path.Combine(root,"Uninstall.exe");
+        string oldUn=Path.Combine(root,".guv-uninstall-"+token+".bak");
+        string newUn=Path.Combine(root,".guv-uninstall-"+token+".new");
+        string oldMarker=Path.Combine(root,".guv-marker-"+token+".bak");
+        string newMarker=Path.Combine(root,".guv-marker-"+token+".new");
+        bool committed=false,changedMarker=false,changedUn=false;
         Directory.CreateDirectory(stage);
         try {
             using (var exe=File.OpenRead(Self)) {
@@ -189,25 +284,60 @@ internal static class Setup
                 }
                 if (!File.Exists(Path.Combine(stage,ProgramName)))
                     throw new InvalidDataException("安装包缺少主程序。");
-                if (Directory.Exists(app)) MoveInstallationDirectory(app,saved);
-                try { MoveInstallationDirectory(stage,app); }
-                catch {
-                    if (Directory.Exists(saved) && !Directory.Exists(app)) MoveInstallationDirectory(saved,app);
-                    throw;
-                }
-                File.WriteAllText(marker,"GUVStudio " + ReleaseVersion.ToString(3),Encoding.UTF8);
+                File.WriteAllText(newMarker,"GUVStudio " + ReleaseVersion.ToString(3),Encoding.UTF8);
                 if (register) {
-                    string uninstaller=Path.Combine(root,"Uninstall.exe");
                     exe.Position=0;
-                    using(var un=File.Create(uninstaller)) CopyPortion(exe,un,prefix);
-                    Register(root,desktop);
+                    using(var un=File.Create(newUn)) CopyPortion(exe,un,prefix);
+                }
+                CheckRunning(app);
+                if (Directory.Exists(app)) MoveInstallationDirectory(app,saved);
+                try {
+                    MoveInstallationDirectory(stage,app);
+                    if (File.Exists(marker)) File.Replace(newMarker,marker,oldMarker);
+                    else File.Move(newMarker,marker);
+                    changedMarker=true;
+                    if (register) {
+                        if (File.Exists(uninstaller)) File.Replace(newUn,uninstaller,oldUn);
+                        else File.Move(newUn,uninstaller);
+                        changedUn=true;
+                        Register(root,desktop);
+                    }
+                    committed=true;
+                } catch {
+                    // Never discard the backup if a move or registration fails.
+                    if (Directory.Exists(app)) MoveInstallationDirectory(app,stage);
+                    if (Directory.Exists(saved)) MoveInstallationDirectory(saved,app);
+                    if (changedMarker) RestoreFile(oldMarker,marker);
+                    if (changedUn) RestoreFile(oldUn,uninstaller);
+                    throw;
                 }
             }
         } finally {
-            if (File.Exists(temp)) File.Delete(temp);
-            DeleteTree(stage,root);
-            if (Directory.Exists(app)) DeleteTree(saved,root);
+            TryCleanup(temp,root);
+            TryCleanup(stage,root);
+            TryCleanup(newMarker,root);
+            TryCleanup(newUn,root);
+            if (committed) {
+                TryCleanup(saved,root);
+                TryCleanup(oldMarker,root);
+                TryCleanup(oldUn,root);
+            }
         }
+    }
+
+    static void RestoreFile(string backup,string target)
+    {
+        if (File.Exists(backup)) File.Replace(backup,target,null);
+        else File.Delete(target);
+    }
+
+    static void TryCleanup(string path,string root)
+    {
+        try {
+            if (Directory.Exists(path)) DeleteTree(path,root);
+            else if (File.Exists(path)) File.Delete(path);
+        } catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     static void Shortcut(string path,string executable,string arguments)

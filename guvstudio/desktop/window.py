@@ -12,7 +12,7 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from tkinter import filedialog, messagebox, ttk
 
-from guvstudio import __version__
+from guvstudio import __version__, updates
 from guvstudio.core import models
 from guvstudio.core.models import Options
 from guvstudio.desktop.dragdrop import FileDrop
@@ -71,6 +71,8 @@ class App:
         self.messages = Queue()
         self.drop = None
         self.review_server = None
+        self.update_window = None
+        updates.cleanup_cache()
         self.task_lock = Lock()
         self.web_job = None
         self.handled_web_job = 0
@@ -1832,6 +1834,8 @@ class App:
             )
 
     def close(self):
+        if self.update_window is not None:
+            self.update_window.close()
         if self.live_dialog is not None:
             self.live_dialog.close()
         if self.busy:
