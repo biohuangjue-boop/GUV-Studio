@@ -4,15 +4,19 @@ Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 在二维显微图像里追踪 GUV，按帧查看清晰单球、尺寸分布和各通道荧光。全量观测和入选组分开保存，确认名单后再生成正式统计。
 
+[下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · **[五步入门](docs/quickstart.md)** · [参数、按钮和结果表速查](docs/controls.md) · [报告问题](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)
+
 ## 开始使用
 
 本仓库维护源码、测试和发布工具。可直接分享[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)和[公开反馈入口](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)。原始显微图像、实验结果、复核意见及维护者的反馈快照留在本地。
 
 Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆盖安装一次。1.54.0 起可在「智能分析」首页点「检查更新」，确认后下载、核验并重启。程序不会定时联网。1.54.1 起，若本机代理连接中断，用户可选择本次直连重试。便携版可查看更新，须从发行页另行安装。EXE 暂无 Windows 代码签名，软件内更新另行使用 Windows CNG 验证发布清单的签名和文件哈希。
 
-1. 将原图、视频或整组连续图片拖入窗口。核对帧序、定位通道和尺寸单位。直接全跑，或选 3–10 帧试跑。
+1. 用「添加文件」或「图片文件夹」导入。核对帧序、定位通道、Z 层和尺寸单位。熟悉的数据直接点「运行全段并复核」，新条件可先试跑 3–10 帧。
 2. 在追踪复核页点击轮廓或编号，查看单球直径与荧光。调节大小、清晰度、稳定性、入组范围和名单。更改定位、边界、追踪或取样时，页顶会提示计算范围。
 3. 确认后生成独立统计结果。下次用「打开项目」按数据名、日期和阶段查找。分享结果用「打包分享」，接收者解压整个目录再打开 `index.html`。重测仍需匹配的原图。
+
+Windows 1.54.1 有[拖入文件后退出的反馈](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/1)，建议先用按钮导入。
 
 单帧项目只能测该帧。图片序列保留导出的颜色分量，合并 RGB 图的亮度可能受调色、曝光和饱和影响。
 
@@ -20,6 +24,8 @@ Windows 安装版自带运行环境。旧版用户先关闭软件，下载并覆
 
 | 需要做什么 | 从哪里开始 |
 | --- | --- |
+| 从第一张图到入选组结果 | [五步入门](docs/quickstart.md) |
+| 选入组帧、调接回力度、测膜和内部 | [按用途查参数](docs/controls.md) |
 | 收集反馈和准备新版 | [维护者指南](docs/反馈与更新.md) |
 | 接入本地 Agent 或脚本 | [JSON 命令行与 MCP](docs/Agent接口.md) |
 | 查按钮、查输出文件 | [使用指南](viewer/阅读说明.md) |
