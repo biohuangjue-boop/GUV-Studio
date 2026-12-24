@@ -15,8 +15,9 @@ from guvstudio.selection.best_tracks import validate_limit
 from guvstudio.selection.clear_rules import saved as saved_clarity
 from guvstudio.selection.clear_rules import validate as validate_clarity
 from guvstudio.selection.cohort import normalize as normalize_cohort
+from guvstudio.selection.quality import normalize as quality_profile
 from guvstudio.selection.relink_settings import normalize as normalize_relink
-from guvstudio.selection.track_control import relink_level, saved_stability, validate_stability
+from guvstudio.selection.track_control import bracket_enabled, saved_stability, validate_stability
 
 # UI terms double as the change record in each derived project.
 PARAMETERS = {
@@ -25,6 +26,7 @@ PARAMETERS = {
     "clearStrictness": "单球筛选力度",
     "stability": "轨迹稳定性",
     "topN": "优选数",
+    "quality": "质量标准",
     "cohort": "统计范围",
     "trackingFit": "追踪匹配",
     "relink": "断轨接回",
@@ -51,12 +53,17 @@ MEASURE = {"area_boundary", "center_method", "core"}
 
 def bracket_required(field, links):
     """The optional two-end image search uses circular evidence only."""
-    return field.get("candidateMode") != "free_outline" and relink_level(links) == 10
+    return field.get("candidateMode") != "free_outline" and bracket_enabled(links)
 
 
 def same_associations(field, old, new):
     if new == old:
         return True
+    if field.get("candidateMode") != "free_outline" and field.get("localRecovery") is not None:
+        from guvstudio.tracking.ring_gap import gap_limit
+
+        if field["localRecovery"].get("ringGap", {}).get("maxGap", 0) != gap_limit(new):
+            return False
     return bool((field.get("bracketRecovery") or {}).get("enabled")) == bracket_required(
         field, new
     ) and same_links(field, old, new)
@@ -107,6 +114,7 @@ def compact_project(project):
                 "trackingProfile",
                 "candidateMode",
                 "bracketRecovery",
+                "localRecovery",
                 "regionFluorescence",
                 "relinkAudit",
             )
@@ -199,6 +207,7 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
         cohort=saved,
         relink=old_links,
         topN=original.get("topN"),
+        quality=quality_profile(original.get("quality")),
         stability=saved_stability(study),
         regionWidths=list(old_widths),
         workers=original.get("workers", Options.workers),

@@ -112,17 +112,19 @@ def fixed_direction(frames, plan, options, cancel, on_sequence, on_tracking_fram
 def track_field(frames, plan, options, cancel, on_sequence, on_tracking_frame=None):
     if options.cohort_mode == "all_frames":
         from guvstudio.tracking.open_tracking import open_tracks
+        from guvstudio.tracking.ring_gap import enabled as ring_enabled
 
         validate_pool = "localRecovery" in plan
+        dual_recovery = plan.get("bracketRecoveryEnabled") or ring_enabled(plan, options)
         if (
             validate_pool
-            and (plan["localRecovery"]["added"] or plan.get("bracketRecoveryEnabled"))
+            and (plan["localRecovery"]["added"] or dual_recovery)
             and options.tracking_profile != "recommended"
         ):
             # Validate the physical pool under the same independent fit used by
             # smart analysis, regardless of which alternate fit the user opens.
             eligibility_plan = dict(plan)
-            if not plan.get("bracketRecoveryEnabled"):
+            if not dual_recovery:
                 eligibility_plan.pop("relinkSettings", None)
             open_tracks(
                 frames,

@@ -22,7 +22,7 @@ from guvstudio.selection.best_tracks import write_audit as write_ranking
 from guvstudio.selection.cohort import normalize as normalize_cohort
 from guvstudio.selection.postselection import load_project
 from guvstudio.selection.relink_settings import normalize as normalize_relink
-from guvstudio.selection.track_control import relink_level
+from guvstudio.selection.track_control import bracket_enabled, relink_level
 from guvstudio.tracking.track_relink import CURRENT_RELINK_VERSION
 
 
@@ -69,6 +69,7 @@ def _rescreen(project, settings, progress, check):
             strategy=settings["strategy"],
             relink=settings["relink"],
             topN=settings["topN"],
+            quality=settings["quality"],
             stability=settings["stability"],
         )
         study["smartAnalysis"].update(
@@ -88,8 +89,11 @@ def _rescreen(project, settings, progress, check):
                 update_links(field, settings["relink"])
             write_audit(stage, project.fields, settings["relink"])
         progress(0, 1, "正在更新筛选结果和完整复核页")
+        from guvstudio.reporting.shape_report import refresh_shapes
         from guvstudio.reporting.smart_report import write_track_summary
 
+        if not preview:
+            refresh_shapes(stage, project.fields,check)
         write_track_summary(stage, study, check)
         write_ranking(stage, study, check)
         write_study(stage / "data/study.js", study, check)
@@ -130,6 +134,7 @@ def _rescreen(project, settings, progress, check):
             strategy=settings["strategy"],
             relink=settings["relink"],
             topN=settings["topN"],
+            quality=settings["quality"],
             stability=settings["stability"],
             excludedIds=study["simpleAnalysis"].get("excludedIds", {}),
             includedIds=study["simpleAnalysis"].get("includedIds", {}),
@@ -176,6 +181,7 @@ def apply(
             included_ids=settings.get("includedIds"),
             excluded_observations=settings.get("excludedObservations"),
             event_detection=events,
+            shape_mode=settings.get("shapeMode"),
             selection=settings.get("selection"),
         )
     update = plan_update(project, settings, check, workers=workers)
@@ -282,7 +288,7 @@ def apply(
     # Old projects retain the observations displayed by their saved fit previews.
     # The explicit raw-image search upgrades the measurements in a new project.
     use_recovery = (
-        relink_level(relink) == 10
+        bracket_enabled(relink)
         or search_missing
         or not same_strategy
         or (preview and n is None)
@@ -330,6 +336,7 @@ def apply(
         strategy=strategy,
         relink=relink,
         top_n=top_n,
+        quality=settings["quality"],
         stability=stability,
         local_recovery=use_recovery,
         relink_version=CURRENT_RELINK_VERSION if search_missing else saved_relink_version(project.study),

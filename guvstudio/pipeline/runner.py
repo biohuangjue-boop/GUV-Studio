@@ -147,7 +147,7 @@ def _plans(sources, options, first_source_number, req, progress, cancel):
     if req.review:
         from guvstudio.selection.cohort import normalize as normalize_cohort
         from guvstudio.selection.relink_settings import normalize as normalize_relink
-        from guvstudio.selection.track_control import relink_level
+        from guvstudio.selection.track_control import bracket_enabled as needs_bracket
 
         relink = normalize_relink(req.relink)
         if type(req.relink_version) is not int or req.relink_version not in (1, 2, 3, 4):
@@ -155,7 +155,7 @@ def _plans(sources, options, first_source_number, req, progress, cancel):
         bracket_enabled = (
             req.local_recovery
             and options.local_tracking
-            and relink_level(relink) == 10
+            and needs_bracket(relink)
             and (req.strategy or {}).get("candidate_mode") != "free_outline"
         )
         for p in plan:
@@ -310,16 +310,14 @@ def _execute(job: Execution, plan, schema):
             resources.callback(job.catalog.close)
         if job.reuse_across_fields:
             job.calibration_bank.update(job.request.reuse.calibration_prior or {})
-        if job.request.review:
-            job.progress(
-                0, job.total, f"准备计算 · 本次进程池 {job.workers} · 设置上限 {job.options.workers}"
-            )
+        from guvstudio.core.workers import frame_pool
+
         executor = ThreadPoolExecutor if job.request.live else ProcessPoolExecutor
         saved = job.request.reuse.saved_fields
         with (
             saved if saved else nullcontext(),
             _writers(job, schema) as (writer, multi_writer),
-            executor(max_workers=job.workers) as pool,
+            frame_pool(job, executor, plan) as pool,
         ):
             for ordinal, item in enumerate(plan, 1):
                 _process_field(job, item, ordinal, pool, writer, multi_writer)

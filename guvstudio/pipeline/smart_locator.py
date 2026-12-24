@@ -58,7 +58,9 @@ def choose(
     required_time=None,
     prefer_stable_membrane=True,
 ):
-    preferred = source.egfp if source.membrane is None else source.membrane
+    from guvstudio.imaging.brightfield import preferred_locator
+
+    preferred = preferred_locator(source)
     fixed = getattr(source, "locator_channel", None)
     if fixed is not None and (type(fixed) is not int or fixed not in data.channels):
         raise CziError(f"{data.scene_name(scene)} 没有所指定的定位通道")
@@ -129,7 +131,7 @@ def choose(
             )
         raise CziError(f"{data.scene_name(scene)} 没有与定量坐标匹配的可读定位图像")
     best = max(usable, key=lambda r: r["score"])
-    # Keep the chosen membrane / primary channel when the observations give
+    # Keep the preferred structural channel when the observations give
     # similar support, including a flat field with no structural evidence.
     priority = next((r for r in usable if r["channel"] == preferred), None)
     if (
@@ -164,5 +166,7 @@ def choose(
         if fixed is not None
         else "各代表帧均有可辨边界，采用指定膜通道定位，GFP 单独定量。"
         if stable_membrane
+        else "明场结构清楚，用于定位和追踪。多通道图像的荧光从染料通道单独读取。"
+        if picked == getattr(source, "brightfield", None) and best["score"] >= 0.12
         else "比较同坐标通道的可用帧覆盖和代表图像的闭合边缘，结构得分接近时保留原定位通道。",
     )

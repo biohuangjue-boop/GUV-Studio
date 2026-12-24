@@ -28,6 +28,7 @@ class Selection:
     stability: str = "off"
     cohort: dict | None = None
     top_n: int | None = None
+    quality: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

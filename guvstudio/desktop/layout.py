@@ -67,10 +67,35 @@ class ScrollCard(ttk.Frame):
         self.view.configure(yscrollcommand=self._scroll)
         self.body = ttk.Frame(self.view, style="Card.TFrame", padding=padding)
         self.window = self.view.create_window(0, 0, anchor="nw", window=self.body)
+        self._layout_job = None
+        self._reveal_target = None
         self.view.bind("<Configure>", self._layout)
         self.body.bind("<Configure>", self._layout)
-        self.winfo_toplevel().bind("<MouseWheel>", self._wheel, add="+")
-        self.winfo_toplevel().bind("<FocusIn>", self._focus, add="+")
+        self._bindings = [(key, self.winfo_toplevel().bind(key, callback, add="+"))
+                          for key, callback in (("<MouseWheel>", self._wheel), ("<FocusIn>", self._focus))]
+
+    def schedule_layout(self, *, reveal=None):
+        """Coalesce a burst of settings writes into one idle callback."""
+        if reveal is not None:
+            self._reveal_target = reveal
+        if self._layout_job is None:
+            self._layout_job = self.after_idle(self._apply_layout)
+
+    def _apply_layout(self):
+        self._layout_job = None
+        target, self._reveal_target = self._reveal_target, None
+        self._layout()
+        if target is not None and target.winfo_exists():
+            self.reveal(target)
+
+    def destroy(self):
+        for event, ident in self._bindings:
+            self.winfo_toplevel().unbind(event, ident)
+        self._bindings.clear()
+        if self._layout_job is not None:
+            self.after_cancel(self._layout_job)
+            self._layout_job = None
+        super().destroy()
 
     def _scroll(self, start, end):
         self.scroll.set(start, end)

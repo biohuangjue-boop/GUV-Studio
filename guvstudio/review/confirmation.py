@@ -28,7 +28,7 @@ from guvstudio.selection.track_control import saved_stability
 
 
 def _report_complete(
-    root, study_id, excluded=None, included=None, *, require_group=False, events=None, masks=None
+    root, study_id, excluded=None, included=None, *, require_group=False, events=None, masks=None, shape_mode="basic"
 ):
     directory = root / "正式统计"
     try:
@@ -40,6 +40,28 @@ def _report_complete(
         if report.get("observationCountVersion"):
             names.append(FRAME_COUNTS)
         if require_group:
+            if report.get("shapeMode", "basic") != shape_mode:
+                return False
+            if shape_mode != "off":
+                names.extend(("入选逐球形状.csv", "入选逐帧形状汇总.csv", "入选按编号形状.csv"))
+            if shape_mode == "cluster":
+                from guvstudio.reporting.shape_analysis import FILES as SHAPE_FILES
+                from guvstudio.reporting.shape_analysis import VERSION
+
+                if report.get("clusterVersion") != VERSION:
+                    return False
+                names.extend(SHAPE_FILES)
+            if report.get("morphologyVersion") != 1:
+                return False
+            names.extend(
+                (
+                    "形状与变化.html",
+                    "编号留存.csv",
+                    "锁定编号明细.csv",
+                    "同号荧光配对.csv",
+                    "采集与读数检查.csv",
+                )
+            )
             if report.get("eventDetection") != events:
                 return False
             if events:
@@ -65,7 +87,7 @@ def _report_complete(
         return False
 
 
-def _matches(root, source, excluded, included, events, selection, masks):
+def _matches(root, source, excluded, included, events, selection, masks, shape_mode):
     if not root.is_dir():
         return False
     try:
@@ -81,9 +103,10 @@ def _matches(root, source, excluded, included, events, selection, masks):
             and config.get("excludedObservations", {}) == masks
             and config.get("reviewSelection") == selection
             and config.get("includedIds", {}) == included
+            and config.get("shapeMode", "basic") == shape_mode
             and config.get("eventDetection") == events
             and _report_complete(
-                root, source["study"], excluded, included, require_group=True, events=events, masks=masks
+                root, source["study"], excluded, included, require_group=True, events=events, masks=masks, shape_mode=shape_mode
             )
         )
     except (OSError, ValueError, TypeError, KeyError):
@@ -108,6 +131,7 @@ def confirm(
     included_ids=None,
     excluded_observations=None,
     event_detection=None,
+    shape_mode=None,
     selection=None,
 ):
     events = size_events.settings(event_detection)
@@ -117,6 +141,12 @@ def confirm(
         smartAnalysis=dict(project.study["smartAnalysis"]),
     )
     opts = study["simpleAnalysis"]
+    saved_mode = opts.get("shapeMode", "basic")
+    if shape_mode is None:
+        shape_mode = saved_mode
+    if shape_mode not in ("off", "basic", "cluster"):
+        raise ValueError("无法识别形状统计设置")
+    opts["shapeMode"] = shape_mode
     if study.get("previewOnly") or opts.get("stage") == "trial":
         raise ValueError("试跑只包含部分帧。请先运行全段，再从完整复核页确认统计。")
     state = opts.get("stage")
@@ -145,6 +175,7 @@ def confirm(
         opts.update(
             cohort=chosen,
             topN=selection["topN"],
+            quality=selection.get("quality", opts.get("quality")),
             stability=selection["stability"],
             clearStrictness=selection["clearStrictness"],
         )
@@ -175,9 +206,10 @@ def confirm(
         and saved == excluded
         and prior == included
         and masks == previous_masks
+        and saved_mode == shape_mode
         and opts.get("eventDetection") == events
         and _report_complete(
-            project.root, study["study"], saved, prior, require_group=True, events=events, masks=masks
+            project.root, study["study"], saved, prior, require_group=True, events=events, masks=masks, shape_mode=shape_mode
         )
     ):
         return project.root
@@ -194,8 +226,14 @@ def confirm(
     if state == "confirmed" and "_已确认" in name:
         name = name.rsplit("_已确认", 1)[0]
     suffix = ""
-    if masks or excluded or included or state == "confirmed" or events or selection:
+    if masks or excluded or included or state == "confirmed" or events or selection or shape_mode != "basic":
         identity = [digest, excluded, included, _group_version(study)]
+        if shape_mode != "basic":
+            identity.append({"shapeMode": shape_mode})
+        if shape_mode == "cluster":
+            from guvstudio.reporting.shape_analysis import VERSION
+
+            identity.append({"clusterVersion": VERSION})
         if masks:
             identity.append({"excludedObservations": masks})
         if selection:
@@ -206,18 +244,18 @@ def confirm(
         suffix = "_" + hashlib.sha256(signature).hexdigest()[:12]
     final = project.root.with_name(name + "_已确认" + suffix)
     if final.exists():
-        if _matches(final, source, excluded, included, events, selection, masks):
+        if _matches(final, source, excluded, included, events, selection, masks, shape_mode):
             return final
         final = final.with_name(final.name + "_" + digest[:12])
     if final.exists():
-        if _matches(final, source, excluded, included, events, selection, masks):
+        if _matches(final, source, excluded, included, events, selection, masks, shape_mode):
             return final
         raise FileExistsError(
             "确认目录已存在且内容与本草稿不符，原目录已保留。请将草稿复制到其他位置后确认。"
         )
 
     def equivalent(path):
-        return _matches(path, source, excluded, included, events, selection, masks)
+        return _matches(path, source, excluded, included, events, selection, masks, shape_mode)
 
     with staged_directory(final, check, accept_existing=equivalent) as stage:
         progress(0, 1, "正在保存本次确认的完整项目副本")
@@ -259,7 +297,6 @@ def confirm(
                             field[name] = deepcopy(field[name])
                     update_links(field, opts["relink"])
                 write_audit(stage, study["fields"], opts["relink"])
-        write_study(stage / "data/study.js", study, check)
         from guvstudio.project.manifest import read_manifest, write_manifest
 
         config = read_manifest(stage)
@@ -270,11 +307,13 @@ def confirm(
                 config["shape_quality"].update(
                     strict_initial_export=smart["clearOnly"], clearStrictness=smart["clearStrictness"]
                 )
+        config["shape_mode"] = shape_mode
         write_manifest(stage, study, config)
         log_path = stage / "智能分析记录.json"
         if log_path.is_file():
             log = json.loads(log_path.read_text("utf-8-sig"))
             log.update(
+                shapeMode=shape_mode,
                 stage="confirmed",
                 awaitingConfirmation=False,
                 confirmedFrom=source,
@@ -296,8 +335,12 @@ def confirm(
             else:
                 log.pop("eventDetection", None)
             log_path.write_text(json.dumps(log, ensure_ascii=False, indent=2, allow_nan=False), "utf8")
+        from guvstudio.reporting.shape_report import refresh_shapes
+
+        refresh_shapes(stage, study["fields"], check)
         write_open_tables(stage, study["fields"])
         progress(0, 1, "正在准备正式统计表")
+        roster = {}
         write_results(
             stage,
             stage / "正式统计",
@@ -307,7 +350,12 @@ def confirm(
             cancel=check,
             prior_exclusions=excluded if selection else saved,
             prior_inclusions=included if selection else prior,
+            sheet_roster=roster,
         )
+        # Archive the selection next to the same immutable measurements. This
+        # preserves the decision even if a later app changes its ranking rules.
+        study["confirmedRoster"] = {"version": 1, "fields": roster}
+        write_study(stage / "data/study.js", study, check)
         if opts.get("topN") is not None:
             shutil.copy2(stage / "正式统计" / AUDIT_NAME, stage / "results" / AUDIT_NAME)
         elif selection:

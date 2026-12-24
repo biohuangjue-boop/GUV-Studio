@@ -99,6 +99,10 @@ main { padding:12px 1.4vw 24px }
 .data .heading a { font-size:12px; white-space:nowrap }
 .data .eyebrow,.data .meta,.data .note,.data .channel,.trend { color:var(--muted); font-size:12px }
 #selected { margin:3px 0; font-size:17px; overflow-wrap:anywhere }
+#brightfield-note {
+  margin:0 0 8px; padding:6px 10px; border-left:3px solid #b87a12;
+  background:#fff7e1; color:#754506; font-size:13px; line-height:1.5
+}
 .data .channel { padding-bottom:10px }
 .data .channel select { font-size:12px; padding:5px; min-width:0 }
 .data .channel label { white-space:nowrap }
@@ -162,9 +166,12 @@ main { padding:12px 1.4vw 24px }
 #event-focus [aria-pressed=true] { border-color:currentColor; font-weight:bold }
 #event-contact { color:var(--muted); font-size:12px }
 
-#zones:not([hidden]) { grid-column:1/-1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0 13px 7px; gap:4px }
+#zones:not([hidden]) { grid-column:1/-1; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0 13px 7px; gap:4px }
 #zones button { padding:5px 2px; min-width:0; border:1px solid var(--line); border-radius:6px; background:#f7fafb; color:#435e64; font-size:12px }
-#zones button:hover { border-color:var(--green) }
+#zones button:hover, #zones button:focus-visible { border-color:var(--green); box-shadow:0 0 0 1px var(--green) }
+#zones button[aria-disabled=true] { color:#647680; cursor:help; border-style:dashed }
+#regionHeading { cursor:help; text-decoration:underline dotted #8eaaa9; text-underline-offset:4px }
+@media(min-width:761px) and (max-width:1160px) { #zones:not([hidden]) { grid-template-columns:repeat(4,minmax(0,1fr)) } }
 #zones button[aria-pressed=true] { background:#e0f4f0; color:#005c57; border-color:#309586 }
 #zones b { display:block; margin-top:2px; font:600 13px/1.25 Arial,sans-serif; overflow-wrap:anywhere }
 

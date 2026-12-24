@@ -88,7 +88,9 @@ class Scope:
                 )
                 checked(self.projects, name, optional=True)
         require(not self.allow_run or self.inputs is not None, "启动计算需同时指定 --inputs 和 --allow-run。")
-        require(type(self.max_workers) is int and 1 <= self.max_workers <= 12, "进程上限应为 1 至 12。")
+        from guvstudio.core.models import MAX_WORKERS
+
+        require(type(self.max_workers) is int and 1 <= self.max_workers <= MAX_WORKERS, f"进程上限应为 1 至 {MAX_WORKERS}。")
 
     def project(self, name, *, require_data=True):
         require(

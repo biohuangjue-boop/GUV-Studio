@@ -1,11 +1,13 @@
 """Own temporary output until a job finishes, then rename it in the same directory."""
 
 import logging
+import os
 import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from time import sleep
+from uuid import uuid4
 
 
 def publish_project(stage, final, cancel):
@@ -24,6 +26,25 @@ def publish_project(stage, final, cancel):
             sleep(delay)
 
 
+def _new_stage(parent, publish):
+    # mkdtemp uses 0700. On Windows 3.13+ a subsequent rename keeps the
+    # protected ACL, so an ordinary teammate cannot see even the final output.
+    # Build *published* folders with the same inheritance as New Folder at the
+    # chosen destination. Never inspect or change the ACL of an existing path.
+    if os.name != "nt" or not publish:
+        return Path(tempfile.mkdtemp(prefix=".GUV-", suffix=".running", dir=parent))
+    # A non-dot name also avoids marking a completed project hidden on some SMB
+    # servers. The .running suffix keeps incomplete folders out of the browser.
+    for _ in range(10):
+        stage = parent / f"GUV-{uuid4().hex[:16]}.running"
+        try:
+            stage.mkdir()
+        except FileExistsError:
+            continue
+        return stage
+    raise FileExistsError(f"无法在所选目录创建新的项目，请重试。\n{parent}")
+
+
 @contextmanager
 def staged_directory(final, cancel, *, publish=True, accept_existing=None):
     """Use an owned sibling directory for analysis, filtering, previews and reports.
@@ -35,7 +56,7 @@ def staged_directory(final, cancel, *, publish=True, accept_existing=None):
     final = Path(final).absolute()
     cancel()
     final.parent.mkdir(exist_ok=True, parents=True)
-    stage = Path(tempfile.mkdtemp(prefix=".GUV-", suffix=".running", dir=final.parent))
+    stage = _new_stage(final.parent, publish)
     identity = stage.stat()
     try:
         yield stage

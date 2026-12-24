@@ -17,6 +17,9 @@ def read_study(path):
 
 def write_study(path, study, check):
     """Emit the same compact JSON while only serializing one frame at a time."""
+    if "confirmedRoster" in study and (study.get("simpleAnalysis") or {}).get("stage") != "confirmed":
+        # Review copies can reuse the input data but never a prior confirmed selection.
+        study = {k: v for k, v in study.items() if k != "confirmedRoster"}
     encode = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode
     with path.open("w", encoding="utf8") as output:
 

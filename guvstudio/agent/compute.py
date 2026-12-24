@@ -22,23 +22,32 @@ def _inspect(scope, source):
     return records[0]
 
 
-def inspect(scope, source):
-    from guvstudio.imaging.sources import isolated_readers
+def inspect(scope, source, acquisition=False, scene=None, z_plane=None, frame=None, channel=None):
+    from guvstudio.imaging.sources import isolated_readers, source_data
 
+    extra = {}
     with isolated_readers():
         info = _inspect(scope, source)
+        if acquisition or any((scene, z_plane, frame, channel)):
+            from guvstudio.agent.diagnostics import inspect_plane
+
+            extra["acquisition"] = inspect_plane(source_data(info.source), scene, z_plane, frame, channel)
     return dict(
         kind=info.kind,
         fields=len(info.scenes),
+        scenes=[s + 1 for s in info.scenes],
         channels=[dict(id=c + 1, name=info.channel_names[c]) for c in info.channels],
         primary_channel=info.source.egfp + 1,
+        brightfield_channel=info.source.brightfield + 1 if info.source.brightfield is not None else None,
         membrane_channel=info.source.membrane + 1 if info.source.membrane is not None else None,
         z_planes=[z + 1 for z in info.z[:100]],
         z_count=len(info.z),
         pixel_um=info.source.pixel_um,
+        calibration_note=info.calibration_note,
         frames_first_field=info.count(info.source),
         signal_unit=info.signal_unit,
         sequence_files=len(info.files),
+        **extra,
     )
 
 
@@ -95,13 +104,19 @@ def execute(scope, task, params, progress, stop):
     progress(0, 0, "检查原图和通道")
     info = _inspect(scope, params["source"])
     src = info.source
-    primary = params.get("primary_channel", src.egfp + 1) - 1
-    locator = params["locator_channel"] - 1 if "locator_channel" in params else None
+    from guvstudio.imaging.brightfield import primary_for
+
+    bf = params["brightfield_channel"] - 1 if "brightfield_channel" in params else src.brightfield
+    require(bf is None or bf in info.channels, "指定的明场通道不存在。")
+    primary = params.get("primary_channel", primary_for(info.channels, src.egfp, bf, src.membrane) + 1) - 1
+    require(len(info.channels) == 1 or bf != primary, "多通道图像中明场不能作为主荧光通道。")
+    locator = params["locator_channel"] - 1 if "locator_channel" in params else (bf if "brightfield_channel" in params else None)
     z = params.get("z_plane", src.z + 1) - 1
     require(primary in info.channels and (locator is None or locator in info.channels), "指定通道不存在。")
     require(z in info.z, "指定 Z 层不存在。")
     src = replace(
-        src, egfp=primary, locator_channel=locator, z=z, pixel_um=params.get("pixel_um", src.pixel_um)
+        src, egfp=primary, locator_channel=locator, z=z, pixel_um=params.get("pixel_um", src.pixel_um),
+        brightfield=bf, membrane=None if src.membrane == bf else src.membrane,
     )
     low, high = params.get("min_diameter", 0), params.get("max_diameter", 0)
     require(not high or low <= high, "直径范围无效。")
@@ -128,5 +143,12 @@ def execute(scope, task, params, progress, stop):
         region_widths=widths,
         relink=relink_settings(params.get("relink_level", 5)),
         top_n=params.get("top_n"),
+        quality=dict(
+            tracking=params.get("quality_tracking", 60),
+            edge=params.get("quality_edge", 32),
+            measurement=params.get("quality_measurement", 8),
+            minimumCoverage=params.get("quality_min_coverage", 50),
+            minimumMeasured=params.get("quality_min_measured", 0),
+        ),
         tracking_profile=params.get("tracking", "recommended"),
     )

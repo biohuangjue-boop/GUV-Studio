@@ -1,9 +1,9 @@
 "use strict";
 window.GUVStability=(()=>{
-  const modes={cautious:"谨慎",balanced:"均衡",flexible:"积极",off:"关闭"};
+  const modes={cautious:"谨慎",balanced:"均衡",flexible:"积极",trajectory:"按轨迹保留",off:"关闭"};
   const reasonNames={provisional:"跨帧身份待定",invalid_geometry:"缺少有效圆心或检测直径",shape:"未通过当前清晰单球筛选",
     missing_edge:"缺少可用的原图边缘",short_segment:"同一编号的连续观测不足"};
-  const rules={cautious:[3,1,1,.4,.15,.85],balanced:[2,1,2,.6,.25,.75],flexible:[2,2,3,.8,.35,.68]};
+  const rules={trajectory:[2,1,2,.6,.25,.75],cautious:[3,1,1,.4,.15,.85],balanced:[2,1,2,.6,.25,.75],flexible:[2,2,3,.8,.35,.68]};
   const valid=m=>Object.hasOwn(modes,m);
   function profile(mode,current){
     if(mode==="off")return {...current,enabled:false};
@@ -15,7 +15,10 @@ window.GUVStability=(()=>{
     return GUVRelink.equal(settings,profile(mode,settings))?mode:"custom";
   }
   function strengthSettings(value){
-    if(!Number.isInteger(value)||value<0||value>10)throw RangeError("追踪力度须为 0–10 的整数");
+    if(!Number.isInteger(value)||value<0||value>12)throw RangeError("追踪力度须为 0–12 的整数");
+    if(value>10)return {stability:"flexible",relink:value===11?
+      {enabled:true,max_gap:6,max_shift:1,max_size_change:.40,min_similarity:.63}:
+      {enabled:true,max_gap:12,max_shift:1.2,max_size_change:.45,min_similarity:.60}};
     const stability=value===0?"off":value<=2?"cautious":value<=7?"balanced":"flexible";
     const gap={off:2,cautious:1,balanced:2,flexible:3}[stability];
     // The saved anchor profiles use exact thousandths. Interpolate in integer units.
@@ -26,7 +29,7 @@ window.GUVStability=(()=>{
   }
   function strengthNumber(relink){
     if(!relink.enabled)return 0;
-    for(let n=1;n<=10;n++){
+    for(let n=1;n<=12;n++){
       const setting=strengthSettings(n);
       if(setting.relink.enabled===relink.enabled&&setting.relink.max_gap===relink.max_gap&&
         ["max_shift","max_size_change","min_similarity"].every(k=>Math.abs(setting.relink[k]-relink[k])<=1e-10))return n;
@@ -34,13 +37,17 @@ window.GUVStability=(()=>{
     return null;
   }
   function strengthText(n){
-    return n===null?"自定义":({0:"0 · 基础追踪",1:"1 · 谨慎",5:"5 · 均衡",10:"10 · 积极"}[n]||String(n));
+    return n===null?"自定义":({0:"0 · 基础追踪",1:"1 · 谨慎",5:"5 · 均衡",10:"10 · 积极",11:"11 · 加强",12:"12 · 长缺口"}[n]||String(n));
+  }
+  function ringChange(field,settings){
+    if(field.candidateMode==="free_outline"||!field.localRecovery)return false;
+    return (field.localRecovery.ringGap?.maxGap??0)!==(settings.enabled?Math.min(2,settings.max_gap):0);
   }
   function bracketHint(field,mode,relink){
-    const request=strengthNumber(relink)===10;
+    const request=strengthNumber(relink)>=10;
     if(field.candidateMode==="free_outline")return request?"按实际轮廓模式只接回有实测轮廓的编号，缺测处留空。":"";
     if(field.frames.length<3||request===Boolean(field.bracketRecovery?.enabled))return "";
-    return request?"当前预览沿用已保存的观测。应用后，10 级会从前后两帧核对原图，补测中间单帧缺口。":
+    return request?"当前预览沿用已保存的观测。应用后，10–12 级会从前后两帧核对原图，补测中间单帧缺口。":
       "当前预览包含已保存的双端补测。应用此力度后将按原图重算。";
   }
   function strengthControl(apply){
@@ -48,6 +55,8 @@ window.GUVStability=(()=>{
     let queued=0,shown=null;
     function render(n){
       value.textContent=strengthText(n);
+      const warning=document.getElementById("relink-extended");
+      if(warning){warning.hidden=!(n>10);warning.textContent=n>10?"最长可空 "+(n===11?6:12)+" 帧。请核对接回记录，留意邻球串号。":"";}
       slider.setAttribute("aria-valuetext",value.textContent);
       slider.dataset.custom=String(n===null);
     }
@@ -66,8 +75,10 @@ window.GUVStability=(()=>{
     return (mode,relink)=>{
       shown=strengthNumber(relink);
       slider.value=shown??5;
-      slider.title=(shown===null?"当前为自定义参数。移动滑杆改用 0–10 级。":"力度越高，允许接回的差异越大。")+
-        " "+GUVRelink.summary(relink)+(shown===10?"。前后同号而中间漏一帧时，从两侧回到原图补测。":"");
+      slider.title=(shown===null?"当前为自定义参数。移动滑杆改用 0–12 级。":"力度越高，允许接回的差异越大。")+
+        " "+GUVRelink.summary(relink)+
+        (relink.enabled?"。启用局部补找时，非自由轮廓可核对最多 "+Math.min(2,relink.max_gap)+" 帧的原图环边。":"")+
+        (shown>=10?"。前后同号而中间漏一帧时，从两侧回到原图补测。":"");
       render(shown);
     };
   }
@@ -84,6 +95,54 @@ window.GUVStability=(()=>{
     }));
     const mapped={field,signed,label};
     identities.set(ids,mapped);return mapped;
+  }
+  // Same bounded test as selection/track_support.py. No synthetic measurements or new IDs.
+  function support(field,ids,codes,level){
+    const scale=field.pixelScale||(field.spatialUnit==="px"?1:null);
+    const positive=x=>Number.isFinite(x)&&x>0;
+    if(!positive(scale))return;
+    function weak(o){
+      const q=o[24],r=GUVStrict.evaluate(q,level).reasons,m=o[27];
+      if(!r?.length||q?.contact||r.some(c=>c!=="weak_edge"&&c!=="open_arc"))return false;
+      const [lo,gap,spread]=level==="strict"?[.75,.125,.15]:[.65,.20,.22];
+      return [q.edgeCoverage,q.gapFraction,q.radialSpread].every(Number.isFinite)&&q.edgeCoverage>=lo&&q.edgeCoverage<=1&&
+        q.gapFraction>=0&&q.gapFraction<=gap&&q.radialSpread>=0&&q.radialSpread<=spread&&
+        Array.isArray(m)&&m.slice(3,6).every(positive)&&m[3]>=1&&m[3]<=1.15&&m[4]>=.88&&m[4]<=1.01&&m[5]>=.97&&m[5]<=1.001;
+    }
+    function consistent(rows){
+      const points=[];
+      for(const o of rows){
+        if(![o[19],o[20],o[23]].every(positive)||!String(o[22]).startsWith("原图"))return false;
+        const x=o[1]*scale,y=o[2]*scale,d=o[20];
+        if(points.length){
+          const [a,b,c]=points.at(-1),small=Math.min(d,c);
+          if(Math.max(d,c)>1.16*small||Math.hypot(x-a,y-b)>.24*small)return false;
+        }
+        points.push([x,y,d]);
+      }
+      for(let i=1;i<points.length-1;i++){
+        const w=i/(points.length-1),[x,y,d]=points[i],[a,b,c]=points[0].map((p,k)=>p+w*(points.at(-1)[k]-p));
+        if(Math.abs(d-c)>.15*c||Math.hypot(x-a,y-b)>.18*c)return false;
+      }
+      return true;
+    }
+    let active=new Map(),previous=null;
+    field.frames.forEach((fr,j)=>{
+      if(previous!==fr.sourceFrame-1)active.clear();
+      previous=fr.sourceFrame;
+      const following=new Map();
+      fr.objects.forEach((o,i)=>{
+        const n=ids[j][i],chain=active.get(n),c=codes.get(o);
+        if(c==="stable"||c==="short_segment"){
+          if(chain?.length>1&&consistent([...chain,o])){
+            codes.set(chain[0],"stable");codes.set(o,"stable");
+            for(const row of chain.slice(1))codes.set(row,"track_support");
+          }
+          following.set(n,[o]);
+        }else if(chain&&chain.length<4&&c==="shape"&&weak(o))following.set(n,[...chain,o]);
+      });
+      active=following;
+    });
   }
   function screen(field,ids,mode,clear,level){
     const sig=mode+"/"+clear+"/"+level,old=cache.get(ids);if(old?.sig===sig)return old;
@@ -114,14 +173,15 @@ window.GUVStability=(()=>{
         }
       }
     }
+    if(mode==="trajectory"&&clear&&assessable)support(field,ids,codes,level);
     const code=o=>codes.get(o)||"off";
     const reason=o=>reasonNames[code(o)]||"";
     const result={sig,code,pass:o=>!reason(o),reason,assessable,mode};cache.set(ids,result);return result;
   }
   function hint(mode){
-    return {cautious:"同号至少连续 3 帧",balanced:"同号至少连续 2 帧",flexible:"同号至少出现 2 次，期间最多缺 1 帧",off:"单帧合格即可入选"}[mode];
+    return {trajectory:"连续 2 帧。开启清晰单球后，若两侧同号且位置、大小和轮廓吻合，可保留中间 1–3 帧弱边缘实测。缺测仍留空",cautious:"同号至少连续 3 帧",balanced:"同号至少连续 2 帧",flexible:"同号至少出现 2 次，期间最多缺 1 帧",off:"单帧合格即可入选"}[mode];
   }
-  function select(field,ids,range,clear,level,mode,t,topN,excludedIds=[],includedIds=[],after=false,excludedObs=[]){
+  function select(field,ids,range,clear,level,mode,t,topN,excludedIds=[],includedIds=[],after=false,excludedObs=[],quality=null){
     const [lo,hi]=range;
     const size=o=>(!lo&&!hi)||(Number.isFinite(o[23])&&o[23]>0&&(!lo||o[23]>=lo)&&(!hi||o[23]<=hi));
     const countClear=fr=>fr.objects.filter(o=>size(o)&&GUVStrict.evaluate(o[24],level).keep).length;
@@ -131,7 +191,7 @@ window.GUVStability=(()=>{
       const first=since&&index<0?field.frames.length:index;
       if(first>=0){
         const windowField={...field,frames:field.frames.slice(first),anchorFrame:since?null:t};
-        const selected=select(windowField,ids.slice(first),range,clear,level,mode,since?null:t,topN,excludedIds,includedIds,false,excludedObs);
+        const selected=select(windowField,ids.slice(first),range,clear,level,mode,since?null:t,topN,excludedIds,includedIds,false,excludedObs,quality);
         selected.windowStart=t;
         const earlier=new WeakSet();
         const prefix=field.frames.slice(0,first).map((fr,k)=>{
@@ -160,7 +220,7 @@ window.GUVStability=(()=>{
     const seed=ref?.objects.filter(o=>size(o)&&shape(o)&&(!field.anchorFrame||signed.get(o)>0));
     const initial=seed?new Set(seed.map(o=>Math.abs(signed.get(o)))):null;
     const members=seed?new Set(seed.filter(stable.pass).map(o=>Math.abs(signed.get(o)))):null;
-    const ranking=GUVReliable.rank(field,ids,range,clear,t,topN,level,stable);
+    const ranking=GUVReliable.rank(field,ids,range,clear,t,topN,level,stable,quality);
     if(ranking&&removed.size){
       const excluded=new Set();
       for(const id of removed){
@@ -204,7 +264,7 @@ window.GUVStability=(()=>{
       const n=Math.abs(signed.get(o));
       if(initial&&!initial.has(n))return "未在对照第 "+t+" 帧通过入组条件";
       if(t===null&&!size(o))return "检测直径超出范围或缺测";
-      if(!shape(o))return "已有观测 · 清晰单球筛除（"+(GUVStrict.evaluate(o[24],level).reasons.map(k=>field.shapeQuality?.reasons?.[k]||GUVStrict.reasonNames[k]||k).join("、")||"轮廓未通过")+"）";
+      if(!shape(o)&&stable.code(o)!=="track_support")return "已有观测 · 清晰单球筛除（"+(GUVStrict.evaluate(o[24],level).reasons.map(k=>field.shapeQuality?.reasons?.[k]||GUVStrict.reasonNames[k]||k).join("、")||"轮廓未通过")+"）";
       if(!stable.pass(o))return stable.reason(o);
       if(members&&!members.has(n))return "对照帧稳定证据不足，未入组";
       return ranking?.reason(o,signed.get(o))||"";
@@ -225,5 +285,5 @@ window.GUVStability=(()=>{
     });
     return {keep,held,stable,signed,label,reason,sizes,t,members:members?.size,pending,ranking,topN,selectedIdCount:selectedIds.size};
   }
-  return {modes,valid,profile,choice,strengthSettings,strengthNumber,strengthText,strengthControl,bracketHint,screen,hint,select};
+  return {modes,valid,profile,choice,strengthSettings,strengthNumber,strengthText,strengthControl,bracketHint,ringChange,screen,hint,select};
 })();

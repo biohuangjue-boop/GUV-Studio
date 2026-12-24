@@ -1,4 +1,4 @@
-"""Two disjoint native-pixel regions per measured contour, reused across channels."""
+"""Native pixels of the membrane, interior and complete measured contour."""
 
 import gzip
 import hashlib
@@ -8,10 +8,12 @@ from contextlib import ExitStack
 import cv2
 import numpy as np
 
+from guvstudio.measurement.validity import region_valid
+
 HEADERS = [
     zone + metric
-    for zone in ("膜区", "内部")
-    for metric in ("原始均值", "扣背景均值", "像素数", "达到编码上限(%)", "定量状态")
+    for zone in ("膜区", "内部", "全轮廓内")
+    for metric in ("平均荧光（原始）", "平均荧光（扣背景）", "像素数", "达到编码上限(%)", "定量状态")
 ]
 DEFAULT = (1.5, 1.5, 1.5)  # inward, outward, unused gap in native pixels
 
@@ -33,23 +35,25 @@ def normalize(widths=None):
 def method(widths=None):
     inward, outward, gap = normalize(widths)
     return dict(
-        version=2,
+        version=3,
         inwardPx=inward,
         outwardPx=outward,
         gapPx=gap,
         interiorInsetPx=inward + gap,
         minimumPixels=9,
         minimumRetainedFraction=0.5,
-        description=f"膜区沿实测轮廓向内 {inward:g}、向外 {outward:g} 个原图像素，"
+        description=f"膜区沿实测轮廓向内 {inward:g}、向外 {outward:g} 个原图像素。"
         f"向内再留 {gap:g} 像素间隔，内部距轮廓超过 {inward + gap:g} 像素。"
-        "剔除与同帧其他已测轮廓或膜区重合的像素。各区独立计算每像素均值，"
-        "减去同帧同通道外部背景 P20 得扣背景值。膜区可能混入两侧信号，不能直接表示膜上浓度。",
+        "这两区剔除与邻球及其膜区重合的像素。仅外侧膜带越界时，膜区留空，内部仍独立测量。"
+        "全轮廓内取闭合轮廓上及以内的全部像素，"
+        "包含内侧膜带、间隔和重叠部分，不含外侧膜带。各区原始平均荧光为像素强度之和除以像素数。"
+        "扣背景时减去同帧同通道外部背景的第 20 百分位数（P20）。膜区均值不能直接表示膜上浓度。",
     )
 
 
 METHOD = method()
 WIDTH_HEADERS = ["膜区内宽(px)", "膜区外宽(px)", "内部间隔(px)"]
-DELTA = "膜区减内部"
+DELTA = "膜区减内部平均荧光差（原始）"
 
 
 def saved_widths(field):
@@ -64,12 +68,27 @@ def saved_widths(field):
 
 def paired_difference(regions):
     # Only pair two valid regions of the very same observation and channel.
-    if regions[4] != "实测" or regions[9] != "实测" or regions[0] is None or regions[5] is None:
+    if not region_valid(regions, 0) or not region_valid(regions, 5):
         return None
     return regions[0] - regions[5]
 
 
-def _crop(obj, width, height, ratio, widths):
+def _whole_mask(xy, origin, k, points, inside):
+    """Anchor rounding and the memory guard to the contour, never the membrane padding."""
+    # Local rounding can change exact half-pixel ties as the crop origin moves.
+    # Use global native coordinates for this mask. Reuse the old fill when possible.
+    w, h = np.ptp(xy.astype(np.int64), axis=0) + 3
+    scale = 3 if w * h <= 1_000_000 else 1
+    vertices = np.rint(xy.astype(np.float64) * scale).astype(np.int32)
+    vertices -= np.asarray(origin, np.int32) * scale
+    if scale == k and np.array_equal(points, vertices):
+        return inside
+    grid = np.zeros((inside.shape[0] * scale, inside.shape[1] * scale), np.uint8)
+    cv2.fillPoly(grid, [vertices], 1)
+    return grid[::scale, ::scale].astype(bool)
+
+
+def _crop(obj, width, height, ratio, widths, *, neighbour=False):
     inward, outward, gap = widths
     if not obj:
         return "追踪缺测"
@@ -97,7 +116,10 @@ def _crop(obj, width, height, ratio, widths):
     cv2.fillPoly(grid, [points], 1)
     inside = grid[::k, ::k].astype(bool)
     rim = ((distance <= inward * k) & inside) | ((distance <= outward * k) & ~inside)
-    return (np.s_[y : y + h, x : x + w], rim, inside, distance > (inward + gap) * k, clipped)
+    whole = None
+    if not neighbour and left >= 0 and top >= 0 and right <= width - 1 and bottom <= height - 1:
+        whole = _whole_mask(xy, (x, y), k, points, inside)
+    return (np.s_[y : y + h, x : x + w], rim, inside, distance > (inward + gap) * k, clipped, whole)
 
 
 def apertures(active, plan, detector_side, widths=None, neighbours=()):
@@ -109,24 +131,27 @@ def apertures(active, plan, detector_side, widths=None, neighbours=()):
         return {}
     counts = np.zeros((height, width), np.uint16)
     for outline in neighbours:
-        item = _crop({"edge_status": "原图", "poly": outline}, width, height, ratio, widths)
+        item = _crop({"edge_status": "原图", "poly": outline}, width, height, ratio, widths, neighbour=True)
         if not isinstance(item, str):
-            bounds, rim, inside, _, _ = item
+            bounds, rim, inside, _, _, _ = item
             counts[bounds] += rim | inside
     for item in crops.values():
         if not isinstance(item, str):
-            bounds, rim, inside, _, _ = item
+            bounds, rim, inside, _, _, _ = item
             counts[bounds] += rim | inside
     for key, item in crops.items():
         if isinstance(item, str):
             continue
-        bounds, rim, inside, deep, clipped = item
-        if clipped:
-            crops[key] = "膜区超出原图"
-            continue
+        bounds, rim, inside, deep, clipped, whole = item
         unique = counts[bounds] == 1
         masks = []
-        for mask in (rim, inside & deep):
+        for mask, incomplete, reason in (
+            (rim, clipped, "膜区超出原图"),
+            (inside & deep, whole is None, "轮廓超出原图"),
+        ):
+            if incomplete:
+                masks.append((None, 0, reason))
+                continue
             kept = mask & unique
             n = int(np.count_nonzero(kept))
             status = ""
@@ -135,17 +160,29 @@ def apertures(active, plan, detector_side, widths=None, neighbours=()):
             elif n < METHOD["minimumRetainedFraction"] * np.count_nonzero(mask):
                 status = "与邻球重叠过多"
             masks.append((kept, n, status))
+        if whole is None:
+            masks.append((None, 0, "轮廓超出原图"))
+        else:
+            n = int(np.count_nonzero(whole))
+            masks.append((whole, n, "有效像素不足" if n < METHOD["minimumPixels"] else ""))
         crops[key] = (bounds, masks)
     return crops
 
 
-def measure(raw, aperture, bg, status):
+def measure(raw, aperture, bg, status, *, saved_pair=None):
+    # Version 1.42 stored its two default regions before rounding the display contour.
+    # Preserve those exact values when returning to the default widths.
+    # An older exterior-band failure could mask a complete interior. Re-evaluate that
+    # case on explicit remeasurement, while keeping all previously valid legacy pairs.
+    if saved_pair is not None and saved_pair[9] == "膜区超出原图":
+        saved_pair = None
+    result = saved_pair[:10] if saved_pair is not None else []
     if raw is None or isinstance(aperture, str):
-        return [None, None, 0, None, status or (aperture if isinstance(aperture, str) else "通道缺测")] * 2
+        reason = status or (aperture if isinstance(aperture, str) else "通道缺测")
+        return result + [None, None, 0, None, reason] * (1 if result else 3)
     bounds, masks = aperture
-    result = []
     limit = np.iinfo(raw.dtype).max
-    for mask, n, reason in masks:
+    for mask, n, reason in masks[2 if result else 0 :]:
         if reason:
             result.extend([None, None, n, None, reason])
             continue
@@ -166,7 +203,19 @@ def measure(raw, aperture, bg, status):
 
 def from_observation(row, channel):
     regions = row[25] if len(row) > 25 and isinstance(row[25], dict) else {}
-    return regions.get(str(channel)) or [None, None, None, None, "未保存分区读数"] * 2
+    values = regions.get(str(channel))
+    if not isinstance(values, (list, tuple)) or len(values) not in (10, len(HEADERS)):
+        return [None, None, None, None, "未保存分区读数"] * 3
+    result = list(values)
+    if len(result) == 10:
+        result.extend([None, None, None, None, "未保存全轮廓读数"])
+    # Do not rewrite stored measurements, even when a legacy record is inconsistent.
+    for first in (0, 5, 10):
+        if not region_valid(result, first):
+            result[first : first + 2] = [None, None]
+            if result[first + 4] == "实测":
+                result[first + 4] = "饱和或取样信息不足"
+    return result
 
 
 CACHE_FILE = "previous-regions.jsonl.gz"
@@ -222,9 +271,14 @@ def _restore(cache, field, frame):
         if (
             name != o[0]
             or set(signals) != channels
-            or any(not isinstance(v, list) or len(v) != 10 for v in signals.values())
+            or any(not isinstance(v, list) or len(v) not in (10, len(HEADERS)) for v in signals.values())
         ):
             raise ValueError("缓存中的编号或通道与当前帧不匹配，未改动原项目。")
+        # A pre-v3 cache has no whole-contour data. The current observation
+        # has the same geometry and signal plane, regardless of membrane widths.
+        for channel, values in signals.items():
+            if len(values) == 10:
+                values.extend(from_observation(o, channel)[10:])
         o[25] = signals
 
 
@@ -273,6 +327,7 @@ def remeasure(project, stage, widths, progress, check):
     from guvstudio.core import geometry
     from guvstudio.imaging import sources as source_io
     from guvstudio.project.originals import _attach, _restore_plan
+    from guvstudio.reporting.tables import CHANNEL_HEADERS
 
     widths = normalize(widths)
     previous = _available_cache(project, widths)
@@ -296,9 +351,10 @@ def remeasure(project, stage, widths, progress, check):
         reader = csv.reader(src)
         writer = csv.writer(dst)
         header = next(reader)
-        if len(header) not in (18, 18 + len(HEADERS)):
+        if len(header) not in (18, 28, 18 + len(HEADERS)):
             raise ValueError("多通道荧光表的列与当前版本不兼容，请重新分析原图。")
-        writer.writerow([*header[:18], *HEADERS])
+        # Preserve the source-specific frame label. Each row carries its own intensity unit.
+        writer.writerow([*header[:9], *CHANNEL_HEADERS[9:]])
         for index, field in enumerate(project.fields, 1):
             check()
             legacy = (field.get("regionFluorescence") or {}).get("version") == 1
@@ -333,10 +389,8 @@ def remeasure(project, stage, widths, progress, check):
                                 if widths == DEFAULT and len(o) > 26 and isinstance(o[26], dict)
                                 else None
                             )
-                            o[25][str(c)] = (
-                                saved
-                                if saved is not None
-                                else measure(raw, zones[o[0]], o[13][str(c)][2], status)
+                            o[25][str(c)] = measure(
+                                raw, zones[o[0]], o[13][str(c)][2], status, saved_pair=saved
                             )
                 records = {(o[0], int(c) + 1): v for o in rows for c, v in o[25].items()}
                 for _ in range(len(records)):
@@ -348,4 +402,6 @@ def remeasure(project, stage, widths, progress, check):
             field["regionFluorescence"] = method(widths)
         if next(reader, None) is not None or (cache and cache.read(1)):
             raise ValueError("原有分区明细中存在无法匹配的帧。")
-    progress(total, total, "已恢复上一组分区读数" if previous else "已按保存的轮廓重测膜区和内部荧光")
+    progress(
+        total, total, "已恢复上一组分区读数" if previous else "已按保存的轮廓重测膜区、内部和全轮廓内平均荧光"
+    )

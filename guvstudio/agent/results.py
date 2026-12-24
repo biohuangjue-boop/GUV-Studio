@@ -6,6 +6,7 @@ import csv
 
 from guvstudio.agent.access import project_file, require
 from guvstudio.agent.index import clear_in_range, indexed_study
+from guvstudio.measurement.validity import core_valid, region_valid
 from guvstudio.project.manifest import REPORT, REVIEW, TRIAL, read_manifest
 from guvstudio.selection.clear_rules import evaluate
 
@@ -76,7 +77,7 @@ def project(scope, project, offset=0, limit=50):
     smart = meta.get("smart_analysis", {})
     selection = {
         key: simple.get(key)
-        for key in ("strategy", "trackingFit", "relink", "cohort", "topN", "stability", "regionWidths")
+        for key in ("strategy", "trackingFit", "relink", "cohort", "topN", "quality", "stability", "regionWidths")
     }
     selection.update({key: smart.get(key) for key in ("clearOnly", "clearStrictness", "ranges")})
     return dict(
@@ -143,7 +144,27 @@ def _signal(observation, channel):
     readings = (observation[13] or {}).get(key) if len(observation) > 13 else None
     regions = (observation[25] or {}).get(key) if len(observation) > 25 else None
     raw, _, background, net, _, saturation, n, status = readings or [None] * 8
-    m, m_net, m_n, _, m_status, inside, i_net, i_n, _, i_status = regions or [None] * 10
+
+    def region(first):
+        if not regions or len(regions) < first + 5:
+            return dict(
+                raw=None,
+                net=None,
+                pixels=None,
+                status=None,
+                saturation_percent=None,
+                quantitative_valid=False,
+            )
+        value, corrected, count, clipped, state = regions[first : first + 5]
+        return dict(
+            raw=value,
+            net=corrected,
+            pixels=count,
+            status=state,
+            saturation_percent=clipped,
+            quantitative_valid=region_valid(regions, first),
+        )
+
     return dict(
         channel=channel["id"],
         name=channel["name"],
@@ -151,22 +172,29 @@ def _signal(observation, channel):
         net=net,
         background=background,
         saturation_percent=saturation,
+        quantitative_valid=core_valid(readings, observation[3]),
         pixels=n,
         status=status,
-        membrane=dict(raw=m, net=m_net, pixels=m_n, status=m_status),
-        interior=dict(raw=inside, net=i_net, pixels=i_n, status=i_status),
+        membrane=region(0),
+        interior=region(5),
+        whole=region(10),
     )
 
 
 def _record(o, info, level, kept):
+    # Keep project listings and metadata-only agent calls free of image-processing imports.
+    from guvstudio.measurement.morphology import KEYS, values
+
     if o is None:
         return None
+    shape = values(o)
     return dict(
         track=o[0],
         x_px=o[1],
         y_px=o[2],
         diameter=o[4],
         area=o[11],
+        morphology=dict(zip(KEYS, shape, strict=True)) if shape else None,
         identity=o[8],
         method=o[9],
         clear_in_range=clear_in_range(o, info["size_range"], level),

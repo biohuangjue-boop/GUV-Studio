@@ -1,5 +1,140 @@
 "use strict";
 
+// The desktop server seeds one OS-user + project + result-version snapshot.
+// Session URLs, jobs and incomplete inputs never leave this tab. Detached HTML
+// retains the browser-only fallback without changing the saved measurements.
+window.GUVDrafts=(()=>{
+  const seed=window.GUVDraftSeed, desktop=!!seed?.version;
+  const study=window.GUV_STUDY;
+  const scope=desktop?seed.version:location.pathname.split("/").slice(0,-1).join("/");
+  const channel="guv-draft-sync:"+scope;
+  const eventKey="guv-event:"+scope+":"+study?.study+":"+study?.simpleAnalysis?.stage;
+  const target=document.getElementById("flow-context")||document.getElementById("tuning-version");
+  let value=seed?.value||{},revision=seed?.revision||0,localForm=value.draft?{draft:value.draft}:null;
+  let discarding=false,discardFailed=false;
+  let timer,busy=false,dirty=false,conflict=false,offlineFailure=false,restored=Object.keys(value).length>0;
+  const keys=new Set([eventKey]);
+  const box=document.createElement("small"),label=document.createElement("span"),button=document.createElement("button");
+  box.id="draft-status";box.className="hint";box.style.marginLeft="0.5rem";
+  label.setAttribute("role","status");
+  button.type="button";button.className="soft";button.id="discard-draft";
+  button.style.cssText="font-size:inherit;padding:2px 6px;margin-left:6px;min-height:0";
+  box.append(label,button);
+  box.dataset.tip="草稿包括上次有效参数、手动名单、逐帧排除和 Event 设置。不会改写原项目、正式统计或复核批注。"+
+    (desktop?"在同一台电脑用同一系统账户重新打开此版结果可继续。":"仅当前浏览器可用，建议从桌面程序打开。");
+  if(study?.simpleAnalysis)target?.after(box);
+  function show(){
+    const has=Object.keys(value).length>0;
+    box.hidden=!has&&!busy&&!dirty&&!conflict&&!seed?.unavailable&&!offlineFailure;
+    label.textContent=discardFailed&&!conflict?"放弃失败，保留原草稿":conflict?"草稿已在别处更新，本页未保存":seed?.unavailable?"本机草稿不可用":offlineFailure?"草稿仅在本页":busy||timer?"正在保存草稿…":dirty?"草稿未保存":!has?"":
+      (restored?"已恢复":"已保存")+(desktop?"本机草稿":"浏览器草稿");
+    button.textContent=conflict?"刷新":dirty&&!busy&&!timer?"重试保存":"放弃全部草稿";
+    button.hidden=!has&&!dirty&&!conflict;
+    button.disabled=busy||!!timer;
+  }
+  function publish(){
+    // Send one storage event to sibling tabs. The on-disk private snapshot
+    // is authoritative and contains no transient browser addresses.
+    try{
+      localStorage.setItem(channel,JSON.stringify({revision,value}));
+      localStorage.removeItem(channel);
+    }catch{}
+  }
+  async function persist(){
+    clearTimeout(timer);timer=null;
+    if(busy||!dirty||conflict)return;
+    dirty=false;busy=true;show();
+    const body=JSON.stringify({value:discarding?{}:value,revision,version:seed.version});
+    try{
+      const response=await fetch("review-api/draft",{method:"POST",headers:{"Content-Type":"application/json"},body,
+        keepalive:new Blob([body]).size<60000});
+      if(response.status===409)conflict=true;
+      if(!response.ok)throw Error();
+      const result=await response.json();
+      if(!Number.isSafeInteger(result.revision)||result.revision<=revision)throw Error();
+      revision=result.revision;
+      if(discarding&&!dirty){value={};localForm=null;}
+      if(!dirty)publish();
+    }catch{
+      dirty=!discarding||dirty;discardFailed=discarding;discarding=false;busy=false;show();return;
+    }
+    busy=false;
+    if(dirty){discarding=false;return persist();}
+    if(discarding){discarding=false;location.reload();}
+    show();
+  }
+  function change(type,item){
+    if(JSON.stringify(value[type])===JSON.stringify(item))return;
+    if(item===undefined)delete value[type];else value[type]=JSON.parse(JSON.stringify(item));
+    restored=false;discardFailed=false;
+    if(desktop&&!conflict){
+      dirty=true;clearTimeout(timer);
+      if(!busy)timer=setTimeout(persist,110);
+    }
+    show();
+  }
+  function read(type,key){
+    keys.add(key);
+    if(desktop)return type==="draft"?localForm:value[type];
+    const raw=JSON.parse(localStorage.getItem(key));
+    if(raw!=null||type==="event"&&localStorage.getItem(key)==="null"){
+      if(type!=="draft"||raw?.draft){
+        if(!Object.hasOwn(value,type))restored=true;
+        value[type]=type==="draft"?raw.draft:raw;
+      }
+    }else delete value[type];
+    show();
+    return raw;
+  }
+  function write(type,key,raw){
+    if(type==="draft"){
+      localForm=raw?JSON.parse(JSON.stringify(raw)):null;
+      if(desktop&&(raw?.next||raw?.incomplete))return;
+    }
+    try{
+      if(!desktop){
+        if(raw===undefined||type!=="event"&&raw===null)localStorage.removeItem(key);
+        else localStorage.setItem(key,JSON.stringify(raw));
+      }
+    }catch(e){offlineFailure=true;throw e;}
+    finally{change(type,type==="draft"?raw?.draft:raw);}
+  }
+  button.onclick=async()=>{
+    if(conflict){location.reload();return;}
+    if(dirty){await persist();return;}
+    if(document.getElementById("flow-use-saved")?.disabled||document.getElementById("trial-reset")?.disabled)return;
+    if(!confirm("放弃这版的全部草稿？将恢复本版已保存的参数、入选名单和 Event 设置。已生成的统计与批注不受影响。"))return;
+    if(desktop){
+      discarding=true;discardFailed=false;dirty=true;await persist();
+      return;
+    }else{
+      try{for(const k of keys)localStorage.removeItem(k);}catch{offlineFailure=true;show();return;}
+    }
+    location.reload();
+  };
+  if(desktop){
+    addEventListener("pagehide",()=>{if(timer)persist();});
+    document.addEventListener("visibilitychange",()=>{if(document.hidden&&timer)persist();});
+    addEventListener("storage",e=>{
+      if(e.key!==channel||!e.newValue)return;
+      let next;try{next=JSON.parse(e.newValue);}catch{return;}
+      if(!Number.isSafeInteger(next.revision)||next.revision<=revision||!next.value)return;
+      if(dirty||busy||JSON.stringify(value.event)!==JSON.stringify(next.value.event)){
+        conflict=true;clearTimeout(timer);timer=null;show();return;
+      }
+      ({revision,value}=next);
+      localForm=value.draft?{draft:value.draft}:null;
+      restored=true;show();dispatchEvent(new Event("guv-draft-sync"));
+    });
+  }else{
+    try{read("event",eventKey);}catch{}
+  }
+  show();
+  return {read,write,scope,get event(){return value.event;},setEvent(settings){
+    try{write("event",eventKey,settings);}catch{}
+  }};
+})();
+
 // Drafts belong to one saved analysis, including its confirmed exclusion set.
 window.GUVManual=(()=>{
   const study=window.GUV_STUDY;
@@ -9,13 +144,13 @@ window.GUVManual=(()=>{
   if(Object.keys(saved.excludedObservations).length)identity.push(saved.excludedObservations);
   if(Object.keys(saved.includedIds).length)identity.push(saved.includedIds);
   if(config.reviewSelection)identity.push(config.reviewSelection);
-  const key="guv-manual:"+JSON.stringify(identity);
+  const key="guv-manual:"+GUVDrafts.scope+":"+JSON.stringify(identity);
   const valid=value=>value&&typeof value==="object"&&!Array.isArray(value)&&
     Object.values(value).every(ids=>Array.isArray(ids)&&ids.every(id=>typeof id==="string"));
   let draft=null;
   function read(){
     try{
-      const value=JSON.parse(localStorage.getItem(key));
+      const value=GUVDrafts.read("manual",key);
       if(valid(value?.excludedIds)&&valid(value?.includedIds)){
         return {excludedIds:value.excludedIds,includedIds:value.includedIds,
           excludedObservations:valid(value.excludedObservations)?value.excludedObservations:saved.excludedObservations};
@@ -28,8 +163,7 @@ window.GUVManual=(()=>{
   function write(value){
     current=value;
     try{
-      if(value===saved)localStorage.removeItem(key);
-      else localStorage.setItem(key,JSON.stringify(value));
+      GUVDrafts.write("manual",key,value===saved?undefined:value);
       draft=null;
     }catch{draft=value;}
   }
@@ -38,6 +172,7 @@ window.GUVManual=(()=>{
   }
   addEventListener("storage",event=>{if(!event.key||event.key===key)refresh();});
   addEventListener("pageshow",refresh);
+  addEventListener("guv-draft-sync",refresh);
   return {key,saved,write,refresh,get current(){return current;}};
 })();
 
@@ -47,10 +182,10 @@ window.GUVReviewFlow=function(study){
   const cfg=study.simpleAnalysis||{},smart=study.smartAnalysis||{},cache=new WeakMap();
   const stage=cfg.stage||(study.previewOnly?"trial":"legacy");
   const online=location.protocol==="http:"&&location.hostname==="127.0.0.1";
-  const key="guv-review-settings:"+stage+":"+study.study+(cfg.reviewSelection?":"+JSON.stringify(cfg.reviewSelection):""), def={regionWidths:GUVBands.valid(cfg.regionWidths)?cfg.regionWidths:GUVBands.defaults,stability:GUVStability.valid(cfg.stability)?cfg.stability:"off",clearOnly:!!smart.clearOnly,clearStrictness:GUVStrict.normalize(smart.clearStrictness||cfg.clearStrictness),trackingFit:cfg.trackingFit||"recommended",
+  const key="guv-review-settings:"+GUVDrafts.scope+":"+stage+":"+study.study+(cfg.reviewSelection?":"+JSON.stringify(cfg.reviewSelection):""), def={regionWidths:GUVBands.valid(cfg.regionWidths)?cfg.regionWidths:GUVBands.defaults,stability:GUVStability.valid(cfg.stability)?cfg.stability:"off",clearOnly:!!smart.clearOnly,clearStrictness:GUVStrict.normalize(smart.clearStrictness||cfg.clearStrictness),trackingFit:cfg.trackingFit||"recommended",
     ranges:smart.ranges||{},cohort:cfg.cohort||{mode:"all",frames:{}},strategy:cfg.strategy||{},
-    relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN)};
-  let topN=def.topN,clearOnly=def.clearOnly,level=def.clearStrictness,stability=def.stability,relink=def.relink,ranges={...def.ranges};
+    relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN),quality:GUVQuality.normalize(cfg.quality)};
+  let topN=def.topN,quality=def.quality,clearOnly=def.clearOnly,level=def.clearStrictness,stability=def.stability,relink=def.relink,ranges={...def.ranges};
   let strategy=def.strategy,cohort=def.cohort,trackingFit=def.trackingFit,regionWidths=def.regionWidths;
   const savedIds=new WeakMap();
   const tracking={recommended:"自动推荐",conservative:"严格匹配",adaptive:"允许更大变化",legacy:"传统基线"};
@@ -75,11 +210,11 @@ window.GUVReviewFlow=function(study){
        typeof d.clearOnly!=="boolean"||!GUVRelink.valid(d.relink)||!Object.hasOwn(tracking,d.trackingFit)||
        !record(d.ranges)||!Object.values(d.ranges).every(validRange)||!record(d.strategy)||
        !["all","reference","since","anchor","forward"].includes(d.cohort?.mode)||!record(d.cohort.frames)||
-       (d.topN!==null&&!GUVReliable.valid(d.topN)))return null;
+       !GUVQuality.valid(d.quality)||(d.topN!==null&&!GUVReliable.valid(d.topN)))return null;
     return {...d,ranges:{...def.ranges,...d.ranges}};
   }
   function read(){
-    let old;try{old=storageWritable?JSON.parse(localStorage.getItem(key)):local;}catch{old=local;}
+    let old;try{old=storageWritable?GUVDrafts.read("draft",key):local;}catch{old=local;}
     if(!record(old))return null;
     if(old.draft){
       const draft=restoreDraft(old.draft);
@@ -91,7 +226,7 @@ window.GUVReviewFlow=function(study){
   }
   function put(v){
     local=v;
-    try{if(v)localStorage.setItem(key,JSON.stringify(v));else localStorage.removeItem(key);storageWritable=true;}
+    try{GUVDrafts.write("draft",key,v);storageWritable=true;}
     catch{storageWritable=false;}
   }
   function storeDraft(settings){
@@ -123,7 +258,33 @@ window.GUVReviewFlow=function(study){
     return ["接回力度 "+GUVStability.strengthText(strength),"时间入选条件 · "+GUVStability.hint(s.stability||"off"),s.clearOnly?"只要清晰单球（"+GUVStrict.names[GUVStrict.normalize(s.clearStrictness)]+"）":"全部形态",limits.join(" / "),"追踪 "+(tracking[s.trackingFit]||s.trackingFit),refs,
       "膜区内宽、外宽、间隔 "+(s.regionWidths||def.regionWidths).join(" / ")+" px",
       overrides.length?overrides.join("，"):"自动检测与测量",GUVRelink.summary(s.relink||def.relink),
-      s.topN?"每视野固定最多 "+s.topN+" 颗可靠轨迹":"数量不限"].join(" · ");
+      s.topN?"每视野固定最多 "+s.topN+" 颗可靠轨迹 · "+GUVQuality.description(s.quality):"数量不限"].join(" · ");
+  }
+  // Compare the displayed draft with the immutable version, independently of
+  // the planner. A new preview value need not imply any new image processing.
+  function differences(s){
+    const rows=[];
+    const add=(label,prior,next,format=String)=>{
+      if(!same(prior,next))rows.push(label+"　"+format(prior)+" → "+format(next));
+    };
+    const range=pair=>(pair?.[0]||0)+"–"+(pair?.[1]||"不限");
+    for(const [unit,pair] of Object.entries(s.ranges))
+      add("检测直径（"+unit+"）",def.ranges[unit],pair,range);
+    add("只选清晰单球",def.clearOnly,s.clearOnly,v=>v?"开启":"关闭");
+    add("严格度",def.clearStrictness,s.clearStrictness,k=>GUVStrict.names[k]||k);
+    add("稳定性",def.stability,s.stability,GUVStability.hint);
+    add("优选数",def.topN,s.topN,v=>v||"不限");
+    add("质量标准",def.quality,s.quality,GUVQuality.description);
+    add("统计范围",def.cohort,s.cohort,c=>{
+      const title={all:"逐帧选球",since:"逐帧统计起点",anchor:"入组向后",reference:"入组全段",forward:"从指定帧重新追踪"};
+      return (title[c.mode]||"入组全段")+(c.mode==="all"?"":" "+Object.entries(c.frames||{}).map(([f,t])=>f+" 第 "+t+" 帧").join("、"));
+    });
+    add("追踪匹配",def.trackingFit,s.trackingFit,k=>tracking[k]||k);
+    add("接回",def.relink,s.relink,v=>GUVStability.strengthText(GUVStability.strengthNumber(v))+"（"+GUVRelink.summary(v)+"）");
+    add("膜区内宽 / 外宽 / 间隔（px）",def.regionWidths,s.regionWidths,v=>v.join(" / "));
+    for(const k of new Set([...Object.keys(def.strategy),...Object.keys(s.strategy)]))
+      add(policyNames[k]||k,def.strategy[k],s.strategy[k],v=>v==null?"自动":policyValues[v]??String(v));
+    return rows;
   }
   let previousImpact;
   function impact(s,action="full",trialFrames=null){
@@ -135,6 +296,7 @@ window.GUVReviewFlow=function(study){
     if(changed("stability"))edits.push("入选需"+GUVStability.hint(s.stability));
     if(changed("clearOnly")||changed("clearStrictness"))edits.push(s.clearOnly?"清晰单球 · "+GUVStrict.names[s.clearStrictness]:"全部形态");
     if(changed("ranges"))edits.push("直径 "+Object.entries(s.ranges).map(([u,[lo,hi]])=>(lo||0)+"–"+(hi||"不限")+" "+u).join(" / "));
+    if(changed("quality")&&s.topN)edits.push(GUVQuality.description(s.quality));
     if(changed("topN"))edits.push(s.topN?"每视野最多 "+s.topN+" 颗":"数量不限");
     if(changed("regionWidths"))edits.push("膜区内宽 / 外宽 / 间隔 "+s.regionWidths.join(" / ")+" px");
     if(changed("trackingFit"))edits.push("匹配 "+tracking[s.trackingFit]);
@@ -154,11 +316,12 @@ window.GUVReviewFlow=function(study){
     else if(strategyKeys.length)work=strategyKeys.some(k=>["detection_policy","candidate_mode","segmentation_strategy","sensitivity","keyframes"].includes(k))?
       "按检测设置核查校准，再从原图追踪和测量。":"沿用可用的检测校准，从原图重新追踪和测量。";
     else{
-      const bracket=GUVStability.strengthNumber(s.relink)===10;
+      const bracket=GUVStability.strengthNumber(s.relink)>=10;
       const dirty=study.fields.filter(f=>{
         const fit=s.trackingFit==="recommended"?(f.trackingProfile?.recommended||f.trackingProfile?.selected):s.trackingFit;
         if(fit!==f.trackingProfile?.selected)return true;
         if(!changed("relink"))return false;
+        if(GUVStability.ringChange(f,s.relink))return true;
         if(f.candidateMode!=="free_outline"&&Boolean(f.bracketRecovery?.enabled)!==bracket)return true;
         const a=f.relinkAudit;
         return !a||![1,2].includes(a.version)||!same(a.settings,def.relink)||!Array.isArray(a.proposals)||a.proposals.some(p=>(GUVRelink.decide(p,s.relink)==="")!==p.accepted);
@@ -178,7 +341,7 @@ window.GUVReviewFlow=function(study){
     const scope=rebuilding?def.cohort:cohort;
     const t=scope.mode!=="all"?(scope.frames[field.key]??field.frames[0].sourceFrame):null;
     const {excludedIds,includedIds,excludedObservations={}}=GUVManual.current;
-    const signature=JSON.stringify([topN,clearOnly,level,stability,relink,range,t,scope.mode,trackingFit,excludedIds[field.key],includedIds[field.key],excludedObservations[field.key]]);
+    const signature=JSON.stringify([topN,quality,clearOnly,level,stability,relink,range,t,scope.mode,trackingFit,excludedIds[field.key],includedIds[field.key],excludedObservations[field.key]]);
     const old=cache.get(field);
     if(old?.signature===signature)return old;
     if(!savedIds.has(field))savedIds.set(field,GUVReliable.idsFrom(field));
@@ -187,17 +350,18 @@ window.GUVReviewFlow=function(study){
     const linkKey=JSON.stringify([relink,actual]);
     const replay=old?.linkKey===linkKey?old.replay:GUVRelink.evaluate(field,mapped||savedIds.get(field),relink,!!mapped,def.relink,actual);
     const result=GUVStability.select(field,replay.ids,range,clearOnly,level,stability,t,topN,
-      mapped||replay.changed ? [] : excludedIds[field.key],mapped||replay.changed ? [] : includedIds[field.key],scope.mode,excludedObservations[field.key]);
+      mapped||replay.changed ? [] : excludedIds[field.key],mapped||replay.changed ? [] : includedIds[field.key],scope.mode,excludedObservations[field.key],quality);
     Object.assign(result,{signature,linkKey,replay,missingProfile,identityPreview:!!mapped||replay.changed});cache.set(field,result);return result;
   }
-  const filterKeys=["cohort","clearOnly","clearStrictness","stability","topN","ranges"];
+  const filterKeys=["cohort","clearOnly","clearStrictness","stability","topN","quality","ranges"];
   const decisionCache=new Map();
   function identicalLinks(settings){
     const key=JSON.stringify(settings);
     if(!decisionCache.has(key)){
-      const bracket=GUVStability.strengthNumber(settings)===10;
+      const bracket=GUVStability.strengthNumber(settings)>=10;
       decisionCache.set(key,study.fields.every(f=>{
         const a=f.relinkAudit;
+        if(!same(settings,def.relink)&&GUVStability.ringChange(f,settings))return false;
         return (f.candidateMode==="free_outline"||Boolean(f.bracketRecovery?.enabled)===bracket) && a && [1,2].includes(a.version)
           && same(a.settings,def.relink) && Array.isArray(a.proposals)
           && a.proposals.every(p=>(GUVRelink.decide(p,settings)==="")===p.accepted);
@@ -259,16 +423,16 @@ window.GUVReviewFlow=function(study){
     if(settings)entry.draft=settings;
     if(!same(entry,old))put(entry);
   }
-  return {stage,online,confirmed:stage==="confirmed"||stage==="legacy",def,read,liveFilters,storeDraft,consumeInputs,incomplete,move,same,summary,impact,selection,run,
-    rebuildScope,setTop(n){topN=GUVReliable.value(n);},getTop:()=>topN,
+  return {stage,online,confirmed:stage==="confirmed"||stage==="legacy",def,read,liveFilters,storeDraft,consumeInputs,incomplete,move,same,summary,impact,differences,selection,run,
+    rebuildScope,setTop(n,p){topN=GUVReliable.value(n);if(p)quality=GUVQuality.normalize(p);},getTop:()=>topN,
     setShape(only,l){clearOnly=!!only;level=GUVStrict.normalize(l);},getShape:()=>({clearOnly,clearStrictness:level}),
     setTracking(mode,settings){stability=GUVStability.valid(mode)?mode:"off";relink=GUVRelink.normalize(settings);},
     setStrategy(value){strategy=value;},
     setScope(value,fit){cohort=value;trackingFit=fit;},
     setRegions(w){regionWidths=w;},
     setRanges(v){ranges={...v};},
-    previewSettings:()=>({...def,strategy,regionWidths,clearOnly,clearStrictness:level,topN,stability,relink,ranges,cohort,trackingFit}),
-    clear:()=>put(null),watch(fn){addEventListener("pageshow",fn);addEventListener("focus",fn);addEventListener("storage",e=>{if(!e.key||e.key===key||e.key===GUVManual.key)fn();});}};
+    previewSettings:()=>({...def,strategy,regionWidths,clearOnly,clearStrictness:level,topN,quality,stability,relink,ranges,cohort,trackingFit}),
+    clear:()=>put(null),watch(fn){addEventListener("guv-draft-sync",fn);addEventListener("pageshow",fn);addEventListener("focus",fn);addEventListener("storage",e=>{if(!e.key||e.key===key||e.key===GUVManual.key)fn();});}};
 };
 
 window.GUVBands=(()=>{
@@ -278,9 +442,13 @@ window.GUVBands=(()=>{
     const box=document.createElement("details");
     box.id="region-settings";box.className="top-ranking";
     box.innerHTML='<summary>膜区设置 <span class="hint"></span></summary>'+
-      '<div class="chart-toolbar toolRow">'+["向内","向外","与内部间隔"].map((label,i)=>'<label>'+label+' <input id="band-'+i+'" type="number" required min="0" max="20" step="0.5" style="width:64px"> px</label>').join(" ")+
+      '<div class="chart-toolbar toolRow"><label data-tip="所有视野标定相同时，可按微米设定宽度。取样会换算到最近的半个原图像素。">宽度单位 <select id="band-unit"><option value="px">px</option><option value="µm">µm</option></select></label> '+["向内","向外","与内部间隔"].map((label,i)=>'<label data-tip="'+[
+        "从实测边界向球内取多宽的膜带。调大会扩大膜区，同时缩小内部取样范围。",
+        "从实测边界向球外取多宽的膜带。调大会包含更多外侧像素，全轮廓内读数保持不变。",
+        "在膜带内缘与内部之间留空，减少膜亮光对内部均值的影响。这段空隙仍计入全轮廓内平均荧光。"
+      ][i]+'">'+label+' <input id="band-'+i+'" type="number" required min="0" max="20" step="0.5" style="width:78px"></label>').join(" ")+
       ' <button type="button" class="soft">恢复默认</button></div>'+
-      '<p class="hint" aria-live="polite"></p><div class="hint">核对亮峰是否落在膜区，偏向外侧时可增加外宽。工具栏可显示 <b style="color:#a04a00">橙色膜区</b> · <b style="color:#00767a">青色内部</b> · 实测时剔除邻球重叠。</div>';
+      '<p class="hint" aria-live="polite"></p><div class="hint">核对亮峰是否落在膜区，偏向外侧时可增加外宽。工具栏可显示 <b style="color:#a04a00">橙色膜区</b> · <b style="color:#00767a">青色内部</b> · 这两区均剔除邻球重叠。</div>';
     if(inline){
       box.classList.add("inline-bands");
       box.querySelector("summary").firstChild.textContent="膜区检测参数 ";
@@ -295,36 +463,88 @@ window.GUVBands=(()=>{
       previous.onclick=()=>{set(prior);update();};
       reset.after(previous);
     }
-    let widths=initial;
-    const values=()=>fields.map(e=>e.valueAsNumber);
+    // Keep the server contract in native half-pixels. Never use the preview
+    // magnification or raw file metadata in place of the applied calibration.
+    const studies=window.GUV_STUDY.fields,selector=document.getElementById("field");
+    const unit=box.querySelector("#band-unit"),note=box.querySelector("p");
+    function scale(field){
+      const n=field?.pixelUm??field?.pixelScale;
+      return field?.spatialUnit==="µm"&&Number.isFinite(n)&&n>0?n:null;
+    }
+    const scales=new Map(studies.map(field=>[field.key,scale(field)]));
+    const unique=new Set(scales.values()),common=unique.size===1?scale(studies[0]):null;
+    const format=n=>Number(n.toPrecision(7));
+    const labels=(w,factor)=>"内 "+format(w[0]*factor)+" · 外 "+format(w[1]*factor)+" · 间隔 "+format(w[2]*factor);
+    let widths=initial,shownField;
+    const preference="guv-band-unit:"+GUVDrafts.scope;
+    unit.disabled=!common;
+    if(common){
+      unit.value="µm";
+      try{if(localStorage.getItem(preference)==="px")unit.value="px";}catch{}
+    }
+    const physical=()=>!!common&&unit.value==="µm";
+    const factor=()=>physical()?common:1;
+    function values(){
+      return fields.map(e=>{
+        const n=e.valueAsNumber;
+        if(!Number.isFinite(n)||n<0||n>format(20*factor()))return NaN;
+        return physical()?Math.round(2*n/common+1e-10)/2:n;
+      });
+    }
     function describe(){
       const [a,b,g]=widths;
-      box.querySelector("summary span").textContent="内 "+a+" · 外 "+b+" · 间隔 "+g+" px";
-      const note=box.querySelector("p"),ok=valid(values());
+      shownField=selector?.value;
+      const applied=scales.get(shownField)??(scales.has(shownField)?null:scale(studies[0]));
+      box.querySelector("summary span").textContent=labels(widths,factor())+" "+unit.value;
+      const ok=valid(values());
       note.style.color=ok?"":"#a02222";
-      note.textContent=ok?"膜区总宽 "+(a+b)+" px，内部距轮廓超过 "+(a+g)+" px。单位为原图像素。":"各项填 0–20，步长 0.5，内外宽不能同时为 0。";
+      const reason=common?"":unique.size>1?"视野标定不一致，只能统一设为 px。":"未标定，只能按原图 px 设置。";
+      if(!ok){
+        note.textContent="各项填 0–"+format(20*factor())+" "+unit.value+"，"+(physical()?"换算至最近 0.5 px 后":"步长 0.5 px，")+"内外宽不能同时为 0。";
+        return;
+      }
+      note.textContent=reason+(physical()?"按 0.5 px 就近取整。":"")+"实际取样 "+labels(widths,1)+" px。"+
+        (applied?(common?"":"当前视野 ")+format(applied)+" µm/px，"+labels(widths,applied)+" µm。":unique.size>1?"当前视野未标定。":"")+
+        "膜区总宽 "+(a+b)+" px，内部距轮廓超过 "+(a+g)+" px。";
     }
-    function set(w){
+    function set(w,force=false){
       widths=valid(w)?w:defaults;
-      fields.forEach((e,i)=>{if(e.valueAsNumber!==widths[i])e.value=widths[i];});
+      const current=values();
+      fields.forEach((e,i)=>{
+        e.step=physical()?"any":"0.5";e.max=format(20*factor());
+        e.setAttribute("aria-label",["向内","向外","与内部间隔"][i]+" ("+unit.value+")");
+        const n=format(widths[i]*factor());
+        if(e.valueAsNumber!==n&&(force||e!==document.activeElement||current[i]!==widths[i]))e.value=n;
+      });
       describe();
     }
+    unit.onchange=()=>{
+      if(!common)unit.value="px";
+      try{localStorage.setItem(preference,unit.value);}catch{}
+      set(widths,true);update();
+    };
+    selector?.addEventListener("change",describe);
     function update(){
       if(valid(values()))widths=values();
       describe();change(widths,valid(values()));repaint();
     }
-    for(const el of fields)el.oninput=update;
-    reset.onclick=()=>{set(defaults);update();};
+    for(const el of fields){
+      el.oninput=update;
+      el.onblur=()=>{if(physical()&&valid(values()))set(widths,true);};
+    }
+    reset.onclick=()=>{set(defaults,true);update();};
     set(initial);
-    box.ontoggle=repaint;
+    box.ontoggle=()=>{describe();repaint();};
     const draw=overlay(()=>valid(values())?widths:null,repaint);
-    return {set,draw,get:()=>widths,valid:()=>valid(values()),focus(){box.open=true;(fields.find(e=>!e.checkValidity())||fields[0]).focus();},
-      lock(v){for(const e of [...fields,reset,previous])e.disabled=v;}};
+    return {set,draw,get(){if(selector?.value!==shownField)describe();return widths;},
+      valid:()=>valid(values()),focus(){box.open=true;(fields.find(e=>!e.checkValidity())||fields[0]).focus();},
+      lock(v){unit.disabled=v||!common;for(const e of [...fields,reset,previous])e.disabled=v;}};
   }
   function overlay(current,repaint){
     let canvas,last;
     const membrane=document.getElementById("show-membrane"), interior=document.getElementById("show-interior");
-    for(const control of [membrane,interior]){
+    const whole=document.getElementById("show-whole");
+    for(const control of [membrane,interior,whole].filter(Boolean)){
       try{control.checked=localStorage.getItem("guv-display-"+control.id)==="1";}catch{}
       control.onchange=()=>{
         try{localStorage.setItem("guv-display-"+control.id,control.checked?"1":"0");}catch{}
@@ -332,7 +552,7 @@ window.GUVBands=(()=>{
       };
     }
     return function draw(ctx,o,ratio,size){
-      if(!membrane.checked&&!interior.checked)return;
+      if(!membrane.checked&&!interior.checked&&!whole?.checked)return;
       const widths=current();
       const poly=o?.[19]!=null&&(o[21]||o[10]);
       if(!valid(widths)||!poly||poly.length<6)return;
@@ -349,6 +569,13 @@ window.GUVBands=(()=>{
         if(interior.checked&&a+g>0){
           c.globalCompositeOperation="destination-out";c.lineWidth=2*(a+g)*ratio;c.stroke(path);
           c.globalCompositeOperation="source-over";
+        }
+        if(whole?.checked){
+          c.save();
+          c.globalCompositeOperation="destination-over";
+          c.fillStyle="rgba(174,129,255,.38)";
+          c.fill(path);
+          c.restore();
         }
         c.strokeStyle="rgba(255,155,35,.88)";
         for(const [outside,width] of [[false,a],[true,b]]){

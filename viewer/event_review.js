@@ -4,6 +4,8 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
   const $=id=>document.getElementById(id);
   const engine=GUVSizeEvents;
   const saved=study.simpleAnalysis.eventDetection||null;
+  const draft=window.GUVDrafts?.event;
+  const seed=draft===undefined?saved:draft;
   const toggle=$("event-enabled"),change=$("event-change"),gap=$("event-gap");
   const frames=$("event-frames"),overlap=$("event-overlap");
   const choice=$("event-choice"),filter=$("event-filter");
@@ -11,18 +13,33 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
   const cache=new WeakMap();
   let records=[],active=null,previousView=null,signature="",busy=false,paused=false;
   $("event-toggle").hidden=false;
-  toggle.checked=request.has("events")?request.get("events")==="1":!!saved;
-  change.value=request.get("eventChange")??saved?.change??10;
-  gap.value=request.get("eventGap")??saved?.gap??15;
+  toggle.checked=request.has("events")?request.get("events")==="1":!!seed;
+  change.value=request.get("eventChange")??seed?.change??10;
+  gap.value=request.get("eventGap")??seed?.gap??15;
 
-  frames.value=request.get("eventFrames")??saved?.minFrames??2;
-  overlap.value=request.get("eventOverlap")??saved?.overlap??25;
+  frames.value=request.get("eventFrames")??seed?.minFrames??2;
+  overlap.value=request.get("eventOverlap")??seed?.overlap??25;
 
   function valid(){
     return !toggle.checked||[change,gap,frames,overlap].every(el=>el.validity.valid);
   }
   function config(){
     return toggle.checked?{change:change.valueAsNumber,gap:gap.valueAsNumber,minFrames:frames.valueAsNumber,overlap:overlap.valueAsNumber}:null;
+  }
+  function changedFromSaved(){
+    const value=config();
+    return value?.change!==saved?.change||value?.gap!==saved?.gap||
+      !!value&&(value.minFrames!==(saved?.minFrames??2)||value.overlap!==(saved?.overlap??25));
+  }
+  function saveDraft(){
+    if(valid())window.GUVDrafts?.setEvent(changedFromSaved()?config():undefined);
+  }
+  const eventParams=["events","eventChange","eventGap","eventFrames","eventOverlap"];
+  if(window.GUVDrafts&&valid()&&eventParams.some(key=>request.has(key))){
+    saveDraft();
+    const clean=new URL(location.href);
+    for(const key of eventParams)clean.searchParams.delete(key);
+    try{history.replaceState(history.state,"",clean.href);}catch{/* Offline file URL may be immutable. */}
   }
   function projectURL(url){
     const target=new URL(url,location.href);
@@ -67,7 +84,8 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
       button.setAttribute("aria-pressed",String(state.id===side.id));
     }
     $("event-contact").textContent=active.b?"间距 "+active.small.toFixed(2)+" 至 "+active.large.toFixed(2)+" "+state.field.spatialUnit+
-      " · 变化重合 "+active.overlap.toFixed(0)+"%":"";
+      (active.overlap==null?" · 重合无法判定，每球至少需要两个沿变化方向的帧间变化":
+        " · 变化重合 "+active.overlap.toFixed(0)+"%"):"";
   }
   function update(pending){
     paused=pending;
@@ -90,10 +108,13 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
     const key=[change.value,gap.value,frames.value,overlap.value,filter.value].join(":");
     if(view!==previousView||key!==signature){
       const events=eventsFor(state.field,view);
-      const pairs=events.filter(e=>e.b).length;
+      const pairs=events.filter(e=>e.b&&e.overlap!=null).length;
+      const uncertain=events.filter(e=>e.b&&e.overlap==null).length;
       const growing=events.filter(e=>e.kind==="变大").length;
-      summary.textContent="本视野 · 变大 "+growing+" · 变小 "+(events.length-pairs-growing)+" · 协同候选 "+pairs;
-      records=events.filter(e=>filter.value==="all"||filter.value==="pairs"&&e.b||filter.value===e.kind);
+      summary.textContent="本视野 · 变大 "+growing+" · 变小 "+(events.length-pairs-uncertain-growing)+
+        " · 协同候选 "+pairs+(uncertain?" · 邻近变化待核 "+uncertain:"");
+      records=events.filter(e=>filter.value==="all"||filter.value==="pairs"&&e.b&&e.overlap!=null||
+        filter.value==="pending"&&e.b&&e.overlap==null||filter.value===e.kind);
       choice.replaceChildren(new Option(records.length?"选择事件（"+records.length+"）":"没有符合条件的事件","-1"),
         ...records.map((e,i)=>new Option(caption(e),String(i))));
       choice.disabled=!records.length;
@@ -112,6 +133,7 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
     jump(record.start,record.end,record[side].id);
   }
   function settingsChanged(){
+    saveDraft();
     update(paused);
     changed();
     paint();
@@ -179,11 +201,7 @@ window.GUVEventReview=function(study,model,state,{jump,changed,paint}){
   return {update,config,valid,projectURL,focus,draw,
     highlighted:(id,t)=>active&&(active.a.id===id||active.b?.id===id)&&
       state.field.frames[t].sourceFrame>=active.start&&state.field.frames[t].sourceFrame<=active.end,
-    get dirty(){
-      const value=config();
-      return value?.change!==saved?.change||value?.gap!==saved?.gap||
-        !!value&&(value.minFrames!==(saved?.minFrames??2)||value.overlap!==(saved?.overlap??25));
-    },
+    get dirty(){return changedFromSaved();},
     lock(value){
       busy=value;
       for(const el of [toggle,change,gap,frames,overlap])el.disabled=value;

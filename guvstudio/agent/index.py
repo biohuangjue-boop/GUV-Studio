@@ -77,6 +77,7 @@ def _build(file, fields, level):
                 spans=spans,
                 summary=dict(
                     detected=len(observations),
+                    suspected_contact_regions=len(frame.get("contactRegions") or []),
                     uncertain=sum(o[8] == "身份待定" for o in observations),
                     clear_in_range=sum(
                         clear_in_range(o, fields[i]["size_range"], level) for o in observations
@@ -102,7 +103,7 @@ def _key(stat, fields, level):
     # Windows can report creation time for path.stat().st_ctime and change time for fstat().
     created = getattr(stat, "st_birthtime_ns", stat.st_ctime_ns)
     return [
-        1,
+        2,  # now includes unresolved contact region counts
         stat.st_size,
         stat.st_mtime_ns,
         created,

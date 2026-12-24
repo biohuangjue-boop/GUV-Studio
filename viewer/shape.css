@@ -1,0 +1,46 @@
+body.morph-page{background:#f2f6f6;color:#153b3b;margin:0;padding:18px;}
+.morph-page main,.morph-dialog{max-width:1160px;margin:auto}
+dialog.morph-dialog{width:min(1110px,95vw);max-height:92vh;border:0;padding:0;border-radius:14px;box-shadow:0 20px 68px #08282b38;color:#183c3a;overflow:auto}
+.morph-dialog::backdrop{background:#132d36a1}
+.morph{--ink:#123f41;--accent:#006e66;--rule:#d5e4e3;--wash:#eff7f6;line-height:1.55;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;background:white;padding:19px 24px;border-radius:14px;box-shadow:0 3px 20px #173d360c}
+.morph *{box-sizing:border-box}
+.morph :is(h1,h2,p){margin:0;color:var(--ink)}
+.morph h1{font-size:23px;letter-spacing:.02em}
+.morph h2{font-size:17px}
+.morph :is(header,nav,.m-tools,.m-line,.m-top){display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;position:static;box-shadow:none;background:transparent;border:none;padding:0}
+.morph .m-top{justify-content:space-between;gap:6px}
+.morph :is(label,button,input,select,a){font:inherit;color:var(--ink);margin:0}
+.morph :is(button,select,input,a){border:1px solid #c9d9d8;background:#fff;min-height:33px;border-radius:7px;padding:4px 10px;max-width:100%;text-decoration:none}
+.morph :is(button,a,select){cursor:pointer}
+.morph button:hover,.morph a:hover{background:#e2f3f1;color:#075d5b}
+.morph nav{margin:12px 0 14px;gap:6px;border-bottom:1px solid var(--rule)}
+.morph nav button{border:none;border-radius:0;border-bottom:3px solid transparent;padding:8px 12px;background:none;color:#486265}
+.morph nav [aria-pressed=true]{border-color:var(--accent);font-weight:700;color:var(--accent)}
+.morph .m-tools{margin-bottom:12px}
+.morph .m-tools label{display:flex;align-items:center;gap:6px}
+.morph .m-nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:9px;margin:12px 0}
+.morph .m-nums div{padding:9px 15px;border-radius:9px;background:var(--wash);color:#456363;font-size:13px}
+.morph .m-nums strong{display:block;font-size:21px;color:var(--ink);line-height:1.4;font-variant-numeric:tabular-nums}
+.morph .m-nums div:first-child{background:#065e59;color:#d9efea}
+.morph .m-nums div:first-child strong{color:white}
+.morph .m-warn{background:#fff4df;color:#80531c;padding:7px 12px;margin:9px 0;border-radius:6px}
+.morph .m-note,.morph small{color:#4b6669;font-size:13px}
+.morph .m-note{margin:8px 0}
+.morph .m-scroll{overflow:auto;max-height:285px;margin:9px 0 12px;border:1px solid var(--rule);border-radius:8px}
+.morph table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;background:white}
+.morph :is(th,td){padding:6px 12px;font-size:13px;text-align:right;border-bottom:1px solid #e6eded;color:var(--ink);line-height:1.5}
+.morph tr>:first-child{text-align:left}
+.morph th{position:sticky;top:0;background:#eff5f4;z-index:1}
+.morph tr.active td,.morph tbody tr:hover td{background:#e2f6f2}
+.morph [data-frame],.morph [data-track]{cursor:pointer}
+.morph svg{width:100%;height:auto;display:block;max-height:232px;margin:2px 0}
+.morph svg text{font-size:13px;fill:#4e676a}
+.morph .m-slider{display:flex;align-items:center;gap:12px}
+.morph .m-slider input{flex:1;min-width:40px;accent-color:var(--accent)}
+.morph .m-slider button{font-size:13px}
+.morph .m-dot{display:inline-block;width:9px;height:9px;border-radius:10px;margin:0 5px 0 8px}
+.morph details{border-top:1px solid var(--rule);padding:10px 0 0;margin-top:10px}
+.morph summary{font-weight:600;cursor:pointer}
+.morph .m-group input{width:min(200px,28vw)}
+.morph code{font-size:12px}
+@media(max-width:640px){body.morph-page{padding:0}.morph{padding:12px}.morph header{gap:5px}.morph nav button{padding:6px 8px}.morph h1{font-size:19px}.morph svg{min-height:125px}.morph .m-slider{gap:5px}.morph .m-nums{grid-template-columns:1fr 1fr}}

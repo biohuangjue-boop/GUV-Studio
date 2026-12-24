@@ -42,6 +42,7 @@ def batch(spec):
                 cohort=payload.get("cohort"),
                 relink=payload.get("relink"),
                 top_n=payload.get("topN"),
+                quality=payload.get("quality"),
             )
         elif task == "simple_apply":
             from guvstudio.review.apply import apply

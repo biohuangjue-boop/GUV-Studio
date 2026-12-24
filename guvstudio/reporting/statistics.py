@@ -11,6 +11,7 @@ from statistics import median
 import numpy as np
 
 from guvstudio.measurement import region_signal
+from guvstudio.reporting import fluorescence as fluor
 from guvstudio.reporting import size_events
 from guvstudio.reporting.confirmed_stats import (
     _canonical,
@@ -21,6 +22,7 @@ from guvstudio.reporting.confirmed_stats import (
     _signal,
     _yn,
 )
+from guvstudio.selection import quality as quality_rules
 from guvstudio.selection.best_tracks import (
     AUDIT_HEADERS,
     AUDIT_NAME,
@@ -92,7 +94,7 @@ HEADERS = {
         "身份明确",
         "稳定",
         "主通道",
-        "主通道原始均值",
+        "主通道" + fluor.CORE_RAW,
         "强度单位",
         "尺寸测量口径",
         "独立闭合轮廓实测直径",
@@ -117,15 +119,10 @@ HEADERS = {
         "稳定",
         "通道编号",
         "通道名",
-        "原始均值",
-        "中位数",
-        "背景P20",
-        "扣背景均值",
-        "达到编码上限(%)",
-        "ROI像素数",
-        "定量状态",
+        *fluor.CORE_HEADERS,
+        *fluor.CORE_STATUS,
         "强度单位",
-        "固定核心ROI半径",
+        "固定核心半径",
         "尺寸单位",
     ],
     "sizes": [
@@ -238,6 +235,7 @@ def validate_rescreen_inclusions(study, mapping, check):
                 saved_clarity(study),
                 saved_stability(study),
                 included=new,
+                quality=options.get("quality"),
             )
     return requested
 
@@ -265,6 +263,7 @@ def validate_rescreen_exclusions(study, mapping, check):
                 saved_clarity(study),
                 saved_stability(study),
                 new,
+                quality=options.get("quality"),
             )
     return requested
 
@@ -283,6 +282,7 @@ def _write_field(
     prior_excluded=(),
     included=frozenset(),
     prior_included=(),
+    quality=None,
 ):
     # With no output writers, reuse the exact membership rules for a draft's
     # new removals, stopping as soon as every requested ID has been observed.
@@ -327,6 +327,7 @@ def _write_field(
         ranking = rank(
             field,
             top_n=top_n,
+            quality=quality,
             clear_only=clear_only,
             clear_strictness=clear_strictness,
             size_range=size_range,
@@ -376,7 +377,11 @@ def _write_field(
     primary = field["primary"]
     label = next(ch["name"] for ch in channels if ch["id"] == primary)
     reason_names = {**REASONS, **(field.get("shapeQuality") or {}).get("reasons", {})}
-    cohort = ("清晰单球" if clear_only else "全部候选") + ("及手动加入" if included else "")
+    cohort = "清晰单球" if clear_only else "全部候选"
+    if clear_only and stability == "trajectory":
+        cohort = "清晰单球与同号支持实测"
+    if included:
+        cohort += "及手动加入"
     clarity_label = CLARITY[clear_strictness] if clear_only else "关闭"
     use_circle = field.get("circleSize") is True
     size_method = "最佳拟合圆" if use_circle else "实测闭合轮廓"
@@ -415,15 +420,47 @@ def _write_field(
             stability_reason = "off" if screening is None else reasons_by_frame[t][i]
             if screening is None and unowned_recovery(meta[t]["objects"][i], o.provisional):
                 stability_reason = "provisional"
-            deferred = stability_reason not in ("off", "stable", "single_frame")
+            supported = stability_reason == "track_support"
+            deferred = stability_reason not in ("off", "stable", "single_frame", "track_support")
             manual = o.id in included
             in_scope = in_size if members is None else o.id in members
             automatic = (
                 in_scope
                 and not (field.get("anchorFrame") and o.provisional)
                 and not deferred
-                and (i in kept[t] if kept is not None else (not clear_only or o.clear))
+                and (i in kept[t] if kept is not None else (not clear_only or o.clear or supported))
             )
+            if not validating and "selected" in writers:
+                key = field["key"]
+                masked = observation_key(meta[t], i) in writers["masks"].get(key, ())
+                if (
+                    t == (reference_frame or next(iter(meta)))
+                    and not o.provisional
+                    and not masked
+                    and o.id not in excluded
+                    and (manual or (in_size and (not clear_only or o.clear)))
+                ):
+                    writers["locked"].setdefault(key, set()).add(o.id)
+                why = (
+                    "手动移除"
+                    if o.id in excluded
+                    else "排除本帧"
+                    if masked
+                    else "身份待定"
+                    if o.provisional
+                    else "手动加入"
+                    if manual
+                    else "尺寸"
+                    if not in_size and members is None
+                    else "形态"
+                    if clear_only and not o.clear and not supported
+                    else "连续性"
+                    if deferred
+                    else "优选或入组范围"
+                    if not automatic
+                    else "入选"
+                )
+                writers["reasons"].setdefault(key, {}).setdefault(t, []).append(why)
             if automatic and o.id in new_included:
                 raise ValueError(f"{o.id} 已有自动入选观测，无需手动加入。")
             if (
@@ -437,7 +474,7 @@ def _write_field(
                 continue
             if o.id not in excluded:
                 counts["inScope"] += 1
-            if not manual and clear_only and not o.clear:
+            if not manual and clear_only and not o.clear and not supported:
                 counts["shapeExcluded"] += 1
             if not (automatic or manual):
                 continue
@@ -456,9 +493,13 @@ def _write_field(
                 counts["manuallyIncluded"] += 1
                 if not automatic:
                     counts["addedObservations"] += 1
+            if "selected" in writers:
+                writers["selected"].setdefault(field["key"], {}).setdefault(t, set()).add(i)
             certain = not o.provisional
             stable = (
-                (stability_reason == "stable") if screening is not None else (certain and o.id in neighbors)
+                stability_reason in ("stable", "track_support")
+                if screening is not None
+                else (certain and o.id in neighbors)
             )
             if use_circle:
                 row = meta[t]["objects"][i]
@@ -489,6 +530,7 @@ def _write_field(
             reason = "、".join(reason_names.get(k, k) for k in o.quality.get("reasons", []))
             stable_text = _yn(stable) if assessable else ""
             main = None
+            main_regions = []
             for ch in channels:
                 values = _signal(o, ch["id"])
                 if ch["id"] == primary:
@@ -499,10 +541,10 @@ def _write_field(
                     else []
                 )
                 if regions:
-                    core = o.signals.get(str(ch["id"]))
+                    if ch["id"] == primary:
+                        main_regions = [regions[j] for j in fluor.ZONE_OFFSETS]
                     regions = [
                         *regions,
-                        core[2] if core and len(core) > 2 else None,
                         region_signal.paired_difference(regions),
                         *widths,
                     ]
@@ -521,6 +563,12 @@ def _write_field(
                         *regions,
                     ]
                 )
+            # This index must be written from the exact branch that emits the
+            # official observation. Never re-rank or infer the roster later.
+            if (roster := writers.get("roster")) is not None:
+                if meta[t]["objects"][i][0] != o.id:
+                    raise ValueError("正式观测与原始编号不一致，请检查项目。")
+                roster.setdefault(field["key"], {}).setdefault(t, []).append(i)
             writers["observations"].writerow(
                 [
                     *row_base,
@@ -545,6 +593,7 @@ def _write_field(
                     clarity_label,
                     STABILITY_LABELS[stability],
                     STABILITY_REASONS[stability_reason],
+                    *main_regions,
                 ]
             )
         if validating:
@@ -681,7 +730,7 @@ def _write_field(
 FRAME_COUNTS = "当帧清晰与轨迹入选.csv"
 
 
-def _frame_counts(stage, fields, strictness, check):
+def _frame_counts(stage, fields, strictness, check, roster=None):
     with (stage / FILES["counts"]).open(encoding="utf-8-sig", newline="") as handle:
         selected = {
             (row["视野编号"], int(row["原始帧"])): int(row["入选数"]) for row in csv.DictReader(handle)
@@ -700,6 +749,8 @@ def _frame_counts(stage, fields, strictness, check):
         )
         for field in fields:
             low, high = field["smartSizeRange"]
+            by_frame = roster.get(field["key"], {}) if roster is not None else None
+            frozen = {}
             for frame in field["frames"]:
                 check()
                 t = frame["sourceFrame"]
@@ -715,6 +766,14 @@ def _frame_counts(stage, fields, strictness, check):
                     )
                     if in_range and assess_shape(obj[24], strictness)["keep"]:
                         clear += 1
+                if by_frame is not None:
+                    indices = by_frame.get(t, [])
+                    if len(indices) != selected.get(key, 0):
+                        raise ValueError("正式统计与入选观测行数不一致，请检查项目。")
+                    # [original frame, number observed, number clear, positions
+                    # of selected objects]. Null excludes the entire frame.
+                    if key in selected:
+                        frozen[t] = [t, len(frame["objects"]), clear, indices]
                 writer.writerow(
                     [
                         field["key"],
@@ -729,6 +788,8 @@ def _frame_counts(stage, fields, strictness, check):
                         CLARITY[strictness],
                     ]
                 )
+            if roster is not None:
+                roster[field["key"]] = frozen
 
 
 def _write_index(
@@ -743,8 +804,14 @@ def _write_index(
     counts=None,
     regions=None,
     references=(),
+    has_sheet=False,
+    quality=None,
+    has_acquisition=False,
+    overview="",
 ):
     name = f"清晰单球（{CLARITY[clear_strictness]}）" if clear_only else "全部候选"
+    if clear_only and stability == "trajectory":
+        name += "与同号支持实测"
     picture = "".join(f'<a href="{p}"><img src="{p}" alt="逐帧数量和尺寸分布"></a>' for p in figures)
     rows = []
     for r in reports:
@@ -785,7 +852,10 @@ def _write_index(
         ]
         rows.append("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in cells) + "</tr>")
     link = lambda path, title: f'<a href="{path}">{title}</a>'
+    sheet_link = f"<strong>{link('../数据简表.html', '自定义简表 · 选择指标')}</strong>" if has_sheet else ""
     tables = "".join("<li>" + link(n, n.removesuffix(".csv")) + "</li>" for n in FILES.values())
+    if has_acquisition:
+        tables += "<li>" + link("../results/成像参数.csv", "成像参数（所有原始帧与定量通道）") + "</li>"
     tables += "<li>" + link(FRAME_COUNTS, "当帧清晰单球与入选轨迹对照") + "</li>"
     if top_n is not None:
         tables += "<li>" + link(AUDIT_NAME, "固定数量选球排名与证据") + "</li>"
@@ -796,9 +866,10 @@ def _write_index(
         reference_section = f"<section><h2>入选组 · g1-1 格式 CSV</h2><nav>{links}</nav><p>Area 和 Diameter 描述固定圆形取样区。GUV 的实测尺寸见「入选逐球观测」。不能完整取样的通道留空。</p></section>"
     event_section = ""
     if events:
-        paired = sum(n for k, n in counts.items() if k not in ("变大", "变小"))
+        pending = sum(n for k, n in counts.items() if k.endswith("（待核）"))
+        paired = sum(n for k, n in counts.items() if k not in ("变大", "变小")) - pending
         event_section = f"""<section><h2>Event · 大小变化</h2>
-<p>变大 {counts.get("变大", 0)} 次　变小 {counts.get("变小", 0)} 次　邻球协同候选 {paired} 次</p>
+<p>变大 {counts.get("变大", 0)} 次　变小 {counts.get("变小", 0)} 次　邻球协同候选 {paired} 次　单间隔等证据不足待核 {pending} 次</p>
 <nav>{link(size_events.FILE, "下载事件 CSV")}{link("../单球原图与轨迹.html#event-panel", "对照事件原图")}</nav>
 <details><summary>判定规则</summary><p>直径变化 ≥ {events["change"]}%，邻近间距 ≤ 较小球直径的 {events["gap"]}%，至少连续 {events["minFrames"]} 帧，协同变化重合 ≥ {events["overlap"]}%。{size_events.RULE}</p></details></section>"""
     membership_note = (
@@ -806,8 +877,7 @@ def _write_index(
         if top_n is None
         else "每视野固定最多指定数量的编号，缺测及不符合证据要求的帧留空。相邻两个原始帧均纳入该编号时计为稳定。"
         "关闭“仅清晰单球”后允许有边缘证据的非圆轮廓，仍排除重叠、身份待定、弱边缘和瞬时折返疑点。"
-        "轨迹至少在一半采集帧合格，且至少有一对相邻原始帧合格。单帧视野无法评估连续性。"
-        "综合分按追踪连续性60%和边界证据40%计算。它用于同视野候选排序，不能解释为身份正确的概率。"
+        "单帧视野无法评估连续性。综合分用于同视野候选排序，不能解释为身份正确的概率。"
     )
     if stability != "off":
         membership_note = (
@@ -820,7 +890,8 @@ def _write_index(
         if top_n is None
         else "<details><summary>固定编号的评分与折返检查</summary>"
         "<p>追踪连续性评分包括合格帧覆盖率（50%）、相邻原始帧对占比（30%）和最长连续段占比（20%）。"
-        "边界评分包括平均边缘覆盖率（60%）、边缘未中断的比例（用一减最长缺口比例计算，20%）和正式尺寸实测比例（20%）。"
+        "边缘由平均边缘覆盖率（75%）和一减平均最大缺口比例（25%）组成。"
+        f"{quality_rules.describe(quality)}"
         "荧光强度及其变化不参与评分。</p><p>" + escape(METHOD["motion"]) + "</p></details>"
     )
     (stage / "index.html").write_text(
@@ -832,8 +903,9 @@ border:1px solid #d6e1dc;border-radius:8px;margin-top:14px;overflow:auto}}nav,ul
 img{{max-width:100%;height:auto;display:block}}table{{border-collapse:collapse;font-size:14px}}th,td{{text-align:left;border-bottom:1px solid #d8e3df;padding:5px 9px}}a{{color:#07685d}}</style>
 <main><h1>GUV 正式统计</h1><p>{name} · 按视野和原始帧分别统计</p>
 <nav>{link("../单球原图与轨迹.html", "返回复核")}{link("../单球原图与轨迹.html#review-expert", "高级设置")}</nav>
+{overview}
 <section style="border-left:5px solid #087a69"><h2 title="按视野、帧和通道汇总入选数、直径、截面积与荧光。均值和样本标准差仅使用有效实测值。">入选组汇总 ⓘ</h2>
-<nav><strong>{link("入选组趋势.html", "查看入选组趋势")}</strong><strong>{link("入选组逐帧汇总.csv", "下载逐帧汇总 CSV")}</strong></nav>
+<nav>{sheet_link}<strong>{link("入选组趋势.html", "查看入选组趋势")}</strong><strong>{link("入选组逐帧汇总.csv", "下载逐帧汇总 CSV")}</strong></nav>
 </section>
 {event_section}<section>{picture}</section><section><h2>明细与设置</h2><ul>{tables}</ul></section>{reference_section}
 <section><h2>各视野统计与参数</h2><table><tr><th>视野编号</th><th>来源</th><th>视野</th><th>入组方式</th><th>检测直径范围</th><th>尺寸测量</th><th>追踪匹配</th><th>帧数</th>
@@ -842,7 +914,7 @@ img{{max-width:100%;height:auto;display:block}}table{{border-collapse:collapse;f
 <p>自动筛选规则如下。{membership_note}一颗对象可在多帧各计一次。</p>{ranking_note}
 <p>固定对照帧仅在该帧按大小和形态选定编号，其他帧即使尺寸变化仍跟随入组编号。启用清晰筛选时，每帧均须通过形态判定。各视野采用的原始对照帧见上表，未单独指定的视野默认使用首个实际帧。</p>
 <p>确认副本保留首次确认时的复核意见和收藏。若之后补充了记录，可从桌面重新生成分享 ZIP，带上最新意见与收藏。</p>
-<p>尺寸图按各视野所选口径显示直径中位数和四分位区间。最佳拟合圆并跟随定位边界时，使用原图支持的圆直径和圆面积。逐球表另列独立闭合轮廓的实测值。所选尺寸证据不足时直径和面积留空，保留该次观测计数。下方柱子给出尺寸实测数量。荧光表保留各通道单位、饱和及缺测状态。未标分区的荧光列为固定核心。{escape(regions["description"]) + " 膜区减内部按同球同帧同通道的原始均值配对相减，任一区无效时不计算差值。" if regions else "本项目未保存分区读数。"}</p></details>
+<p>尺寸图按各视野所选口径显示直径中位数和四分位区间。最佳拟合圆并跟随定位边界时，使用原图支持的圆直径和圆面积。逐球表另列独立闭合轮廓的实测值。所选尺寸证据不足时直径和面积留空，保留该次观测计数。下方柱子给出尺寸实测数量。荧光表保留各通道单位、饱和及缺测状态。固定核心平均荧光只取随球心移动、半径由首次观测确定的中心圆。{escape(regions["description"]) + " 膜区减内部平均荧光差（原始）取同球同帧同通道的膜区原始值减去内部原始值，任一区无效时留空。旧项目未测的全轮廓内平均荧光留空。" if regions else "本项目未保存分区读数。"}</p></details>
 </section></main></html>""",
         "utf8",
     )
@@ -858,6 +930,7 @@ def write_results(
     cancel=lambda: None,
     prior_exclusions=None,
     prior_inclusions=None,
+    sheet_roster=None,
 ):
     """Write the current smart run's automatic report to a new, atomic directory."""
     if type(clear_only) is not bool:
@@ -911,6 +984,10 @@ def write_results(
     with staged_directory(final, check) as stage:
         with ExitStack() as stack:
             writers = {
+                "roster": sheet_roster,
+                "selected": {},
+                "locked": {},
+                "reasons": {},
                 "masks": {k: set(v) for k, v in masks.items()},
                 "has_regions": any(f.get("regionFluorescence") for f in fields),
             }
@@ -927,13 +1004,14 @@ def write_results(
                     extra.extend(["清晰筛选档位", "稳定性筛选档位"])
                 if key == "observations":
                     extra.append("稳定筛选依据")
+                    if writers["has_regions"]:
+                        extra.extend("主通道" + region_signal.HEADERS[j] for j in fluor.ZONE_OFFSETS)
                 if key == "counts":
                     extra.extend(["稳定暂缓数", "其他未入选数"])
                 if key == "signals" and writers["has_regions"]:
                     extra.extend(
                         [
                             *region_signal.HEADERS,
-                            "分区背景P20",
                             region_signal.DELTA,
                             *region_signal.WIDTH_HEADERS,
                         ]
@@ -962,6 +1040,7 @@ def write_results(
                     prior_exclusions.get(key, ()),
                     set(included.get(key, ())),
                     prior_inclusions.get(key, ()),
+                    quality=options.get("quality"),
                 )
                 reports.append(r)
                 plots.append(points)
@@ -969,7 +1048,13 @@ def write_results(
 
         progress(total, total, "汇总入选组的逐帧尺寸和荧光")
         write_group(stage, check, fields)
-        _frame_counts(stage, fields, clear_strictness, check)
+        _frame_counts(stage, fields, clear_strictness, check, sheet_roster)
+        if sheet_roster is not None:
+            # An anchor may remove early frames from the report but never from
+            # the saved acquisition. Preserve alignment on the original timeline.
+            for field in study["fields"]:
+                frames = sheet_roster[field["key"]]
+                sheet_roster[field["key"]] = [frames.get(fr["sourceFrame"]) for fr in field["frames"]]
         from guvstudio.reporting.reference_export import selected_references
 
         references = selected_references(project_root, stage, FILES["observations"], fields, check)
@@ -980,7 +1065,7 @@ def write_results(
             event_counts = size_events.write_events(stage, fields, events, check)
         progress(total, total, "生成逐帧数量与尺寸分布图")
         label = "固定编号入选" if top_n is not None else ("清晰单球" if clear_only else "入选候选")
-        if included:
+        if included or (stability == "trajectory" and clear_only):
             label = "最终入选"
         chart_reports = []
         for r in reports:
@@ -1000,6 +1085,28 @@ def write_results(
                 title += f" · 稳定性{STABILITY_LABELS[stability]}"
             chart_reports.append(dict(r, label=title, stabilityCounts=stability != "off"))
         figures = _figures(stage, chart_reports, plots, check, selection_label=label)
+        from guvstudio.reporting.longitudinal import write_changes
+        from guvstudio.reporting.shape_report import write_shapes
+
+        shape_mode = options.get("shapeMode", "basic")
+        if shape_mode not in ("off", "basic", "cluster"):
+            raise ValueError("形状分析选项无效")
+        shape_section = ""
+        if shape_mode != "off":
+            progress(total, total, "汇总入选轮廓")
+            write_shapes(stage, fields, check, writers["selected"])
+        if shape_mode == "cluster":
+            from guvstudio.reporting.shape_analysis import VERSION, analyze
+
+            shape_section = analyze(stage, fields, writers["selected"], check, progress, acquisition=study["fields"])
+        progress(total, total, "汇总同号配对与采集条件")
+        overview = shape_section + write_changes(stage, fields, writers, cohort, check, options)
+        if any(f.get("brightfield") is not None and f.get("brightfield") == f.get("primary") for f in fields):
+            overview = (
+                "<p><strong>仅明场的视野</strong>　强度列记录明场灰度，反映透射图像的明暗。"
+                "为兼容旧表保留通用列名，请勿将这些数值当作染料荧光或与荧光混合比较。</p>"
+                + overview
+            )
         _write_index(
             stage,
             reports,
@@ -1012,12 +1119,20 @@ def write_results(
             event_counts,
             fields[0].get("regionFluorescence"),
             references,
+            overview=overview,
+            has_sheet=sheet_roster is not None,
+            has_acquisition=(final.parent / "results" / "成像参数.csv").is_file()
+            and final.parent == Path(project_root).resolve(),
+            quality=options.get("quality"),
         )
         with (stage / "统计设置.json").open("x", encoding="utf8") as handle:
             json.dump(
                 dict(
                     version=3,
                     observationCountVersion=1,
+                    morphologyVersion=1,
+                    shapeMode=shape_mode,
+                    **(dict(clusterVersion=VERSION) if shape_mode == "cluster" else {}),
                     groupSummaryVersion=2 if writers["has_regions"] else 1,
                     study=study.get("study"),
                     stage=options.get("stage"),
@@ -1043,7 +1158,14 @@ def write_results(
                     fields=reports,
                     figures=figures,
                     selectedReferenceCsv=references,
-                    **({"trackRanking": METHOD} if top_n is not None else {}),
+                    **(
+                        {
+                            "trackRanking": quality_rules.method(METHOD, options.get("quality")),
+                            "quality": quality_rules.normalize(options.get("quality")),
+                        }
+                        if top_n is not None
+                        else {}
+                    ),
                     counts=(
                         "先按统计时间窗内的同号实测判断稳定段。逐帧按当帧大小，固定对照群仅在对照帧定大小与成员。启用时稳定暂缓与其他未入选分别计数。"
                         if stability != "off"
@@ -1060,7 +1182,7 @@ def write_results(
                         else "本帧入选且身份明确，至少一侧相邻原始帧同号、身份亦明确，邻帧适用相同形态条件、允许大小变化。"
                     ),
                     regionFluorescence=fields[0].get("regionFluorescence"),
-                    signals="母项目首次观测固定核心。按原强度单位输出，饱和或无法量化时为空。",
+                    signals="固定核心平均荧光取母项目首次观测确定的中心圆。分区取各自掩膜内的像素均值。扣背景值为原始值减同帧同通道的外部背景P20。饱和、缺测或未保存时留空。",
                 ),
                 handle,
                 ensure_ascii=False,

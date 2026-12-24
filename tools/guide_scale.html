@@ -1,0 +1,17 @@
+<div class="conversion">
+ <h3>只有图上标尺？试算每像素长度</h3>
+ <div class="conversion-layout">
+ <svg viewBox="0 0 170 112" role="img" aria-label="示例，原图标尺 10 微米跨 25 像素">
+ <rect width="170" height="112" rx="9" fill="#163a44"/>
+ <g fill="none" stroke="#79d8be" stroke-width="2"><circle cx="55" cy="42" r="30"/><circle cx="100" cy="26" r="13"/><circle cx="119" cy="61" r="20"/></g>
+ <path d="M14 85h48M14 81v8M62 81v8" stroke="white" stroke-width="2"/>
+ <g fill="white" font-size="11"><text x="20" y="102">25 px</text><text x="70" y="90">10 µm</text></g></svg>
+ <div class="calc-fields">
+ <label>标尺长度（µm）<input type="number" id="known-um" min="0" step="any" placeholder="10"></label>
+ <label>标尺像素（px）<input type="number" id="scale-pixels" min="0" step="any" placeholder="25"></label>
+ <label>球直径（px）<input type="number" id="object-pixels" min="0" step="any" placeholder="50"></label>
+ <button type="button" id="scale-example">填入示例</button>
+ <output id="scale-answer" aria-live="polite"></output>
+ </div></div>
+ <small>像素大小 = 标尺长度 ÷ 标尺像素数。试算不会改动项目。</small>
+</div>

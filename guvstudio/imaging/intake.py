@@ -1,12 +1,31 @@
 """Inspect files and build input records for desktop and agent workflows."""
 
 import hashlib
+import re
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 from guvstudio.core import models
+from guvstudio.imaging import brightfield
 from guvstudio.imaging import sources as source_io
-from guvstudio.imaging.media import IMAGE_EXTENSIONS, file_revision, is_single_picture, natural_path
+from guvstudio.imaging.media import (
+    IMAGE_EXTENSIONS,
+    ImageSeries,
+    file_revision,
+    is_single_picture,
+    natural_path,
+)
+
+UNKNOWN_ORDER = "未识别帧号，按文件名排序"
+
+
+def source_display_name(path, files=()):
+    """Disambiguate different acquisitions imported from the same directory."""
+    if not files:
+        return Path(path).name
+    first = Path(files[0]).name
+    return first if len(files) == 1 else f"{Path(path).name} · {first}"
 
 
 def guess(data):
@@ -20,7 +39,8 @@ def guess(data):
         ),
         None,
     )
-    return primary, membrane
+    bf = brightfield.identify(data)
+    return brightfield.primary_for(data.channels, primary, bf, membrane), None if membrane == bf else membrane
 
 
 @dataclass(frozen=True)
@@ -37,20 +57,35 @@ class SourceInfo:
     signal_unit: str
     frame_counts: dict
     revision: bytes
+    calibration_note: str = ""
+    sequence_note: str = ""
 
     @property
     def name(self):
-        return f"图片序列 · {self.path.name}" if self.kind == "图片序列" else self.path.name
+        return source_display_name(self.path, self.files)
+
+    @property
+    def needs_order_confirmation(self):
+        return self.sequence_note == UNKNOWN_ORDER
 
     def count(self, source):
         return self.frame_counts.get((source.z, source_io.tracking_channel(source)), 0)
 
     def detail(self, source):
-        unit = f"{source.pixel_um:.5g} µm/px" if source.pixel_um else "尺寸单位 px"
-        return f"{self.kind} · {len(self.scenes)} 个视野 · {len(self.channels)} 个通道 · {unit}"
+        if len(self.files) > 1:
+            order = f"{self.files[0].name} → {self.files[-1].name}"
+            return f"{order} · {self.sequence_note}" if self.sequence_note else order
+        if self.sequence_note:
+            return self.sequence_note
+        return f"{self.kind} · {len(self.scenes)} 个视野 · {len(self.channels)} 个通道"
 
     def tooltip(self, source):
-        order = f"\n{self.files[0].name} → {self.files[-1].name}" if len(self.files) > 1 else ""
+        order = ""
+        if len(self.files) > 1:
+            lines = [f"{n} · {p.name}" for n, p in enumerate(self.files[:8], 1)]
+            if len(self.files) > 8:
+                lines.append(f"… {len(self.files)} · {self.files[-1].name}")
+            order = "\n" + "\n".join(lines)
         return f"{self.path}{order}\nZ 层 {source.z} · 强度单位 {self.signal_unit}"
 
 
@@ -65,13 +100,24 @@ def source_revision(path, files, stopped):
     return stamp.digest()
 
 
-def inspect_source(path, frames, stopped=lambda: False):
+def inspect_source(path, frames, stopped=lambda: False, sequence_note=""):
     if not path.exists():
         raise ValueError("路径不存在")
     key = str(path) if not frames else "series-" + hashlib.sha256("\0".join(frames).encode()).hexdigest()
     data = source_io.dataset(str(path), frames)
+    files = tuple(getattr(data, "files", ()))
+    revision = source_revision(path, files, stopped)
+    if isinstance(data, ImageSeries):
+        # ReaderCache intentionally avoids re-statting an entire series per frame.
+        # Reimport still needs to detect changes after the first member.
+        if getattr(data, "intake_revision", revision) != revision:
+            data.refresh_metadata()
+        data.intake_revision = revision
     primary, membrane = guess(data)
-    source = models.Source(str(path), primary, membrane, data.z[0], data.pixel_um, files=frames or None)
+    source = models.Source(
+        str(path), primary, membrane, data.z[0], data.pixel_um,
+        files=frames or None, brightfield=brightfield.identify(data),
+    )
     scene = data.scenes[0]
     counts = {}
     # A CZI or TIFF stack may contain many Z slices. Scan its plane index once.
@@ -81,7 +127,6 @@ def inspect_source(path, frames, stopped=lambda: False):
                 counts[level, channel] = counts.get((level, channel), 0) + 1
     else:
         counts = {(z, c): len(data.times(scene, z, c)) for z in data.z for c in data.channels}
-    files = tuple(getattr(data, "files", ()))
     return SourceInfo(
         key,
         source,
@@ -94,54 +139,120 @@ def inspect_source(path, frames, stopped=lambda: False):
         files,
         source_io.signal_unit(data),
         counts,
-        source_revision(path, files, stopped),
+        revision,
+        getattr(data, "calibration_note", ""),
+        sequence_note,
     )
 
 
+_TIME = re.compile(r"(?:^|[-_. ])(?:time|frame|t)[-_. ]*$")
+_OTHER_AXIS = re.compile(
+    r"(?:^|[-_. ])(?:ch(?:annel)?|c|z|well|pos(?:ition)?|fov|site|scene|project|plate|sample)[-_. ]*$"
+)
+
+
+def _series_groups(paths, explicit):
+    """Within a directory, vary only the time index. Never interleave sites/channels."""
+    families = defaultdict(list)
+    for path in paths:
+        parts = re.split(r"(\d+)", path.name.casefold())
+        numbers = tuple(int(num) for num in parts[1::2])
+        # Non-numbered images retain the traditional name order, with a desktop confirmation.
+        family = tuple(parts[::2]) if numbers and not explicit else ()
+        families[family].append((path, numbers))
+    for family, members in families.items():
+        if not family:
+            note = "" if explicit or len(members) == 1 else UNKNOWN_ORDER
+            yield [p for p, _ in members], note
+            continue
+        varying = [i for i in range(len(family) - 1) if len({nums[i] for _, nums in members}) > 1]
+        marked = [i for i, label in enumerate(family[:-1]) if _TIME.search(label)]
+        axes = [i for i in varying if not _OTHER_AXIS.search(family[i])]
+        time = (marked or axes or [None])[-1]
+        groups = defaultdict(list)
+        for p, nums in members:
+            key = tuple(n for i, n in enumerate(nums) if i != time)
+            groups[key].append((p, nums[time] if time is not None else 0))
+        for group in groups.values():
+            indexes = sorted(n for _, n in group)
+            if len(set(indexes)) < len(group):
+                for p, _ in group:
+                    yield [p], "帧号重复，已按单张载入"
+                continue
+            missing = any(b != a + 1 for a, b in zip(indexes, indexes[1:]))
+            yield [p for p, _ in group], "编号不连续，按现有图片顺序计帧" if missing else ""
+
+
 def inspect_inputs(files, series=None, progress=lambda *a: None, stopped=lambda: False):
-    """Group all single stills in each drop. Other datasets keep their input order."""
-    errors, paths, pictures = [], [], set()
-    incomplete = False
+    """Keep stacks separate and freeze the membership of each independent time series."""
+    errors, paths, pictures = [], {}, defaultdict(list)
+    incomplete = set()
 
     def check():
         if stopped():
             raise models.Cancelled("已取消载入")
 
-    unique = list(dict.fromkeys(Path(path) for path in files))
-    for i, original in enumerate(unique):
+    def add(original, folder=False):
         check()
-        if i % 16 == 0:
-            progress(i, len(unique), "检查文件")
         try:
             path = original.resolve()
+            if path in paths:
+                return
             if not path.exists():
                 raise ValueError("路径不存在")
-            if series or len(unique) > 1 and is_single_picture(path):
-                pictures.add(path)
-            paths.append(path)
+            if path.is_dir():
+                if folder:
+                    return
+                before = len(paths)
+                for child in sorted(path.iterdir(), key=natural_path):
+                    if child.suffix.lower() in IMAGE_EXTENSIONS and child.is_file():
+                        add(child, folder=True)
+                if before == len(paths) and path not in pictures and path not in incomplete:
+                    raise ValueError("没有找到支持的单帧图片")
+                return
+            if is_single_picture(path):
+                if series is not False:
+                    pictures[path.parent].append(path)
+            elif folder:
+                return
+            elif series:
+                raise ValueError("无法作为单张图片加入序列")
+            paths[path] = (path, (), "")
+        except models.Cancelled:
+            raise
         except Exception as exc:
-            incomplete |= bool(series or original.suffix.lower() in IMAGE_EXTENSIONS)
+            if series or original.suffix.lower() in IMAGE_EXTENSIONS:
+                incomplete.add(original.parent.resolve())
             errors.append(f"{original.name} · {exc}")
-    if incomplete and pictures:
-        # Skipping a corrupt frame would silently change the time points of all later frames.
-        errors.append("图片序列未载入，以免跳帧。请修复文件后重新选择整组图片。")
-        paths = [p for p in paths if p not in pictures]
-        pictures.clear()
-    inputs = [(p, ()) for p in paths]
-    if pictures and (series or len(pictures) > 1):
-        frames = tuple(str(p) for p in sorted(pictures, key=natural_path))
-        first = next(path for path in paths if path in pictures)
-        inputs = [
-            (Path(frames[0]).parent, frames) if path == first else (path, ())
-            for path in paths
-            if path == first or path not in pictures
-        ]
+
+    unique = list(dict.fromkeys(Path(path) for path in files))
+    for i, original in enumerate(unique):
+        if i % 16 == 0:
+            progress(i, len(unique), "检查文件")
+        add(original)
+    for parent, siblings in pictures.items():
+        check()
+        if parent in incomplete:
+            # Never skip a broken frame or drop unrelated directories.
+            errors.append(f"{parent.name} · 图片序列未载入，以免跳帧。请修复后重新添加。")
+            for p in siblings:
+                del paths[p]
+            continue
+        for group, note in _series_groups(siblings, series):
+            if len(group) == 1 and not series:
+                paths[group[0]] = (group[0], (), note)
+                continue
+            frames = tuple(str(p) for p in sorted(group, key=natural_path))
+            paths[group[0]] = (parent, frames, note)
+            for p in group[1:]:
+                del paths[p]
+    inputs = list(paths.values())
     records = []
-    for i, (path, frames) in enumerate(inputs):
+    for i, (path, frames, note) in enumerate(inputs):
         check()
         progress(i, len(inputs), "读取数据 · " + path.name)
         try:
-            records.append(inspect_source(path, frames, stopped))
+            records.append(inspect_source(path, frames, stopped, note))
         except models.Cancelled:
             raise
         except Exception as exc:

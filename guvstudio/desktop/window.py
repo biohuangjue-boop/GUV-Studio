@@ -27,7 +27,7 @@ from guvstudio.imaging.media import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
 from guvstudio.pipeline import preview as preview_api
 from guvstudio.pipeline import runner
 from guvstudio.project.share import archive
-from guvstudio.project.templates import ICON
+from guvstudio.project.templates import ICON, VIEWER
 from guvstudio.segmentation import boundary as boundaries
 from guvstudio.segmentation import centers as center_modes
 from guvstudio.segmentation import segment as segmentation_modes
@@ -56,7 +56,10 @@ WEB_ACTIONS = {"trial": "复核页试跑", "full": "复核页全跑", "confirm":
 
 
 class App:
-    def __init__(self, root, paths=()):
+    def __init__(self, root, paths=(), *, desk=None):
+        from guvstudio.desktop.projects_dock import ProjectDock
+
+        first = desk is None
         self.region_widths = Options.region_widths
         self.region_caption = tk.StringVar(root, "膜区设置…")
         self.root = root
@@ -73,28 +76,37 @@ class App:
         self.drop = None
         self.review_server = None
         self.update_window = None
-        updates.cleanup_cache()
+        if first:
+            updates.cleanup_cache()
+        self.disposed = False
+        self.stage_count = ""
+        self.stage_progress = (0, 1, False)
+        self.has_formal = False
+        self.loaded_name = ""
         self.task_lock = Lock()
         self.web_job = None
         self.handled_web_job = 0
         self.trial_view = None
         self.started = None
-        root.title(f"GUV Studio {__version__} · 囊泡荧光分析")
         self.ui_scale = max(1.0, min(2.0, float(root.tk.call("tk", "scaling")) * 0.75))
-        width = min(round(1070 * self.ui_scale), root.winfo_screenwidth() - 35)
-        height = min(round(840 * self.ui_scale), root.winfo_screenheight() - 90)
-        root.geometry(f"{width}x{height}")
-        root.minsize(min(round(720 * self.ui_scale), width), min(round(430 * self.ui_scale), height))
-        root.configure(bg=BG)
-        root.option_add("*Font", ("Microsoft YaHei UI", 10))
-        icon = ICON
-        if sys.platform == "win32" and icon.exists():
-            root.iconbitmap(default=str(icon))
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        self.styles()
+        if first:
+            root.title(f"GUV Studio {__version__} · 囊泡荧光分析")
+            width = min(round(1280 * self.ui_scale), root.winfo_screenwidth() - 35)
+            height = min(round(840 * self.ui_scale), root.winfo_screenheight() - 90)
+            root.geometry(f"{width}x{height}")
+            root.minsize(min(round(720 * self.ui_scale), width), min(round(540 * self.ui_scale), height))
+            root.configure(bg=BG)
+            root.option_add("*Font", ("Microsoft YaHei UI", 10))
+            if sys.platform == "win32" and ICON.exists():
+                root.iconbitmap(default=str(ICON))
+            self.styles()
+            desk = ProjectDock(root, self.ui_scale)
+        self.desk = desk
+        self.host = tk.Frame(desk.stage, bg=BG)
         self.build()
+        desk.add_app(self)
         self.poll_timer = root.after(80, self.drain)
-        self.drop_timer = root.after(150, self.enable_drop)
+        self.drop_timer = root.after(150, self.enable_drop) if first else None
         self.initial_timer = None
         if paths:
             self.initial_timer = root.after(200, lambda: self.import_files(paths))
@@ -127,6 +139,23 @@ class App:
         s.configure("Treeview.Heading", background="#E8F2F3", borderwidth=0)
         s.map("Treeview", background=[("selected", "#B7E4E6")], foreground=[("selected", INK)])
         s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor="#E0E9EB", borderwidth=0)
+
+    def show_manual(self, event=None):
+        """Open only the bundled manual, regardless of the active project or task."""
+        guide = VIEWER / "使用说明.html"
+        try:
+            if not guide.is_file():
+                raise FileNotFoundError(guide)
+            open_local(guide)
+        except OSError:
+            fallback = VIEWER / "阅读说明.md"
+            path = guide if guide.is_file() else fallback
+            messagebox.showinfo(
+                "GUV Studio 使用说明",
+                f"无法自动打开说明书。请打开下面的文件，或重新安装完整软件。\n\n{path}",
+                parent=self.root,
+            )
+        return "break"
 
     def build_strategy_controls(self):
         self.params = {"start_frame": tk.StringVar(value="1")}
@@ -188,7 +217,7 @@ class App:
     def build(self):
         from guvstudio.desktop.workspace import SimplePanel
 
-        self.advanced = ttk.Frame(self.root)
+        self.advanced = ttk.Frame(self.host)
         hero = tk.Frame(self.advanced, bg=INK, padx=19, pady=6)
         hero.pack(fill="x")
         heading = tk.Frame(hero, bg=INK)
@@ -196,20 +225,23 @@ class App:
         tk.Label(heading, text="GUV Studio", bg=INK, fg=WHITE, font=("Segoe UI", 18, "bold")).pack(
             side="left"
         )
-        tk.Label(heading, text="囊泡荧光分析", bg=INK, fg="#A4CED1").pack(side="left", padx=12)
-        self.back_simple = ttk.Button(heading, text="返回智能分析", command=self.show_simple)
+        tk.Label(heading, text="旧版格式复现", bg=INK, fg="#A4CED1").pack(side="left", padx=12)
+        self.back_simple = ttk.Button(heading, text="返回当前分析", command=self.show_simple)
         self.back_simple.pack(side="left")
+        self.manual_button = ttk.Button(heading, text="使用说明", command=self.show_manual, width=0)
+        self.manual_button.pack(side="left", padx=(6, 0))
+        control_hint(self.manual_button, "打开离线使用说明和 AI 接入指南（F1）。")
         project_actions = tk.Frame(hero, bg=INK)
         hero.columnconfigure(1, weight=1)
         project_actions.grid(row=0, column=1, sticky="e")
         self.smart_btn = ttk.Button(
-            project_actions, text="按尺寸批量分析…", style="Primary.TButton", command=self.run_smart
+            project_actions, text="旧版按尺寸批量…", style="Primary.TButton", command=self.run_smart
         )
         control_hint(
             self.smart_btn, "按尺寸范围批量运行，打开独立的分析结果页。需要试跑或完整复核时，请返回智能分析。"
         )
         self.smart_btn.grid(row=0, column=0, padx=(0, 7))
-        self.full_btn = ttk.Button(project_actions, text="一次全量分析", command=lambda: self.run(full=True))
+        self.full_btn = ttk.Button(project_actions, text="旧版全量后筛", command=lambda: self.run(full=True))
         self.full_btn.grid(row=0, column=1, padx=(0, 7))
         self.project_btn = ttk.Button(
             project_actions, text="打开全量项目 / 筛选并导出", command=self.open_project
@@ -219,7 +251,7 @@ class App:
         self.compare_btn.grid(row=1, column=2, sticky="e", pady=(3, 0))
         tk.Label(
             project_actions,
-            text="全量分析包含所有帧、视野和可读取通道",
+            text="仅用于复现旧版。新项目请返回当前分析。",
             bg=INK,
             fg="#B9D9DA",
             font=("Microsoft YaHei UI", 9),
@@ -280,7 +312,7 @@ class App:
                 steps = event.delta if sys.platform == "darwin" else int(event.delta / 120)
                 viewport.yview_scroll(-steps, "units")
 
-        self.root.bind("<MouseWheel>", scroll_body, add="+")
+        self._wheel_binding = self.root.bind("<MouseWheel>", scroll_body, add="+")
         body.columnconfigure(0, weight=5)
         body.columnconfigure(1, weight=4)
         body.rowconfigure(0, weight=1)
@@ -369,17 +401,20 @@ class App:
             ("diameter", "默认检测最小直径", 3.0, "µm / px"),
             ("core", "核心半径比例", 0.53, "0.15–0.80"),
             ("sensitivity", "检测灵敏度", 1.0, "0.65–1.50"),
-            ("workers", "并行进程上限", Options.workers, "1–12"),
+            ("workers", "总进程上限", Options.workers, f"1–{models.MAX_WORKERS}"),
             ("scene_limit", "最多视野 / 文件", 0, "0 表示全部"),
             ("frame_limit", "最多分析帧数", 0, "0 表示全部"),
             ("interval", "时间间隔覆盖（分钟）", 0, "0 读取时间戳"),
         ]
         for row, (key, title, value, hint) in enumerate(fields):
-            var = tk.StringVar(value=str(value))
+            var = self.desk.worker_var if key == "workers" else tk.StringVar(self.root, value=str(value))
             self.params[key] = var
             ttk.Label(params, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=5)
             entry = ttk.Entry(params, textvariable=var, width=9)
             entry.grid(row=row, column=1, padx=5, pady=5)
+            if key == "workers":
+                # This is a desktop-wide budget. The project dock owns the active control.
+                entry.configure(state="readonly")
             if key == "core":
                 self.region_btn = ttk.Button(params, text="膜区设置…", command=self.edit_regions)
                 self.region_btn.grid(row=row, column=2, sticky="w")
@@ -472,7 +507,7 @@ class App:
 
         buttons.bind("<Configure>", arrange_buttons)
         self.run_btn = ttk.Button(
-            actions, text="开始分析", width=0, style="Primary.TButton", command=self.run
+            actions, text="按旧版格式运行", width=0, command=self.run
         )
         self.run_btn.pack(side="left")
         self.preflight_btn = ttk.Button(actions, text="实时预看3帧", width=0, command=self.live_preview)
@@ -554,6 +589,29 @@ class App:
         )
 
     def show_advanced(self):
+        """Edit the current smart run. Never open a second analysis workspace."""
+        if self.busy:
+            return
+        from guvstudio.desktop.smart_settings_ui import edit
+
+        if not self.sources:
+            # A reopened project can have a saved recipe but no local raw input.
+            # Edit that recipe in the same review page, never the empty input form.
+            trial = self.simple.detached_trial
+            if trial or self.simple.finished:
+                return self.open_simple_page(
+                    trial or self.simple.finished, review=bool(trial), expert=True
+                )
+        dialog = getattr(self, "advanced_settings", None)
+        if dialog is not None and dialog.winfo_exists():
+            dialog.lift()
+            dialog.focus_set()
+            return dialog
+        self.advanced_settings = edit(self.simple)
+        return self.advanced_settings
+
+    def open_legacy_tools(self):
+        """Explicit compatibility route for reproduction of historical projects."""
         if not self.busy:
             selected = self.simple.source_tree.selection()
             if selected and self.tree.exists(selected[0]):
@@ -563,7 +621,7 @@ class App:
             self.simple.pack_forget()
             self.advanced.pack(fill="both", expand=True)
 
-    def open_simple_page(self, project, review=False, query=None, page=None):
+    def open_simple_page(self, project, review=False, query=None, page=None, *, expert=False):
         from guvstudio.review.session import DesktopReviewServer
 
         try:
@@ -571,15 +629,21 @@ class App:
                 self.review_server = DesktopReviewServer(
                     activity=lambda state: self.messages.put(("web_activity", state)),
                     task_lock=self.task_lock,
+                    workers=self.desk.workers,
+                )
+                self.review_server.on_draft = lambda path, value: self.messages.put(
+                    ("web_draft", path, value)
                 )
             target = page or ("GUV预览.html" if review else "单球原图与轨迹.html")
+            if expert:
+                fragment = "expert-controls" if review else "review-expert"
+                return self.review_server.open(project, page=target, query=query, fragment=fragment)
             return self.review_server.open(project, page=target, query=query)
-        except (ValueError, OSError, RuntimeError) as exc:
-            messagebox.showerror("无法打开分析结果", str(exc), parent=self.root)
+        except (ValueError, OSError, RuntimeError, webbrowser.Error) as exc:
+            self.status.set("结果已保留 · 可从「打开项目」重试")
+            messagebox.showerror("无法打开分析结果", f"{exc}\n\n项目位置\n{project}", parent=self.root)
 
     def open_projects(self):
-        if self.busy:
-            return
         from guvstudio.desktop.projects import ProjectBrowser
 
         dialog = getattr(self, "project_browser", None)
@@ -588,12 +652,11 @@ class App:
             dialog.focus_set()
             return
         self.project_browser = ProjectBrowser(
-            self.root, Path(self.directory.get()).expanduser(), self.browse_simple_project
+            self.root, Path(self.directory.get()).expanduser(), self.browse_simple_project,
+            legacy_tools=lambda: (self.desk.new() if self.busy else self).open_legacy_tools(),
         )
 
-    def browse_simple_project(self, folder=None):
-        if self.busy:
-            return
+    def browse_simple_project(self, folder=None, *, routed=False):
         previous = Path(self.directory.get()).expanduser()
         folder = folder or filedialog.askdirectory(
             parent=self.root,
@@ -606,6 +669,12 @@ class App:
         from guvstudio.project.manifest import project_location
 
         project, formal = project_location(folder)
+        if not routed:
+            target = self.desk.for_result(project)
+            if target is not self:
+                return target.browse_simple_project(folder, routed=True)
+        if self.busy:
+            return
         if (project / "data/study.js").is_file() and (project / "GUV预览.html").is_file():
             from guvstudio.project.manifest import saved_simple_config
 
@@ -632,6 +701,16 @@ class App:
     def accept_project(self, project, trial):
         """Keep the active project in sync for both manual opens and browser jobs."""
         self.output = project
+        if not self.sources:
+            from guvstudio.project.manifest import inspect_project
+
+            try:
+                summary = inspect_project(project)
+                self.loaded_name = summary.display_name if summary else ""
+                self.loaded_summary = summary
+            except (OSError, ValueError):
+                self.loaded_name = ""
+                self.loaded_summary = None
         self.full_project = None if trial else project
         self.trial_view = None
         self.simple.detached_trial = None
@@ -648,20 +727,20 @@ class App:
     def enable_drop(self):
         self.drop_timer = None
         try:
-            self.drop = attach(self.root, self.import_files)
+            self.drop = attach(self.root, self.desk.route_files)
         except Exception:
             self.drop_panel.configure(text="点击添加显微图像或视频\n也可用图片序列与图片目录按钮")
             self.simple.drop_available = False
             self.simple.sync_sources()
 
-    def browse(self):
+    def browse(self, *, series=None):
         patterns = " ".join("*" + s for s in sorted(SUPPORTED_EXTENSIONS))
         files = filedialog.askopenfilenames(
             parent=self.root,
-            title="选择数据（多张图片合为一个序列）",
+            title="选择独立分析的图片" if series is False else "选择数据（同一文件夹内按序列名与帧号分组）",
             filetypes=[("可分析数据", patterns), ("所有文件", "*.*")],
         )
-        self.import_files(files)
+        self.import_files(files, series=series)
 
     def browse_sequence(self):
         patterns = " ".join("*" + s for s in sorted(IMAGE_EXTENSIONS))
@@ -682,6 +761,8 @@ class App:
         project = dropped_project(files)
         if project:
             return self.browse_simple_project(project)
+        if self.output and not self.sources:
+            return self.desk.new().import_files(files, series)
         self.cancelling.clear()
         self.status.set("正在读取数据…")
         self.spawn(
@@ -701,6 +782,41 @@ class App:
         self.finish_intake(*inspect_inputs(files, series))
 
     def finish_intake(self, records, errors):
+        uncertain = [info for info in records if info.needs_order_confirmation]
+        if uncertain:
+            examples = [
+                f"{info.path.name} · {len(info.files)} 张 · {info.files[0].name} → {info.files[-1].name}"
+                for info in uncertain[:4]
+            ]
+            if len(uncertain) > 4:
+                examples.append(f"另有 {len(uncertain) - 4} 组")
+            combine = messagebox.askyesnocancel(
+                "确认图片顺序",
+                "以下图片没有明确的帧号，要按文件名顺序组成连续序列吗？\n"
+                + "\n".join(examples)
+                + "\n\n是：每个文件夹各组成一段序列\n否：每张单独分析\n取消：本次全部不导入",
+                default=messagebox.CANCEL,
+                parent=self.root,
+            )
+            if combine is None:
+                self.status.set("已取消载入")
+                return
+            if not combine:
+                def separate():
+                    keep, issues = [], list(errors)
+                    for record in records:
+                        if record.needs_order_confirmation:
+                            images, skipped = inspect_inputs(
+                                record.files, series=False, stopped=self.cancelling.is_set
+                            )
+                            keep.extend(images)
+                            issues.extend(skipped)
+                        else:
+                            keep.append(record)
+                    return keep, issues
+
+                self.spawn("intake", separate)
+                return
         before = len(self.sources)
         refreshed = 0
         last = None
@@ -738,9 +854,13 @@ class App:
             if refreshed:
                 self.status.set(f"原图已更换 · 更新 {refreshed} 份 · 共 {len(self.sources)} 份")
             else:
-                self.status.set(
-                    f"已添加 {added} 份数据 · 共 {len(self.sources)} 份" if added else "这份数据已在列表中"
-                )
+                summary = f"已添加 {added} 份数据 · 共 {len(self.sources)} 份" if added else "这份数据已在列表中"
+                notes = [info.sequence_note for info in records if info.sequence_note and len(info.files) <= 1]
+                if notes:
+                    summary += " · " + notes[0]
+                elif len(records) > 1 and any(len(info.files) > 1 for info in records):
+                    summary += " · 已按目录与序列分开，点击各行核对起止图片"
+                self.status.set(summary)
         if errors:
             if not last:
                 self.status.set("未能载入数据 · 可重新选择文件")
@@ -754,7 +874,13 @@ class App:
 
     def labels_for(self, key):
         data = self.metadata(key)
-        return {i: f"{i + 1} · {data.channel_names[i]}" for i in data.channels}
+        from guvstudio.imaging.brightfield import label
+
+        bf = getattr(self.sources.get(key), "brightfield", None)
+        return {
+            i: f"{i + 1} · {label(data.channel_names[i]) if i == bf else data.channel_names[i]}"
+            for i in data.channels
+        }
 
     def sync_source(self):
         selected = self.tree.selection()
@@ -1079,7 +1205,7 @@ class App:
         try:
             value = int(self.params["workers"].get())
         except ValueError:
-            raise ValueError("并行进程数请输入 1–12 的整数") from None
+            raise ValueError(f"并行进程数请输入 1–{models.MAX_WORKERS} 的整数") from None
         return models.validate_workers(value)
 
     def options(self, full=False):
@@ -1195,6 +1321,7 @@ class App:
         if task:
             self.trial_view = None
             self.started = monotonic()
+            self.stage_count = ""
         self.refresh_sample_mode()
         self.task = task
         for b in (
@@ -1247,7 +1374,8 @@ class App:
 
         def background():
             try:
-                result = action()
+                with self.desk.workers.bind():
+                    result = action()
                 if task == "simple_trial":
                     from guvstudio.selection.postselection import load_project
 
@@ -1587,6 +1715,9 @@ class App:
             self.full_project = path
         return dialog
 
+    def cancel_available(self):
+        return self.task in CANCELLABLE
+
     def request_cancel(self):
         if self.task == "web_review" and (
             not self.review_server or not self.review_server.cancel(self.web_job)
@@ -1608,6 +1739,9 @@ class App:
         )
 
     def draw_progress(self, done, total, *, working=False):
+        self.stage_progress = (done, total, working)
+        self.stage_count = f"{done}/{total}" if not working and total > 1 else ""
+        self.desk.schedule()
         for bar in (self.progress, self.simple.progress):
             animated = str(bar.cget("mode")) == "indeterminate"
             if working:
@@ -1679,6 +1813,16 @@ class App:
         # Merge adjacent updates without losing a transition to a different task.
         pending = None
         try:
+            dispatch = getattr(self.drop, "dispatch", None)
+            target = self.desk.active
+            # Consecutive import batches belong to the same project. A file
+            # dropped during analysis gets its own panel immediately instead
+            # of being appended to whichever project is active much later.
+            can_drop = target and (
+                not target.busy or target.task in ("simple_trial", "simple_full", "web_review")
+            )
+            if dispatch and can_drop and self.root.grab_current() is None:
+                dispatch()
             for _ in range(256):
                 try:
                     event = self.messages.get_nowait()
@@ -1696,10 +1840,16 @@ class App:
             if pending:
                 self.receive(pending)
         finally:
-            if self.root.winfo_exists():
+            if not self.disposed and self.root.winfo_exists():
                 self.poll_timer = self.root.after(80, self.drain)
 
     def receive(self, event):
+        if event[0] == "web_draft":
+            try:
+                self.simple.sync_trial_draft(event[1], event[2])
+            except (OSError, ValueError, KeyError, RuntimeError, TypeError):
+                self.status.set("未能同步试跑页参数，请在网页核对后运行全段")
+            return
         if event[0] == "trial_view":
             _, token, project, loaded, error = event
             if self.trial_view is token and not self.busy:
@@ -1725,6 +1875,7 @@ class App:
                 self.status.set(message if self.task == "archive" else f"{done}/{total} · {message}")
             return
         if event[0] == "error":
+            self.desk.batch.discard(self)
             _, exc, details = event
             self.draw_progress(0, 1)
             self.set_busy()
@@ -1732,9 +1883,12 @@ class App:
                 self.status.set("任务已取消")
             else:
                 self.status.set(f"任务未完成 · {str(exc)[:90]}")
-                messagebox.showerror("任务未完成", str(exc) or details, parent=self.root)
+                if self.desk.active is self:
+                    messagebox.showerror("任务未完成", str(exc) or details, parent=self.root)
             return
         _, task, value = event
+        foreground = self.desk.active is self and self not in self.desk.batch
+        self.desk.batch.discard(self)
         if task == "intake":
             self.draw_progress(0, 1)
             self.set_busy()
@@ -1743,26 +1897,32 @@ class App:
             else:
                 self.finish_intake(*value)
             return
+        # A last message without a frame count starts an animated progress bar.
+        # Stop it in both panels before opening any results or compatibility tool.
+        self.draw_progress(1, 1)
         if task == "simple_trial":
-            self.draw_progress(1, 1)
             self.set_busy()
             path, loaded, error = value
             self.output = path
             if error:
                 self.status.set(f"试跑已保存，无法载入桌面画面 · {error}")
-                self.open_simple_page(path, review=True)
+                if foreground:
+                    self.open_simple_page(path, review=True)
             else:
-                self.simple.show_trial(path, loaded=loaded)
+                self.simple.show_trial(path, loaded=loaded, open_browser=foreground)
             return
         elif task == "simple_full":
-            self.draw_progress(1, 1)
             self.output = self.full_project = value
             self.simple.remember_full_run(value)
             self.status.set(f"全段追踪完成 · {Path(value).name}")
-            self.simple.open_review()
+            if foreground:
+                self.simple.open_review()
         elif task == "analysis":
             self.output = value
-            self.status.set(f"分析完成 · {value}")
+            self.status.set(f"旧版项目已完成 · {value}")
+            self.set_busy()
+            self.open_result()
+            return
         elif task == "smart_analysis":
             self.output = self.full_project = value
             self.status.set(f"智能分析完成，可检查初步观测并进入调参复核 · {value}")
@@ -1789,7 +1949,6 @@ class App:
             self.open_project(value)
             return
         elif task == "archive":
-            self.draw_progress(1, 1)
             self.status.set(f"打包完成 · {value}")
         elif task == "preflight":
             self.preflight_page = value
@@ -1836,32 +1995,32 @@ class App:
             )
 
     def close(self):
+        self.desk.close()
+
+    def dispose(self):
+        if self.disposed:
+            return
+        self.disposed = True
         if self.update_window is not None:
             self.update_window.close()
         if self.live_dialog is not None:
             self.live_dialog.close()
-        if self.busy:
-            if self.task in CANCELLABLE and messagebox.askyesno(
-                "分析进行中", "取消当前分析？", parent=self.root
-            ):
-                self.request_cancel()
-            return
-        if self.review_server is not None and self.review_server.running:
-            if not messagebox.askyesno(
-                "复核页正在计算", "关闭程序会取消复核页的当前任务。现在关闭？", parent=self.root
-            ):
-                return
+        for key in ("advanced_settings", "project_browser"):
+            dialog = getattr(self, key, None)
+            if dialog is not None and dialog.winfo_exists():
+                dialog.destroy()
+        self.root.unbind("<MouseWheel>", self._wheel_binding)
         if self.drop:
             self.drop.close()
         if self.review_server is not None:
             self.review_server.close()
-        for handle in (
-            self.poll_timer,
-            self.drop_timer,
-            self.initial_timer,
-            self.simple.render_job,
-            self.simple.elapsed_job,
+        # Tkinter registers each timer on its creating widget. Cancelling a panel
+        # timer via root deletes its Tcl command twice during a fast close.
+        for owner, handles in (
+            (self.root, (self.poll_timer, self.drop_timer, self.initial_timer)),
+            (self.simple, (self.simple.render_job, self.simple.elapsed_job)),
         ):
-            if handle:
-                self.root.after_cancel(handle)
-        self.root.destroy()
+            for handle in handles:
+                if handle:
+                    owner.after_cancel(handle)
+        self.host.destroy()

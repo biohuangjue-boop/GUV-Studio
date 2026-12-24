@@ -18,6 +18,11 @@ CHOICES = {
 RANGES = {"sensitivity": (0.65, 1.5), "core": (0.15, 0.80)}
 
 
+def clarity_preset(policy):
+    """Default enrollment choices until the user changes them explicitly."""
+    return policy != "quantity", "strict" if policy == "quality" else "standard"
+
+
 def normalize(strategy):
     if strategy is None:
         return {}

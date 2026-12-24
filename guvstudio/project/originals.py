@@ -43,6 +43,7 @@ def _attach(project, sources):
                 pixel_um=metadata["pixel_um"],
                 locator_override=metadata.get("locator_override"),
                 locator_channel=metadata.get("locator_channel"),
+                brightfield=metadata.get("brightfield"),
             )
         )
     return restored

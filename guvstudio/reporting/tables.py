@@ -11,8 +11,11 @@ import xlsxwriter
 
 from guvstudio.core.geometry import fixed_guv_id
 from guvstudio.imaging import sources as source_io
+from guvstudio.imaging.brightfield import measurement_name
 from guvstudio.imaging.sources import signal_unit, spatial_unit
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.validity import core_clipped, core_valid
+from guvstudio.reporting import fluorescence as fluor
 from guvstudio.segmentation.boundary import STRATEGIES
 from guvstudio.segmentation.segment import CANDIDATE_MODES
 
@@ -30,15 +33,15 @@ DETAIL_HEADERS = [
     "中心 Y(px)",
     "等效直径(µm)",
     "面积(µm²)",
-    "核心半径(µm)",
-    "像素数",
-    "EGFP 原始均值(ADU)",
-    "EGFP 中位数(ADU)",
-    "背景(ADU)",
-    "扣背景均值(ADU)",
-    "F/F₀",
-    "饱和(%)",
-    "定量状态",
+    "固定核心半径(µm)",
+    "固定核心像素数",
+    "EGFP " + fluor.CORE_RAW,
+    "EGFP " + fluor.CORE_MEDIAN,
+    "背景P20",
+    fluor.CORE_NET,
+    fluor.CORE_RATIO,
+    "固定核心达到编码上限(%)",
+    "固定核心定量状态",
     "尺寸单位",
     "强度单位",
     "边缘状态",
@@ -73,29 +76,25 @@ SUMMARY_HEADERS = [
     "固定或单帧样本数",
     "补样数",
     "少于目标数",
-    "全样本 EGFP 中位数(ADU)",
-    "固定样本 EGFP 中位数(ADU)",
+    "全样本 EGFP " + fluor.CORE_RAW + "的中位数",
+    "固定样本 EGFP " + fluor.CORE_RAW + "的中位数",
     "全样本直径中位数(µm)",
-    "固定样本 F/F₀ 中位数",
+    "固定样本 " + fluor.CORE_RATIO + "中位数",
     "入组数",
-    "主通道实测数",
+    "主通道固定核心有效数",
     "尺寸单位",
     "强度单位",
     "尺寸实测数",
     "所选圆心实测数",
+    *("主通道" + col for col in fluor.REGION_MEDIAN_HEADERS),
 ]
 CHANNEL_HEADERS = [
     *DETAIL_HEADERS[:7],
     "通道编号",
     "通道名",
-    "原始均值(ADU)",
-    "中位数(ADU)",
-    "背景P20(ADU)",
-    "扣背景均值(ADU)",
-    "F/F₀",
-    "达到编码上限(%)",
-    "ROI 像素数",
-    "状态",
+    *fluor.CORE_HEADERS,
+    fluor.CORE_RATIO,
+    *fluor.CORE_STATUS,
     "强度单位",
     *region_signal.HEADERS,
 ]
@@ -104,12 +103,13 @@ CHANNEL_SUMMARY_HEADERS = [
     "通道编号",
     "通道名",
     "入组数",
-    "实测数",
-    "达到编码上限的 GUV 数",
-    "原始均值中位数(ADU)",
-    "扣背景均值中位数(ADU)",
-    "有效 F/F₀ 中位数",
+    "固定核心有效数",
+    "固定核心达到编码上限的 GUV 数",
+    fluor.CORE_RAW + "的中位数",
+    fluor.CORE_NET + "的中位数",
+    fluor.CORE_RATIO + "中位数",
     "强度单位",
+    *fluor.REGION_MEDIAN_HEADERS,
 ]
 
 
@@ -120,6 +120,9 @@ def median(seq):
 
 def count_row(plan, t, objects, target, enrolled):
     fixed = [o for o in objects if o[8] != "补样"]
+    primary = str(plan["source"].egfp)
+    valid = [(o[8], o[13][primary]) for o in objects if core_valid((o[13] or {}).get(primary), o[3])]
+    valid_fixed = [v for kind, v in valid if kind != "补样"]
     is_open = target is None
     return [
         plan["file"],
@@ -133,16 +136,17 @@ def count_row(plan, t, objects, target, enrolled):
         None if is_open else len(fixed),
         None if is_open else len(objects) - len(fixed),
         None if is_open else target - len(objects),
-        median([o[5] for o in objects]),
-        None if is_open else median([o[5] for o in fixed]),
+        median([v[0] for _, v in valid]),
+        None if is_open else median([v[0] for v in valid_fixed]),
         median([o[4] for o in objects]),
-        None if is_open else median([o[7] for o in fixed]),
+        None if is_open else median([v[4] for v in valid_fixed]),
         enrolled,
-        sum(o[5] is not None for o in objects),
+        len(valid),
         spatial_unit(plan["source"]),
-        signal_unit(source_io.source_data(plan["source"])),
+        signal_unit(source_io.source_data(plan["source"]), plan["source"]),
         sum(o[4] is not None for o in objects),
         sum(o[17]["x"] is not None for o in objects),
+        *fluor.region_medians([region_signal.from_observation(o, plan["source"].egfp) for o in objects]),
     ]
 
 
@@ -153,6 +157,8 @@ def channel_count_rows(plan, t, rows, enrolled):
         groups[r[7]].append(r)
     for c in plan["channels"]:
         readings = groups[c + 1]
+        cores = [r[9:17] for r in readings]
+        valid = [values for values in cores if core_valid(values)]
         yield [
             plan["file"],
             data.path.name,
@@ -161,14 +167,15 @@ def channel_count_rows(plan, t, rows, enrolled):
             plan["times"][t] + 1,
             plan["minutes"][t],
             c + 1,
-            data.channel_names[c],
+            measurement_name(data, plan["source"], c),
             enrolled,
-            sum(r[9] is not None for r in readings),
-            sum(r[16] == "达到编码上限" for r in readings),
-            median([r[9] for r in readings]),
-            median([r[12] for r in readings]),
-            median([r[13] for r in readings]),
-            signal_unit(data),
+            len(valid),
+            sum(core_clipped(values) for values in cores),
+            median([v[0] for v in valid]),
+            median([v[3] for v in valid]),
+            median([v[4] for v in valid]),
+            signal_unit(data, plan["source"]),
+            *fluor.region_medians([r[18:] for r in readings]),
         ]
 
 
@@ -404,11 +411,11 @@ def write_summary(
             multi.write_row(j, 0, row)
         multi.freeze_panes(1, 4)
         multi.autofilter(0, 0, len(channel_summaries), len(channel_headers) - 1)
-        raw_sheet = "固定队列EGFP" if original_egfp else "固定队列主通道"
+        raw_sheet = ("EGFP " if original_egfp else "主通道 ") + fluor.CORE_RAW
         for name, column in [
             (raw_sheet, 5),
             ("固定队列直径", 4),
-            ("固定队列F_F0", 7),
+            ("固定队列固定核心F_F0", 7),
             ("所选圆心X_px", "x"),
             ("所选圆心Y_px", "y"),
         ]:

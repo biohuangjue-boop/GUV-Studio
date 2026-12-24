@@ -13,6 +13,25 @@ class CziError(ValueError):
     pass
 
 
+MISSING_SCALE = "文件未记录完整标定"
+INVALID_SCALE = "像素大小或单位无效"
+
+
+def pixel_calibration(x, y, x_factor=1.0, y_factor=1.0):
+    """Convert both recorded axes to µm/px, preserving the 1% square-pixel tolerance."""
+    if x is None or y is None:
+        return None, MISSING_SCALE
+    try:
+        sx, sy = float(x) * x_factor, float(y) * y_factor
+    except (TypeError, ValueError, OverflowError):
+        return None, INVALID_SCALE
+    if not (np.isfinite(sx) and np.isfinite(sy) and sx > 0 and sy > 0):
+        return None, INVALID_SCALE
+    if not np.isclose(sx, sy, rtol=0.01, atol=0):
+        return None, "X/Y 像素大小不同"
+    return sx, ""
+
+
 @dataclass(frozen=True)
 class Plane:
     offset: int
@@ -62,9 +81,7 @@ class Dataset:
             xml = xml_metadata(file, metadata)
             sx = xml.findtext(".//Scaling/Items/Distance[@Id='X']/Value")
             sy = xml.findtext(".//Scaling/Items/Distance[@Id='Y']/Value")
-            self.pixel_um = float(sx) * 1e6 if sx is not None else None
-            if sx and sy and not np.isclose(float(sx), float(sy), rtol=0.01, atol=0):
-                raise CziError("此文件 X/Y 像素尺寸不同。当前分析需要近似等方像素。")
+            self.pixel_um, self.calibration_note = pixel_calibration(sx, sy, 1e6, 1e6)
             self.names = {
                 int(node.attrib["Index"]): node.attrib.get("Name")
                 for node in xml.findall(".//Information/Image/Dimensions/S/Scenes/Scene")

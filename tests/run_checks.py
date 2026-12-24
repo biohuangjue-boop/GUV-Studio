@@ -46,7 +46,11 @@ def main():
         run(*python, "tests/start_recovery.py")
         if not args.skip_ui:
             run("node", "--max-old-space-size=64", "--test", "tests/review_data.test.cjs")
-            run("node", "--test", "tests/review_ui_workspace.test.cjs")
+            run(
+                "node", "--test", "tests/review_ui_workspace.test.cjs", "tests/manual.test.cjs",
+                "tests/review_drafts.test.cjs", "tests/signal_exports.test.cjs",
+                "tests/shape_report.test.cjs", "tests/fixed_shape.test.cjs", "tests/morphometry.test.cjs",
+            )
         if args.project:
             run(*python, "tests/verify_project.py", args.project.resolve())
         if args.release:

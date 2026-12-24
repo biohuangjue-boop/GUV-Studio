@@ -7,7 +7,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import SymLogNorm
 
+from guvstudio.reporting import fluorescence as fluor
 from guvstudio.reporting.fonts import report_fonts
+from guvstudio.reporting.plot_lock import serialize_plots
 
 
 def vectors(field, column):
@@ -90,7 +92,7 @@ def heatmap(out, fields, unit, suffix):
             rows, columns, squeeze=False, figsize=(3.2 * columns + 1, 2.6 * rows + 0.5), layout="constrained"
         )
         cohort_name = "各编号" if fields[0].get("cohortMode") == "all_frames" else "固定队列"
-        title = f"{cohort_name}的逐球主通道强度（{unit}）"
+        title = f"{cohort_name}的逐球主通道固定核心平均荧光（原始，{unit}）"
         fig.suptitle(title, ha="left", x=0.035, fontweight="bold")
         for ax, field, matrix in zip(axs.flat, page, arrays[offset:]):
             if matrix.shape[0]:
@@ -144,6 +146,7 @@ def count_plots(fields, out):
     return pages
 
 
+@serialize_plots
 def plot_clear_selection(out, field, rows):
     x = [int(row["原始帧"]) for row in rows]
     fig, axes = plt.subplots(3, 1, figsize=(8.2, 7.5), sharex=True, constrained_layout=True)
@@ -161,8 +164,10 @@ def plot_clear_selection(out, field, rows):
         (axes[1], "正式面积中位数", f"截面积中位数 ({field['spatialUnit']}²)"),
         (
             axes[2],
-            "主通道原始均值的中位数",
-            f"{field['egfpLabel']} 原始均值的中位数\n({field['signalUnit']})",
+            fluor.CORE_MAIN_MEDIAN
+            if not rows or fluor.CORE_MAIN_MEDIAN in rows[0]
+            else "主通道原始均值的中位数",
+            f"{field['egfpLabel']} 固定核心平均荧光\n原始值的中位数({field['signalUnit']})",
         ),
     ]:
         if not line(ax, key, label, "#007967"):
@@ -181,6 +186,7 @@ def plot_clear_selection(out, field, rows):
     return name
 
 
+@serialize_plots
 def plot_figures(fields, out):
     plt.rcParams["font.family"] = report_fonts()
     plt.rcParams.update({"axes.unicode_minus": False, "axes.spines.top": False, "axes.spines.right": False})
@@ -196,7 +202,7 @@ def plot_figures(fields, out):
             out,
             group,
             5,
-            f"GUV 囊内主通道强度（{unit}）",
+            f"GUV 主通道固定核心平均荧光（原始，{unit}）",
             f"已测样本中位数（{unit}）",
             f"主通道绝对强度{suffix}",
         )

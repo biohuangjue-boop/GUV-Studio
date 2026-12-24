@@ -36,7 +36,9 @@ window.GUVWindowPreview=function(study,flow,context){
     c.strokeStyle="#79cfff";c.lineWidth=1.5;
     c.beginPath();c.arc(px(o[1]),px(o[2]),Math.max(0,o[3]||0)*ratio/field.pixelScale,0,Math.PI*2);c.stroke();
     const g=geometry(o,field,side),m=o[13]?.[channel.value],r=o[25]?.[channel.value];
-    detail.textContent="窗口 "+o[0].split("_").at(-1)+" · 直径 "+num(g.diameter)+" "+unit+" · 面积 "+num(g.area)+" "+unit+"² · 核心 "+num(m?.[0])+" · 膜区 "+num(r?.[0])+" · 内部 "+num(r?.[5])+" "+field.signalUnit;
+    detail.textContent="窗口 "+o[0].split("_").at(-1)+" · 直径 "+num(g.diameter)+" "+unit+" · 面积 "+num(g.area)+" "+unit+"² · "+
+      [["core",m?.[0]],["whole",r?.[10]],["mem",r?.[0]],["inner",r?.[5]]]
+        .map(([key,value])=>GUVSignalColumns.name(key,"mean",field)+" "+num(value)).join(" · ")+" "+field.signalUnit;
   }
   canvas.onclick=e=>{
     if(!shown)return;
@@ -52,7 +54,7 @@ window.GUVWindowPreview=function(study,flow,context){
     const {field,frame}=shown,t=s.cohort.mode==="all"?null:(s.cohort.frames[field.key]??context().field.frames[0].sourceFrame);
     const missing=s.cohort.mode!=="since"&&t!==null&&!field.frames.some(fr=>fr.sourceFrame===t);
     selection=GUVStability.select(field,shown.ids,s.ranges[field.spatialUnit]||[0,0],s.clearOnly,s.clearStrictness,s.stability,
-      missing?null:t,s.topN,[],[],missing?false:s.cohort.mode);
+      missing?null:t,s.topN,[],[],missing?false:s.cohort.mode,[],s.quality);
     const n=frame.objects.filter(o=>selection.keep.has(o)).length;
     el("window-count").textContent="当前帧检出 "+frame.objects.length+" 颗 · 窗口内通过筛选 "+n+" 颗"+(missing?" · 入组帧在窗口外，固定名单见全段复核":"");
     if(selection.sizes[field.frames.indexOf(frame)].outside)el("window-count").textContent="早于统计起点，本帧不参与统计。";
@@ -99,8 +101,8 @@ window.GUVWindowPreview=function(study,flow,context){
     const pick=flow.selection(field);
     const raw=changed("strategy")||flow.rebuildScope(s.cohort)||
       (changed("trackingFit")&&(pick.missingProfile||pick.identityPreview))||
-      (changed("relink")&&(pick.replay.pending||pick.replay.changed||
-        (field.candidateMode!=="free_outline"&&Boolean(field.bracketRecovery?.enabled)!==(GUVStability.strengthNumber(s.relink)===10))));
+      (changed("relink")&&(GUVStability.ringChange(field,s.relink)||pick.replay.pending||pick.replay.changed||
+        (field.candidateMode!=="free_outline"&&Boolean(field.bracketRecovery?.enabled)!==(GUVStability.strengthNumber(s.relink)>=10))));
     if(!raw||p?.incomplete||p?.next||locked){
       if(key){reset();key="";}panel.hidden=true;return;
     }
@@ -110,7 +112,7 @@ window.GUVWindowPreview=function(study,flow,context){
       regionWidths:s.regionWidths,workers:Math.min(3,Math.max(1,el("expert-workers").valueAsNumber||1))};
     const sig=JSON.stringify(body);
     if(sig===key){if(shown){
-      const screenKey=JSON.stringify([s.cohort,s.ranges,s.clearOnly,s.clearStrictness,s.stability,s.topN]);
+      const screenKey=JSON.stringify([s.cohort,s.ranges,s.clearOnly,s.clearStrictness,s.stability,s.topN,s.quality]);
       if(screenKey!==shown.screenKey){screen(s);shown.screenKey=screenKey;}
     }return;}
     key=sig;reset();const serial=version;

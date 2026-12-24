@@ -13,7 +13,7 @@ import numpy as np
 import tifffile
 from PIL import Image
 
-from guvstudio.imaging.czi import CziError, Dataset, Plane
+from guvstudio.imaging.czi import INVALID_SCALE, MISSING_SCALE, CziError, Dataset, Plane, pixel_calibration
 
 TIFF_EXTENSIONS = {".tif", ".tiff", ".btf", ".tf8"}
 IMAGE_EXTENSIONS = {
@@ -62,9 +62,22 @@ class _TiffInfo(NamedTuple):
     single: bool
     lossy: bool
     merged: bool
+    pixel_um: float | None = None
+    calibration_note: str = MISSING_SCALE
 
 
-def _packed_ome_rgb(tif):
+def _single_ome_pixels(tif):
+    if not tif.is_ome or len(tif.pages) != 1:
+        return None
+    try:
+        (image,) = xml_children(ET.fromstring(tif.ome_metadata), "Image")
+        (pixels,) = xml_children(image, "Pixels")
+        return pixels
+    except (ValueError, TypeError, ET.ParseError):
+        return None
+
+
+def _packed_ome_rgb(tif, pixels=None):
     """Recognize a merged RGB export with one IFD and inconsistent OME SizeC.
 
     A few microscopes label a single RGB plane as uint24, while their OME
@@ -82,26 +95,22 @@ def _packed_ome_rgb(tif):
         or page.subifds
     ):
         return False
-    try:
-        images = xml_children(ET.fromstring(tif.ome_metadata), "Image")
-        if len(images) != 1:
-            return False
-        (pixels,) = xml_children(images[0], "Pixels")
-        tags = pixels.attrib
-        blocks = xml_children(pixels, "TiffData")
-        return (
-            tags.get("Type") == "uint24"
-            and tags.get("SizeT") == tags.get("SizeZ") == "1"
-            and tags.get("SizeX") == str(page.imagewidth)
-            and tags.get("SizeY") == str(page.imagelength)
-            and len(blocks) == 1
-            and not len(blocks[0])
-            and blocks[0].get("IFD", "0") == "0"
-            and blocks[0].get("PlaneCount", "1") == "1"
-        )
-    except (ValueError, TypeError, ET.ParseError):
-        # Defer all other layouts to tifffile's normal series checks.
+    if pixels is None:
+        pixels = _single_ome_pixels(tif)
+    if pixels is None:
         return False
+    tags = pixels.attrib
+    blocks = xml_children(pixels, "TiffData")
+    return (
+        tags.get("Type") == "uint24"
+        and tags.get("SizeT") == tags.get("SizeZ") == "1"
+        and tags.get("SizeX") == str(page.imagewidth)
+        and tags.get("SizeY") == str(page.imagelength)
+        and len(blocks) == 1
+        and not len(blocks[0])
+        and blocks[0].get("IFD", "0") == "0"
+        and blocks[0].get("PlaneCount", "1") == "1"
+    )
 
 
 @lru_cache(maxsize=2048)
@@ -110,9 +119,14 @@ def _tiff_info(path, revision):
     with tifffile.TiffFile(path) as tif:
         if not len(tif.pages):
             return _TiffInfo(False, False, False)
-        merged = _packed_ome_rgb(tif)
+        pixels = _single_ome_pixels(tif)
+        merged = pixels is not None and _packed_ome_rgb(tif, pixels)
         single = merged or (len(tif.pages) == 1 and len(tif.series) == 1)
-        return _TiffInfo(single, tif.pages[0].compression.name in LOSSY_TIFF_COMPRESSIONS, merged)
+        first = tif.pages[0]
+        scale = (
+            _tiff_calibration(first, pixels, tif.imagej_metadata or {}) if single else (None, MISSING_SCALE)
+        )
+        return _TiffInfo(single, first.compression.name in LOSSY_TIFF_COMPRESSIONS, merged, *scale)
 
 
 def is_single_picture(path):
@@ -172,6 +186,7 @@ class FrameEntries(Mapping):
 
 class Media:
     pixel_um = None
+    calibration_note = MISSING_SCALE
     seconds = ()
     time_label = "图像时间戳"
     signal_unit = "像素值"
@@ -313,14 +328,27 @@ class ImageSeries(Media):
         self.setup_frame_entries(preview, len(self.files))
         if len(self.files) == 1:
             self.kind = "单张图片"
+        self.refresh_metadata()
+
+    def refresh_metadata(self):
+        """Check every member at import. Frame-by-frame decoding still uses the cached reader."""
         lossy = merged = False
+        scales = []
         for f in self.files:
             if f.suffix.lower() in TIFF_EXTENSIONS:
                 info = _tiff_info(f, file_revision(f))
                 merged |= info.merged
                 lossy |= info.lossy
+                scales.append((info.pixel_um, info.calibration_note))
             else:
                 lossy |= may_have_lossy_pixels(f)
+                scales.append((None, MISSING_SCALE))
+        self.pixel_um, self.calibration_note = _common_calibration(scales)
+        self.relative, self.signal_unit, self.signal_note = (
+            Media.relative,
+            Media.signal_unit,
+            Media.signal_note,
+        )
         if lossy:
             self.relative = False
             self.signal_unit = "解码像素值"
@@ -436,32 +464,50 @@ MICROMETERS = {"µm": 1.0, "μm": 1.0, "um": 1.0, "nm": 0.001, "mm": 1000.0, "m"
 SECONDS = {"s": 1.0, "sec": 1.0, "ms": 0.001, "µs": 1e-6, "μs": 1e-6, "min": 60.0, "h": 3600.0}
 
 
-def equal_pixel_size(sizes):
-    if not all(np.isfinite(size) and size > 0 for size in sizes):
-        return None
-    if not np.isclose(*sizes, rtol=0.01, atol=0):
-        raise CziError("TIFF 的 X/Y 间距不同，圆形 ROI 需要近似等方像素")
-    return sizes[0]
-
-
-def physical_size(pixels):
-    attrs = pixels.attrib
-    sizes = []
-    for axis in "XY":
-        key = "PhysicalSize" + axis
-        factor = MICROMETERS.get(attrs.get(key + "Unit", "µm"))
-        if key not in attrs or factor is None:
-            return None
-        sizes.append(float(attrs[key]) * factor)
-    return equal_pixel_size(sizes)
+def _tiff_calibration(page, pixels, ij):
+    """Trust OME/ImageJ length units, never print resolution alone."""
+    if pixels is not None:
+        # A resized export may retain the original plane's OME dimensions.
+        if any(
+            pixels.get(k, str(v)) != str(v)
+            for k, v in (("SizeX", page.imagewidth), ("SizeY", page.imagelength))
+        ):
+            return None, "文件标注尺寸与图片不符"
+        return pixel_calibration(
+            pixels.get("PhysicalSizeX"),
+            pixels.get("PhysicalSizeY"),
+            MICROMETERS.get(pixels.get("PhysicalSizeXUnit", "µm")),
+            MICROMETERS.get(pixels.get("PhysicalSizeYUnit", "µm")),
+        )
+    if not ij.get("unit") or any(axis + "Resolution" not in page.tags for axis in "XY"):
+        return None, MISSING_SCALE
+    factor = MICROMETERS.get(ij["unit"])
+    if factor is None:
+        return None, INVALID_SCALE
+    try:
+        x, y = (page.tags[axis + "Resolution"].value for axis in "XY")
+        return pixel_calibration(factor * x[1] / x[0], factor * y[1] / y[0])
+    except (ValueError, TypeError, IndexError, ZeroDivisionError):
+        return None, INVALID_SCALE
 
 
 def imagej_size(page, metadata):
-    factor = MICROMETERS.get(metadata.get("unit"))
-    if factor is None or any(axis + "Resolution" not in page.tags for axis in "XY"):
-        return None
-    resolution = [page.tags[axis + "Resolution"].value for axis in "XY"]
-    return equal_pixel_size([factor * b / a if a else 0 for a, b in resolution])
+    return _tiff_calibration(page, None, metadata)[0]
+
+
+def _common_calibration(scales, *, scenes=False):
+    """Allow rounding in metadata, but never extrapolate across missing or different fields."""
+    valid = [scale for scale, _ in scales if scale is not None]
+    if valid and max(valid) - min(valid) > 1e-6 * min(valid):
+        return None, "各视野像素大小不一致" if scenes else "各帧像素大小不一致"
+    if len(valid) != len(scales):
+        for scale, note in scales:
+            if scale is None and note != MISSING_SCALE:
+                return None, note
+        if valid:
+            return None, "部分视野缺少标定" if scenes else "部分图片缺少标定"
+        return None, MISSING_SCALE
+    return valid[0], ""
 
 
 def tiff_times(pixels, ij, count):
@@ -542,7 +588,7 @@ class TiffStack(Media):
             if ns != 1:
                 names = [f"{n} · {rgb}" if nc > 1 else rgb for n in names for rgb in ("R", "G", "B")]
             layouts.append(names)
-            spacings.append(physical_size(pixels) if pixels is not None else imagej_size(first, ij))
+            spacings.append(_tiff_calibration(first, pixels, ij))
             self.seconds_by_scene[s] = tiff_times(pixels, ij, nt)
             info = Plane(0, 0, dims["X"], dims["Y"], int(np.dtype(series.dtype).itemsize == 2), 0)
             if min(info.width, info.height) < 32 or max(info.width, info.height) > 8192:
@@ -574,10 +620,7 @@ class TiffStack(Media):
         self.channels = list(self.channel_names)
         self.scenes = sorted({s for s, _, _, _ in self.entries})
         self.z = sorted({z for _, z, _, _ in self.entries})
-        if all(s is not None for s in spacings) and all(
-            np.isclose(s, spacings[0], rtol=0.01, atol=0) for s in spacings
-        ):
-            self.pixel_um = spacings[0]
+        self.pixel_um, self.calibration_note = _common_calibration(spacings, scenes=True)
 
     def scene_name(self, scene):
         return self.labels[scene] or super().scene_name(scene)
@@ -613,6 +656,8 @@ def load_dataset(path, files=()):
     if ext == ".czi":
         return Dataset(path)
     if ext in TIFF_EXTENSIONS:
+        if _tiff_info(path, file_revision(path)).merged:
+            return ImageSeries(path)
         return TiffStack(path)
     if ext in VIDEO_EXTENSIONS:
         return Video(path)

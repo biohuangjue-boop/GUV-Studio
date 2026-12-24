@@ -406,6 +406,21 @@ def detect(raw, side, unit, sensitivity, policy, cancel, *, minimum_diameter=0.0
         # Fallbacks may add missed candidates but must not replace a previously
         # verified boundary or change which flank was measured on other frames.
         _accept_supplements(reserves, objects, unresolved, accepted, grid, cancel)
+    if policy == "quantity":
+        from guvstudio.segmentation.dense_outlines import append_dense
+        from guvstudio.segmentation.outline_conflicts import resolve_conflicts
+
+        append_dense(raw, objects, minimum, noise, sensitivity, cancel)
+        unresolved.extend(resolve_conflicts(raw, objects, minimum, noise, cancel))
+    boxes = [
+        [float(v) for v in row["box"]]
+        for row in unresolved
+        if not any(_polygon_overlap(row, other) >= 0.55 for other in objects)
+    ]
+    if policy == "quantity":
+        from guvstudio.segmentation.outline_landmark import refine_dense
+
+        refine_dense(raw, objects, noise, minimum, cancel)
     result = []
     for row in objects:
         area = row["area"]
@@ -424,13 +439,15 @@ def detect(raw, side, unit, sensitivity, policy, cancel, *, minimum_diameter=0.0
                 outlineKind=row["kind"],
                 freeOutlineSupport=row["support"],
                 weakBoundary=bool(row.get("recovered")),
-                freeOutline=("原图闭合膜带内侧轮廓" if row["kind"] == "rim" else "原图闭合梯度轮廓")
+                **(dict(denseOutline=True) if row["kind"] == "dense" else {}),
+                freeOutline=(
+                    ("原图明暗过渡边界" if row.get("measuredTransition") else "原图局部明暗轮廓")
+                    + " · 密集轮廓补检"
+                    + {"joined": " · 碎片合并", "split": " · 相邻分离"}.get(row.get("conflictAction"), "")
+                )
+                if row["kind"] == "dense"
+                else ("原图闭合膜带内侧轮廓" if row["kind"] == "rim" else "原图闭合梯度轮廓")
                 + (" · 弱边缘补检" if row.get("recovered") else ""),
             )
         )
-    boxes = [
-        [float(v) for v in row["box"]]
-        for row in unresolved
-        if not any(_polygon_overlap(row, other) >= 0.55 for other in objects)
-    ]
     return result, boxes

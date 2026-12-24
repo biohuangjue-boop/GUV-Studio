@@ -144,6 +144,10 @@ def plans(
                 )
             locator = tracking_channel(source)
             images = list(dict.fromkeys([*channels, locator]))
+            bf = getattr(source, "brightfield", None)
+            for extra in (bf, original.membrane):
+                if extra is not None and extra not in images:
+                    images.append(extra)
             times = window if window is not None else time_range(data, source, scene, options)
             seed = times.index(options.start_frame - 1) if options.cohort_mode == "reference" else 0
             first, availability = channel_availability(data, scene, source, times, images, locator)
@@ -177,6 +181,7 @@ def plans(
                     height=first.height,
                     channels=channels,
                     images=images,
+                    displayMembrane=original.membrane,
                     locator=locator,
                     availability=availability,
                     seed_index=seed,

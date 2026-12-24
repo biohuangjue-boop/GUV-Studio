@@ -6,9 +6,11 @@ PRESETS = {
     "cautious": dict(enabled=True, max_gap=1, max_shift=0.40, max_size_change=0.15, min_similarity=0.85),
     "balanced": dict(DEFAULTS),
     "flexible": dict(enabled=True, max_gap=3, max_shift=0.80, max_size_change=0.35, min_similarity=0.68),
+    "extended": dict(enabled=True, max_gap=6, max_shift=1.00, max_size_change=0.40, min_similarity=0.63),
+    "long_gap": dict(enabled=True, max_gap=12, max_shift=1.20, max_size_change=0.45, min_similarity=0.60),
     "off": dict(DEFAULTS, enabled=False),
 }
-STABILITY_LABELS = {"cautious": "谨慎", "balanced": "均衡", "flexible": "积极", "off": "关闭"}
+STABILITY_LABELS = {"cautious": "谨慎", "balanced": "均衡", "flexible": "积极", "off": "关闭", "trajectory": "按轨迹保留"}
 
 
 def preset(name):
@@ -26,10 +28,12 @@ def name_for(relink):
 
 def relink_settings(level):
     """Map the numeric recovery control to gap, distance, size and similarity gates."""
-    if type(level) is not int or not 0 <= level <= 10:
-        raise ValueError("追踪力度须为 0 至 10 的整数")
+    if type(level) is not int or not 0 <= level <= 12:
+        raise ValueError("追踪力度须为 0 至 12 的整数")
     if level == 0:
         return preset("off")
+    if level > 10:
+        return preset("extended" if level == 11 else "long_gap")
     stability = "cautious" if level <= 2 else "balanced" if level <= 7 else "flexible"
     if level <= 5:
         start, end, steps, offset = PRESETS["cautious"], PRESETS["balanced"], 4, level - 1
@@ -59,16 +63,21 @@ def relink_level(relink):
     settings = normalize(relink)
     if not settings["enabled"]:
         return 0
-    for level in range(1, 11):
+    for level in range(1, 13):
         candidate = relink_settings(level)
         if all(abs(settings[k] - candidate[k]) <= 1e-10 for k in candidate):
             return level
     return None
 
 
+def bracket_enabled(relink):
+    """Retain two-sided single-frame recovery at both extended levels."""
+    return relink_level(relink) in (10, 11, 12)
+
+
 def validate_stability(value):
     if not isinstance(value, str) or value not in STABILITY_LABELS:
-        raise ValueError("轨迹稳定性请选择谨慎、均衡、积极或关闭")
+        raise ValueError("轨迹稳定性请选择谨慎、均衡、积极、按轨迹保留或关闭")
     return value
 
 

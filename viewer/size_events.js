@@ -51,6 +51,7 @@ window.GUVSizeEvents=(()=>{
   function paired(a,b,start,end,distances,limit,minFrames,threshold){
     if(end-start+1<minFrames)return;
     const progress=[];
+    let assessable=true;
     for(const {track,direction} of [a,b]){
       const initial=track.get(start).d;
       if(direction*(track.get(end).d-initial)<limit*initial-epsilon)return;
@@ -61,13 +62,19 @@ window.GUVSizeEvents=(()=>{
         total+=step;
         steps.push(step);
       }
-      progress.push(steps.map(v=>v/total));
+      if(steps.filter(v=>v>epsilon).length<2)assessable=false;
+      if(assessable)progress.push(steps.map(v=>v/total));
+    }
+    const pair={start,end,a,b,small:distances.reduce((x,y)=>Math.min(x,y)),
+      large:distances.reduce((x,y)=>Math.max(x,y))};
+    if(!assessable){
+      const direction=a.direction!==b.direction?"一大一小":a.direction>0?"变大":"变小";
+      return {...pair,kind:"邻近"+direction+"（待核）",overlap:null};
     }
     const overlap=progress[0].reduce((sum,v,i)=>sum+Math.min(v,progress[1][i]),0);
     if(overlap<threshold-epsilon)return;
     const kind=a.direction!==b.direction?"一大一小":a.direction>0?"同步变大":"同步变小";
-    return {start,end,kind,a,b,small:distances.reduce((x,y)=>Math.min(x,y)),
-      large:distances.reduce((x,y)=>Math.max(x,y)),overlap:100*overlap};
+    return {...pair,kind,overlap:100*overlap};
   }
 
   function detect(field,view,config){

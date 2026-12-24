@@ -16,7 +16,7 @@ PUBLIC = f"{OWNER}/GUV-Studio-Releases"
 PROJECT = f"{OWNER}/GUV-Studio"
 BASE = f"/repos/{PUBLIC}"
 PUBLIC_ID = 1500081872
-PRIVATE_ID = 1498839574
+SOURCE_ID = 1498839574
 OWNER_ID = 277441999
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,12 +56,14 @@ class GitHub:
             if (me.get("login"), me.get("id")) != (OWNER, OWNER_ID):
                 raise ApiError("Unexpected GitHub account.")
         if self.write:
-            for path, number, private in [(BASE, PUBLIC_ID, False), ("/repos/" + PROJECT, PRIVATE_ID, True)]:
-                repo = self.request(path)
-                if (repo.get("id"), repo.get("private"), repo.get("owner", {}).get("id")) != (
-                    number,
-                    private,
-                    OWNER_ID,
+            for name, number in ((PUBLIC, PUBLIC_ID), (PROJECT, SOURCE_ID)):
+                repo = self.request("/repos/" + name)
+                if (
+                    repo.get("id") != number
+                    or repo.get("full_name") != name
+                    or repo.get("owner", {}).get("id") != OWNER_ID
+                    or repo.get("private") is not False
+                    or repo.get("visibility") != "public"
                 ):
                     raise ApiError("Repository identity or visibility changed. Release stopped.")
 

@@ -13,7 +13,7 @@ from guvstudio.project.manifest import STAGES, STUDY, discover, project_location
 
 
 class ProjectBrowser(tk.Toplevel):
-    def __init__(self, parent, folder, open_project):
+    def __init__(self, parent, folder, open_project, *, legacy_tools=None):
         super().__init__(parent)
         self.withdraw()
         self.title("GUV Studio · 打开项目")
@@ -21,6 +21,7 @@ class ProjectBrowser(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.configure(bg="#EDF3F4")
         self.open_project = open_project
+        self.legacy_tools = legacy_tools
         self.source = Path(folder)
         self.projects = []
         self.visible = {}
@@ -93,6 +94,14 @@ class ProjectBrowser(tk.Toplevel):
         self.report.pack(side="right", padx=8)
         self.folder_button = ttk.Button(foot, text="所在文件夹", command=self.open_folder)
         self.folder_button.pack(side="right")
+        if self.legacy_tools:
+            def legacy():
+                self.destroy()
+                self.legacy_tools()
+
+            old = ttk.Button(foot, text="旧版项目工具…", command=legacy)
+            old.pack(side="right", padx=8)
+            hint(old, "仅复现旧版抽样、参考 CSV、旧式全量后筛或方案对比。日常分析请用主窗口。")
         ttk.Label(foot, textvariable=self.summary, style="Line.TLabel", width=16).pack(
             side="left", fill="x", expand=True
         )

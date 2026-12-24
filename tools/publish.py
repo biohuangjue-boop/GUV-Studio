@@ -126,7 +126,7 @@ def public_text(info):
         + info.notes
         + "\n\n"
         + "首次使用请双击下载的 EXE 并点「安装」。早期版本请先关闭旧程序，再覆盖安装。无需 Git、Python 或 GitHub 账号。\n\n"
-        + "1.54.0 起，安装版可在「智能分析」首页点「检查更新」。请先保存复核修改并等待任务完成。\n\n"
+        + "1.54.0 起，安装版可在首页点「检查更新」。1.57.0 可在此自愿开启启动检查，每 24 小时最多一次，仅提示，不自动安装。请先保存复核修改并等待任务完成。\n\n"
         + f"[报告问题或提建议]({updates.FEEDBACK})。反馈区公开，请勿上传原图、样本名、完整日志或个人路径。\n\n"
         + "安装包暂未使用 Windows 代码签名证书。请核对来源和 SHA-256。软件内更新会另行验证发行签名。\n\n"
         + f"SHA-256  \n`{info.sha256}`\n\n"
@@ -144,7 +144,7 @@ def check_source():
             timeout=90,
         ).strip()
 
-    require(not git("status", "--porcelain"), "Commit and check the private source first.")
+    require(not git("status", "--porcelain"), "Commit and check the release source first.")
     head = git("rev-parse", "HEAD")
     require(git("rev-parse", TAG + "^{}") == head, "Source tag mismatch.")
     refs = git(
@@ -152,7 +152,7 @@ def check_source():
     )
     require(
         {r for r in refs.splitlines()} == {head + "\trefs/heads/main", head + "\trefs/tags/" + TAG + "^{}"},
-        "Remote private release tag mismatch.",
+        "Remote source release tag mismatch.",
     )
 
 

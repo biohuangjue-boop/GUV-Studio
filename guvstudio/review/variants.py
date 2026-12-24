@@ -427,8 +427,12 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
         progress(0, total, "核对母项目与原始定位图 · " + f["label"])
         for_pool.append(_restore_plan(project, f, lookup[f["file"]], cancel, limit=3 if preview else 0))
     chosen_fields = [dict(f, frames=f["frames"][:3]) for f in project.fields] if preview else project.fields
+    from guvstudio.core.runtime import analysis_pool_size
+    from guvstudio.core.workers import analysis_pool
+
     workers = min(opts.workers, max(len(plan["times"]) for plan in for_pool))
-    with ProcessPoolExecutor(max_workers=workers) as pool:
+    workers = analysis_pool_size(workers, for_pool)
+    with analysis_pool(workers, cancel, ProcessPoolExecutor, for_pool) as pool:
         for i, (f, plan) in enumerate(zip(chosen_fields, for_pool, strict=True)):
             out[f["key"]] = build_field(
                 f,

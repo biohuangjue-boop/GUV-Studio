@@ -4,7 +4,7 @@ window.GUVRegionPreview=function(panel,{context,online,onApply}){
   const output=document.createElement("section");
   output.className="region-sample";
   output.innerHTML='<div class="region-caption" aria-live="polite"></div>'+
-    '<div class="region-values" hidden><span>膜区 <b></b></span><span>内部 <b></b></span></div>'+
+    '<div class="region-values" hidden><span>膜区平均荧光 <b></b></span><span>内部平均荧光 <b></b></span></div>'+
     '<p class="region-note"></p><button type="button" class="primary region-apply" hidden></button>';
   panel.append(output);
   const caption=output.querySelector(".region-caption"),values=output.querySelector(".region-values");
@@ -46,7 +46,7 @@ window.GUVRegionPreview=function(panel,{context,online,onApply}){
     try{
       const res=await fetch("review-api/region-preview",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(job.body)});
       const reply=await res.json();
-      if(!res.ok||!Array.isArray(reply.values)||reply.values.length!==10)
+      if(!res.ok||!Array.isArray(reply.values)||![10,15].includes(reply.values.length))
         throw Error(reply.message||"读取本帧原图失败");
       recent.set(job.key,reply.values);
       if(recent.size>8)recent.delete(recent.keys().next().value);
@@ -76,7 +76,7 @@ window.GUVRegionPreview=function(panel,{context,online,onApply}){
     const saved=row?.[25]?.[String(channel)];
     const name=field.channels.find(c=>c.id===channel)?.name||"";
     const title=row?ctx.id+" · 第 "+frame.sourceFrame+" 帧 · "+name:"";
-    caption.textContent=(changed||!saved?"本帧预览":"已保存读数")+(title?" · "+title:"");
+    caption.textContent=(changed||!saved?"本帧预览":"已保存读数")+(title?" · "+title:"")+(ctx.net?" · 扣背景":" · 原始");
     if(!valid){message("请检查上方三个参数。");return;}
     if(locked){message("请先完成当前参数操作。");return;}
     if(!row){message("请选择本帧有轮廓的球。");return;}

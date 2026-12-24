@@ -9,6 +9,9 @@ from guvstudio.segmentation.centers import CENTER_METHODS
 from guvstudio.segmentation.segment import CANDIDATE_MODES
 
 
+MAX_WORKERS = 32
+
+
 @dataclass(frozen=True)
 class Source:
     path: str
@@ -20,6 +23,7 @@ class Source:
     files: tuple[str, ...] | None = None
     locator_override: int | None = None
     locator_channel: int | None = None
+    brightfield: int | None = None
 
 
 @dataclass(frozen=True)
@@ -104,8 +108,8 @@ class Options:
 
 
 def validate_workers(value):
-    if type(value) is not int or not 1 <= value <= 12:
-        raise ValueError("并行进程数请输入 1–12 的整数")
+    if type(value) is not int or not 1 <= value <= MAX_WORKERS:
+        raise ValueError(f"并行进程数请输入 1–{MAX_WORKERS} 的整数")
     return value
 
 

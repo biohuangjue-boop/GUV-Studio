@@ -69,10 +69,9 @@ class RegionPreview:
             raise ValueError("该帧没有此编号或通道的观测。")
         # 1.42 measured before rounding its display contours. Recover its exact
         # saved default values under the same rule as a full-project remeasurement.
+        saved = None
         if widths == region_signal.DEFAULT and len(o) > 26 and isinstance(o[26], dict):
-            value = o[26].get(str(channel))
-            if value is not None:
-                return value
+            saved = o[26].get(str(channel))
         if self.masks_key != (track, widths):
             self.aperture = self.contours.aperture(track, widths)
             self.masks_key = (track, widths)
@@ -87,4 +86,6 @@ class RegionPreview:
                 )
             )
             self.raw, self.channel = raw, channel
-        return region_signal.measure(self.raw, self.aperture, o[13][str(channel)][2], status)
+        return region_signal.measure(
+            self.raw, self.aperture, o[13][str(channel)][2], status, saved_pair=saved
+        )

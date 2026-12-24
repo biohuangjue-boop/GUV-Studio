@@ -102,7 +102,8 @@ def _attach(t, j, obj, owner, plan, channel, possible=()):
     from guvstudio.core.geometry import native_center
 
     status = "ambiguous" if owner.tentative else "local_recovery"
-    hit = dict(obj, source=channel + " · 原图局部补找（双端实测）", open_status=status)
+    kind = "短缺口环边双端实测" if obj["recovery_evidence"].get("ringGapVersion") else "双端实测"
+    hit = dict(obj, source=channel + " · 原图局部补找（" + kind + "）", open_status=status)
     if possible:
         hit["open_possible_numbers"] = possible
     owner.hits[t] = hit
@@ -241,6 +242,15 @@ def attach_bracketed(rows, tracks, plan, channel, cancel):
         used_numbers.update((proposal["fragment"], proposal["old"]))
     next_number = max(used_numbers, default=0) + 1
     changed = {}
+    # Snapshot which endpoints are still separated by a completely empty
+    # interval. An alternate fit may already claim one of two missing frames.
+    gaps = {
+        (tr.number, times[a] + 1, times[b] + 1)
+        for tr in tracks
+        for seq in [sorted(tr.hits)]
+        for a, b in zip(seq, seq[1:])
+        if b - a in (2, 3) and times[b] - times[a] == b - a
+    }
     for t, row in enumerate(rows):
         cancel()
         claims = []
@@ -253,6 +263,9 @@ def attach_bracketed(rows, tracks, plan, channel, cancel):
                 if (left is right and left is not None and not left.tentative and t not in left.hits)
                 else None
             )
+            if owner is not None and e.get("ringGapVersion"):
+                if (owner.number, e["anchorFrame"], e["rightAnchorFrame"]) not in gaps:
+                    owner = None
             possible = sorted({tr.number for tr in (left, right) if tr is not None})
             claims.append((owner, possible))
         numbers = Counter(tr.number for tr, _ in claims if tr is not None)

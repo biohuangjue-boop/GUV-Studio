@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from statistics import median
 
+from guvstudio.selection import quality as quality_rules
 from guvstudio.selection.clear_rules import LABELS as CLARITY
 from guvstudio.selection.clear_rules import evaluate, saved
 from guvstudio.selection.clear_rules import validate as validate_clarity
@@ -35,6 +36,7 @@ REASONS = {
     "no_supported": "没有身份明确且边界可信的观测",
     "outside_size": "可信观测均未落入直径范围",
     "single_frame": "单帧无法判断追踪连续性",
+    "measurement": "尺寸实测帧占合格帧比例不足",
     "short": "合格观测不足最低帧数",
     "no_adjacent": "没有相邻原始帧的合格观测",
 }
@@ -135,6 +137,7 @@ def rank(
     id_frames=None,
     stability="off",
     stability_result=None,
+    quality=None,
     check=lambda: None,
 ):
     """Return fixed numeric IDs, ranking evidence and kept zero-based row indices for each frame.
@@ -149,7 +152,8 @@ def rank(
         raise ValueError("计算固定数量排名需先指定目标数量")
     frames = field["frames"]
     total = len(frames)
-    required = max(2, (total + 1) // 2)
+    profile = quality_rules.normalize(quality)
+    required = quality_rules.minimum_frames(profile, total)
     low, high = size_range if size_range is not None else field["smartSizeRange"]
     if id_frames is None:
         id_frames = signed_numbers(field)
@@ -220,11 +224,12 @@ def rank(
                 continue
             if stability != "off" and index not in allowed[j]:
                 continue
-            if not _supported(o, clear_only, clear_strictness):
+            supported = stability == "trajectory" and stability_result["reasons"][j][index] == "track_support"
+            if not supported and not _supported(o, clear_only, clear_strictness):
                 continue
             r["supportedFrames"] += 1
             inside = (not low or o[23] >= low) and (not high or o[23] <= high)
-            if t == reference_frame and inside:
+            if t == reference_frame and inside and not supported:
                 valid_ref.add(number)
             if reference_frame is None and not inside:
                 continue
@@ -256,6 +261,8 @@ def rank(
             reason = "short"
         elif r["adjacentPairs"] == 0:
             reason = "no_adjacent"
+        elif r["measuredFrames"] * 100 < profile["minimumMeasured"] * r["goodFrames"]:
+            reason = "measurement"
         else:
             reason = ""
         good = r["goodFrames"]
@@ -269,13 +276,7 @@ def rank(
             + 20 * _round_ratio(1000 * r["longestRun"], total),
             100,
         )
-        boundary = (
-            _round_ratio(
-                60 * edge + 20 * (1000 - gap) + 20 * _round_ratio(1000 * r["measuredFrames"], good), 100
-            )
-            if good
-            else 0
-        )
+        boundary, composite = quality_rules.scores(profile, identity, edge, gap, r["measuredFrames"], good)
         r.update(
             reason=reason,
             eligible=not reason,
@@ -285,7 +286,7 @@ def rank(
             gapPermille=gap,
             identityScore=identity,
             boundaryScore=boundary,
-            score=_round_ratio(60 * identity + 40 * boundary, 100),
+            score=composite,
         )
     eligible = sorted(
         (r for r in records.values() if r["eligible"]),
@@ -307,7 +308,8 @@ def rank(
     members = set(selected)
     rejected = sorted((r for r in records.values() if not r["eligible"]), key=lambda r: r["id"])
     return dict(
-        version=1,
+        version=1 if profile == quality_rules.DEFAULT else 2,
+        quality=profile,
         requested=limit,
         selected=selected,
         eligible=len(eligible),
@@ -351,6 +353,11 @@ AUDIT_HEADERS = [
     "平均最长边缘缺口比例(千分比)",
     "清晰筛选档位",
     "稳定性筛选档位",
+    "追踪权重",
+    "边缘权重",
+    "尺寸实测权重",
+    "最低合格帧占比(%)",
+    "合格帧中最低尺寸实测占比(%)",
 ]
 
 
@@ -410,6 +417,7 @@ def audit_rows(
             r["gapPermille"],
             CLARITY[clear_strictness] if clear_only else "关闭",
             STABILITY_LABELS[stability],
+            *quality_rules.normalize(result.get("quality")).values(),
         ]
 
 
@@ -438,6 +446,7 @@ def write_audit(stage, study, check=lambda: None):
             result = rank(
                 f,
                 top_n=limit,
+                quality=options.get("quality"),
                 clear_only=clear,
                 clear_strictness=strictness,
                 stability=stability,

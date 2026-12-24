@@ -1,10 +1,11 @@
 """The same settings snapshot drives launch labels, trial handoff and review."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from guvstudio.project.manifest import saved_settings as saved_settings
+from guvstudio.selection.quality import normalize as quality_profile
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class RunSettings:
     ranges: dict
     top_n: int | None
     regions: tuple
+    quality: dict = field(default_factory=quality_profile)
 
     def payload(self, trial_count=None):
         """Parameters accepted by simple_review_apply.apply."""
@@ -33,6 +35,7 @@ class RunSettings:
             clearStrictness=self.strictness,
             stability=self.stability,
             topN=self.top_n,
+            quality=quality_profile(self.quality),
             regionWidths=list(self.regions),
             strategy=self.strategy,
             relink=self.relink,
@@ -58,6 +61,7 @@ class RunSettings:
             regionWidths=encoded(self.regions),
             fit=self.fit,
             topN=self.top_n or 0,
+            quality=encoded(self.quality),
             strategy=encoded(self.strategy),
             relink=encoded(self.relink),
             cohort=encoded(self.cohort),
@@ -66,6 +70,30 @@ class RunSettings:
         if trial_count is not None:
             values["trialFrames"] = trial_count
         return values
+
+    def with_web_draft(self, draft):
+        """Use the review API's validation. A browser cannot change inputs or output paths."""
+        from guvstudio.review.settings import validate_update
+
+        if not draft:
+            return self
+        params = validate_update({**self.payload(), **draft, "action": "full", "trialFrames": None})
+        if set(params["ranges"]) != set(self.ranges):
+            raise ValueError("试跑页与当前数据的直径单位不一致。")
+        return replace(
+            self,
+            strategy=params["strategy"],
+            fit=params["trackingFit"],
+            cohort=params["cohort"],
+            relink=params["relink"],
+            clear=params["clearOnly"],
+            strictness=params["clearStrictness"],
+            stability=params["stability"],
+            ranges={unit: tuple(values) for unit, values in params["ranges"].items()},
+            top_n=params["topN"],
+            quality=params["quality"],
+            regions=tuple(params["regionWidths"]),
+        )
 
     def same_context(self, previous):
         return bool(previous and self.inputs == previous.inputs and self.destination == previous.destination)
@@ -91,6 +119,8 @@ class RunSettings:
             labels.append("稳定性")
         if self.top_n != previous.top_n:
             labels.append("优选数")
+        if self.top_n and self.quality != previous.quality:
+            labels.append("质量标准")
         return tuple(labels)
 
 
@@ -148,6 +178,7 @@ def run_snapshot(snapshot, *, workers, count, existing, trial_project, parent_pa
         cohort=snapshot.cohort,
         relink=snapshot.relink,
         top_n=snapshot.top_n,
+        quality=snapshot.quality,
         stability=snapshot.stability,
         relink_version=version,
         trial_project=trial_project if count is None else None,

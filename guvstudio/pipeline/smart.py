@@ -60,6 +60,7 @@ def run(
     cohort=None,
     relink=None,
     top_n=None,
+    quality=None,
     stability="balanced",
     region_widths=None,
     reuse=None,
@@ -73,6 +74,7 @@ def run(
     reuse = reuse or ReuseState()
     from guvstudio.pipeline.smart_overrides import normalize as normalize_strategy
     from guvstudio.selection.best_tracks import validate_limit
+    from guvstudio.selection.quality import normalize as quality_profile
     from guvstudio.selection.cohort import normalize as normalize_cohort
     from guvstudio.selection.track_control import validate_stability
 
@@ -108,7 +110,8 @@ def run(
             except (OSError, ValueError):
                 progress(0, 1, "试跑来源有变化，将按当前数据校准")
     selection = Selection(
-        cohort=normalize_cohort(cohort), top_n=validate_limit(top_n), stability=validate_stability(stability)
+        cohort=normalize_cohort(cohort), top_n=validate_limit(top_n), stability=validate_stability(stability),
+        quality=quality_profile(quality),
     )
     request = RunRequest(
         mode="review",

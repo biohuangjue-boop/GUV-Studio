@@ -1,23 +1,63 @@
 "use strict";
 
-// Use saved identities and original measurements. Manual removals are applied
-// after ranking, so that removing a track cannot promote a substitute.
-window.GUVSelectionModel=function(study,flow){
-  const manual=GUVManual;
-  const cache=new WeakMap();
-  const history=[];
-  const fields=study.fields;
-  const hasRegions=fields.some(f=>f.regionFluorescence);
-  const widthHeaders=hasRegions?["膜区内宽(px)","膜区外宽(px)","内部间隔(px)"]:[];
+// One vocabulary for the review, single- and multi-object sheets, and custom exports.
+window.GUVSignalColumns=(()=>{
+  const zones={core:"固定核心",mem:"膜区",inner:"内部",whole:"全轮廓内"};
+  // Display only. Keep the established, cross-field export schema when no
+  // field is supplied. Channel zero is a valid brightfield index.
+  const brightfieldOnly=field=>Number.isInteger(field?.brightfield)&&field.primary===field.brightfield;
+  const name=(zone,reading,field)=>zones[zone]+(brightfieldOnly(field)?"平均灰度":"平均荧光")+
+    (reading==="net"?"（扣背景）":reading==="mean"?"（原始）":"");
+  const names=zone=>[name(zone,"mean"),name(zone,"net")];
+  const regions=["mem","inner","whole"]; // Same 5-value slots as measurement.region_signal.
+  const regionHeaders=regions.flatMap(zone=>[...names(zone),...["像素数","达到编码上限(%)","定量状态"].map(k=>zones[zone]+k)]);
+  const delta="膜区减内部平均荧光差（原始）";
+  const widthHeaders=["膜区内宽(px)","膜区外宽(px)","内部间隔(px)"];
   function widths(field){
-    if(!hasRegions)return [];
     const info=field.regionFluorescence;
     if(!info)return [null,null,null];
     const half=info.membraneHalfWidthPx??1.5,inner=info.inwardPx??half;
     return [inner,info.outwardPx??half,info.gapPx??((info.interiorInsetPx??3)-inner)];
   }
-  const extraHeaders=hasRegions?["膜区","内部"].flatMap(zone=>["原始均值","扣背景均值","像素数","达到编码上限(%)","定量状态"].map(key=>zone+key)):[];
-  const extraMetrics=hasRegions?["膜区原始荧光","膜区扣背景荧光","内部原始荧光","内部扣背景荧光"]:[];
+  const unavailable=(saved,offset)=>offset===10&&saved?.length===10?"未保存全轮廓读数":"未保存分区读数";
+  const validReading=(raw,n,clipped,status)=>status==="实测"&&Number.isFinite(raw)&&
+    Number.isFinite(n)&&n>0&&clipped===0;
+  const coreValid=(v,r)=>Number.isFinite(r)&&r>0&&!!v&&validReading(v[0],v[6],v[5],v[7]);
+  const regionValid=(saved,i)=>!!saved&&validReading(saved[i],saved[i+2],saved[i+3],saved[i+4]);
+  function regionValues(saved,missing){
+    // Older projects have zero or two regions. Never shift background, paired
+    // difference or width columns into the missing whole-contour measurements.
+    return regions.flatMap((_,index)=>{
+      const i=index*5;
+      if(!(saved?.length>=i+5))return [null,null,null,null,missing??unavailable(saved,i)];
+      if(regionValid(saved,i))return saved.slice(i,i+5);
+      return [null,null,saved[i+2],saved[i+3],saved[i+4]==="实测"?"饱和或取样信息不足":saved[i+4]];
+    });
+  }
+  function difference(saved){
+    return regionValid(saved,0)&&regionValid(saved,5)?saved[0]-saved[5]:null;
+  }
+  return {name,names,brightfieldOnly,zones,regions,regionHeaders,regionValues,coreValid,regionValid,delta,difference,unavailable,widthHeaders,widths};
+})();
+
+// Use saved identities and original measurements. Manual removals are applied
+// after ranking, so that removing a track cannot promote a substitute.
+window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
+  // Published sheets are immutable. A draft from another tab must never leak
+  // into a confirmed export, including single-frame exclusions.
+  const manual=savedOnly?{saved:GUVManual.saved,current:GUVManual.saved,refresh(){}}:GUVManual;
+  const cache=new WeakMap();
+  const history=[];
+  const fields=study.fields;
+  const hasRegions=fields.some(f=>f.regionFluorescence);
+  const columns=window.GUVSignalColumns;
+  const {widths,widthHeaders}=columns;
+  const signalHeaders=[...columns.names("core"),"强度单位","固定核心定量状态","固定核心像素数","背景P20",
+    ...(hasRegions?[...columns.regionHeaders,columns.delta,...widthHeaders]:[])];
+  function signalValues(field,v){
+    return [v?.mean,v?.net,field.signalUnit,v?.status??"缺测",v?.pixels,v?.bg,
+      ...(hasRegions?[...columns.regionValues(v?.regions,v?undefined:"缺测"),v?.delta,...widths(field)]:[])];
+  }
   const spatialScale=field=>study.preview/field.native;
 
   function normalize(mapping){
@@ -81,11 +121,13 @@ window.GUVSelectionModel=function(study,flow){
   function signal(o,id){
     const raw=o[13]?.[id];
     const regions=o[25]?.[id];
-    const zone=i=>({mean:regions?.[i],net:regions?.[i+1],pixels:regions?.[i+2],status:regions?.[i+4]||"未保存分区读数"});
-    const mem=zone(0),inner=zone(5);
-    const delta=mem.status==="实测"&&inner.status==="实测"&&Number.isFinite(mem.mean)&&Number.isFinite(inner.mean)?mem.mean-inner.mean:null;
-    const extra={regions,bg:raw?.[2],mem,inner,delta};
-    const usable=raw?.[7]==="实测"&&Number.isFinite(raw[0])&&raw[6]>0&&raw[5]===0&&o[3]>0;
+    const zone=i=>{
+      const valid=columns.regionValid(regions,i),status=regions?.[i+4]||columns.unavailable(regions,i);
+      return {mean:valid?regions[i]:null,net:valid?regions[i+1]:null,pixels:regions?.[i+2],
+        status:!valid&&status==="实测"?"饱和或取样信息不足":status};
+    };
+    const extra={regions,bg:raw?.[2],pixels:raw?.[6],mem:zone(0),inner:zone(5),whole:zone(10),delta:columns.difference(regions)};
+    const usable=columns.coreValid(raw,o[3]);
     if(usable)return {...extra,mean:raw[0],net:raw[3],status:"实测"};
     const status=raw?.[7]==="实测"?"饱和或取样信息不足":raw?.[7]||"未保存该通道";
     return {...extra,mean:null,net:null,status};
@@ -126,8 +168,8 @@ window.GUVSelectionModel=function(study,flow){
     return tracks.sort((a,b)=>(a.qualityRank??Infinity)-(b.qualityRank??Infinity)||collator.compare(a.id,b.id));
   }
   function base(field){
-    const draft=flow.read(),live=flow.liveFilters(draft),cfg=live||flow.def;
-    const signature=JSON.stringify([cfg.cohort,cfg.ranges,cfg.clearOnly,cfg.clearStrictness,cfg.stability,cfg.topN]);
+    const draft=savedOnly?null:flow.read(),live=flow.liveFilters(draft),cfg=live||flow.def;
+    const signature=JSON.stringify([cfg.cohort,cfg.ranges,cfg.clearOnly,cfg.clearStrictness,cfg.stability,cfg.topN,cfg.quality]);
     if(cache.get(field)?.signature===signature)return cache.get(field);
     const ref=cfg.cohort.mode!=="all"?(cfg.cohort.frames[field.key]??field.frames[0].sourceFrame):null;
     const range=cfg.ranges[field.spatialUnit]||field.smartSizeRange||[0,0];
@@ -137,10 +179,10 @@ window.GUVSelectionModel=function(study,flow){
     // When there are no edits it can reuse the exact decision drawn on the canvas.
     const visible=flow.previewSettings();
     const edits=Object.values(current).some(m=>m[field.key]?.length);
-    const shared=!edits&&(!draft||live)&&["cohort","ranges","clearOnly","clearStrictness","stability","topN"]
+    const shared=!savedOnly&&!edits&&(!draft||live)&&["cohort","ranges","clearOnly","clearStrictness","stability","topN","quality"]
       .every(k=>flow.same(cfg[k],visible[k]))?flow.selection(field):null;
     const pick=shared&&!shared.identityPreview?shared:
-      GUVStability.select(field,ids,range,cfg.clearOnly,cfg.clearStrictness,cfg.stability,ref,cfg.topN,[],[],cfg.cohort.mode);
+      GUVStability.select(field,ids,range,cfg.clearOnly,cfg.clearStrictness,cfg.stability,ref,cfg.topN,[],[],cfg.cohort.mode,[],cfg.quality);
     const byId=new Map();
     const pending=new Set((field.openIdentity||[]).filter(e=>e.provisional).map(e=>e.id));
     const ratio=spatialScale(field);
@@ -176,7 +218,7 @@ window.GUVSelectionModel=function(study,flow){
         cfg.cohort.mode==="since"?(track.all.size&&[...track.all.keys()].some(i=>i>=refIndex)?"":"统计时间窗内没有实测"):
         refIndex!==null&&!track.all.has(refIndex)?"对照第 "+ref+" 帧没有该编号":"";
     }
-    const result={signature,tracks,frames,pick,first:["since","anchor"].includes(cfg.cohort.mode)?refIndex:0,view:null};
+    const result={signature,scope:cfg.cohort.mode+":"+ref,tracks,frames,pick,first:["since","anchor"].includes(cfg.cohort.mode)?refIndex:0,view:null};
     cache.set(field,result);
     return result;
   }
@@ -205,7 +247,7 @@ window.GUVSelectionModel=function(study,flow){
         return {...tr,rows,removed,added,candidate,count:rows.size};
       });
       const byId=new Map(tracks.map(tr=>[tr.id,tr]));
-      data.view={tracks,byId,frames:data.frames.map((fr,t)=>{const row=summarize(fr,t,byId);if(t<data.first)row.count=null;return row;})};
+      data.view={scope:data.scope,tracks,byId,frames:data.frames.map((fr,t)=>{const row=summarize(fr,t,byId);if(t<data.first)row.count=null;return row;})};
     }
     return data.view;
   }
@@ -263,16 +305,18 @@ window.GUVSelectionModel=function(study,flow){
     }
     return {write,save};
   }
+  const shapeHeaders=["实测轮廓面积","实测轮廓周长","外接矩形长边","外接矩形短边","长宽比","圆度","凸实度"];
+  const shapeValues=o=>o?.raw?.[27]?[o.raw[19],...o.raw[27]]:Array(7).fill(null);
   function download(){
     const {write,save}=csvFile("入选明细_所有视野逐球逐帧各通道.csv");
-    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道序号","通道","原始均值","扣背景均值","强度单位","定量状态",...extraHeaders,...(hasRegions?["分区背景P20","膜区减内部",...widthHeaders]:[])]);
+    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders,...shapeHeaders]);
     for(const field of fields){
       for(const frame of view(field).frames){
         for(const o of frame.objects){
           for(const channel of field.channels){
             const v=o.signals[channel.id];
             write([field.key,field.label,frame.n,frame.minute,o.id,o.provisional?"身份待定":"明确",
-              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,v.mean,v.net,field.signalUnit,v.status,...(hasRegions?[...(v.regions||Array(10).fill(null)),v.bg,v.delta,...widths(field)]:[])]);
+              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o)]);
           }
         }
       }
@@ -285,8 +329,7 @@ window.GUVSelectionModel=function(study,flow){
     if(!track)return;
     const {write,save}=csvFile(id+"_逐帧实测.csv");
     write(["视野编号","视野","原始帧","时间(min)","GUV编号","本帧入选","说明","编号状态","检测直径",
-      "实测等效直径","截面积","长度单位","通道序号","通道","原始均值","扣背景均值","强度单位","定量状态",
-      ...extraHeaders,...(hasRegions?["分区背景P20","膜区减内部",...widthHeaders]:[])]);
+      "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders,...shapeHeaders]);
     field.frames.forEach((fr,t)=>{
       const o=track.all.get(t),kept=o&&!track.candidate&&!track.removed&&track.rows.has(t);
       const note=!o?"本帧缺测":track.removed?"已移除":kept?(track.added?"手动加入":"入选"):
@@ -295,8 +338,7 @@ window.GUVSelectionModel=function(study,flow){
         const v=o?.signals[channel.id];
         write([field.key,field.label,fr.sourceFrame,fr.minute,id,kept?"是":"否",note,
           !o?"缺测":o.provisional?"身份待定":"明确",o?.detectedDiameter,o?.d,o?.area,field.spatialUnit,
-          channel.id+1,channel.name,v?.mean,v?.net,field.signalUnit,v?.status??"缺测",
-          ...(hasRegions?[...(v?.regions||Array(10).fill(null)),v?.bg,v?.delta,...widths(field)]:[])]);
+          channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o)]);
       }
     });
     save();
@@ -314,21 +356,57 @@ window.GUVSelectionModel=function(study,flow){
     }
     return [n,n?mean:null,n>1?Math.sqrt(Math.max(0,m2)/(n-1)):null];
   }
+  const frozenViews=new WeakMap();
+  function frozenView(field){
+    if(frozenViews.has(field))return frozenViews.get(field);
+    const roster=study.confirmedRoster,rows=roster?.fields?.[field.key];
+    const invalid=()=>{throw Error("确认记录与原图观测不匹配，请核对本版完整 CSV。")};
+    if(roster?.version!==1||!Array.isArray(rows)||rows.length!==field.frames.length)invalid();
+    const ids=GUVReliable.idsFrom(field),list=[];
+    for(let i=0;i<rows.length;i++){
+      const saved=rows[i];
+      if(saved===null)continue;
+      const fr=field.frames[i];
+      if(!Array.isArray(saved)||saved.length!==4)invalid();
+      const [n,detected,clear,selected]=saved;
+      if(n!==fr.sourceFrame||detected!==fr.objects.length||!Number.isInteger(clear)||clear<0||
+         clear>detected||!Array.isArray(selected)||new Set(selected).size!==selected.length)invalid();
+      const objects=selected.map(pos=>{
+        if(!Number.isInteger(pos)||pos<0||pos>=detected)invalid();
+        return observation(field,fr.objects[pos],ids[i][pos]<=0);
+      });
+      list.push({frame:{n,minute:fr.minute,count:objects.length,objects},index:i,clear,detected});
+    }
+    frozenViews.set(field,list);
+    return list;
+  }
+  function* selectedFrames(field){
+    if(savedOnly&&study.simpleAnalysis?.stage==="confirmed"&&study.confirmedRoster!=null){
+      yield* frozenView(field);return;
+    }
+    const data=base(field),frames=view(field).frames;
+    for(let i=Math.max(0,data.first);i<frames.length;i++){
+      const frame=frames[i],size=data.pick.sizes[i];
+      if(!size||size.outside||frame.count==null)continue;
+      yield {frame,index:i,clear:size.clearCount,detected:field.frames[i].objects.length};
+    }
+  }
   function downloadGroup(){
     const {write,save}=csvFile("入选组逐帧汇总.csv");
     const headers=["视野编号","视野","原始帧","时间(min)","通道编号","通道名","入选数","长度单位","面积单位","强度单位"];
-    for(const name of ["等效直径","截面积","原始荧光","扣背景荧光",...extraMetrics]){
+    const extraMetrics=hasRegions?[...columns.regions.flatMap(columns.names),columns.delta]:[];
+    for(const name of ["等效直径","截面积",...columns.names("core"),...extraMetrics]){
       headers.push(name+"有效数",name+"均值",name+"样本标准差");
     }
-    if(hasRegions)headers.push("膜区减内部有效数","膜区减内部均值","膜区减内部样本标准差",...widthHeaders);
+    if(hasRegions)headers.push(...widthHeaders);
     write(headers);
     for(const field of fields){
-      for(const {n,minute,objects} of view(field).frames.slice(base(field).first)){
+      for(const {frame:{n,minute,objects}} of selectedFrames(field)){
         const d=groupValues(objects,o=>o.d),area=groupValues(objects,o=>o.area);
         for(const ch of field.channels){
           const raw=groupValues(objects,o=>o.signals[ch.id].mean);
           const net=groupValues(objects,o=>o.signals[ch.id].net);
-          const extra=hasRegions?[0,1,5,6].flatMap(i=>groupValues(objects,o=>o.signals[ch.id].regions?.[i])):[];
+          const extra=hasRegions?columns.regions.flatMap(zone=>["mean","net"].flatMap(k=>groupValues(objects,o=>o.signals[ch.id][zone][k]))):[];
           write([field.key,field.label,n,minute,ch.id+1,ch.name,objects.length,field.spatialUnit,
             field.spatialUnit+"²",field.signalUnit,...d,...area,...raw,...net,...extra,...(hasRegions?[...groupValues(objects,o=>o.signals[ch.id].delta),...widths(field)]:[])]);
         }
@@ -345,17 +423,26 @@ window.GUVSelectionModel=function(study,flow){
     for(const field of fields)cache.delete(field);
   }
   function pending(){
+    if(savedOnly)return false;
     const state=flow.read();
     return !!(state&&!state.next&&(state.draft||state.incomplete)&&!flow.liveFilters(state));
   }
-  async function confirm(progress,eventDetection){
+  async function confirm(progress,eventDetection,shapeMode){
     if(pending())throw Error("请先完成参数调整，再确认名单。");
     manual.refresh();
     if(!flow.same(lists(manual.current),current))throw Error("名单已在其他窗口修改，请刷新复核。");
     const selection=flow.liveFilters(flow.read());
-    return flow.run({action:"confirm",...current,eventDetection,...(selection?{selection}:{})},progress);
+    return flow.run({action:"confirm",...current,eventDetection,...(shapeMode?{shapeMode}:{}),...(selection?{selection}:{})},progress);
   }
-  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
+  const sheet={fields,view,selectedFrames,groupValues,csvFile,sync,hasRegions,savedOnly,get pending(){return pending();}};
+  if(savedOnly)return Object.freeze(sheet);
+  let frozenSheet;
+  function sheetForExport(confirmed){
+    if(!confirmed)return sheet;
+    frozenSheet??=GUVSelectionModel(study,flow,{savedOnly:true});
+    return frozenSheet;
+  }
+  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
     hasGroup:study.simpleAnalysis?.groupSummaryVersion>=1,
     needsPaired:hasRegions&&!(study.simpleAnalysis?.groupSummaryVersion>=2),
     remove:(field,id)=>edit(field,id,"remove"),restore:(field,id)=>edit(field,id,"restore"),

@@ -131,6 +131,25 @@ class ProjectFiles(unittest.TestCase):
                 self.assertFalse(final.exists())
                 self.assertFalse(list(self.root.iterdir()))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows folder inheritance")
+    def test_published_folder_uses_normal_inheritance_only_for_new_results(self):
+        from guvstudio.project import staging
+
+        final = self.root / "正常项目"
+        with patch.object(staging.tempfile, "mkdtemp", wraps=tempfile.mkdtemp) as private:
+            with staged_directory(final, lambda: None) as stage:
+                self.assertFalse(stage.name.startswith("."))
+                self.assertTrue(stage.name.endswith(".running"))
+                (stage / "数据.csv").write_bytes(b"saved")
+                self.assertFalse(final.exists())
+            private.assert_not_called()
+            self.assertEqual((final / "数据.csv").read_bytes(), b"saved")
+            with staged_directory(self.root / "preview", lambda: None, publish=False) as stage:
+                private.assert_called_once()
+                self.assertTrue(stage.is_dir())
+            self.assertFalse(stage.exists())
+        self.assertEqual(list(self.root.iterdir()), [final])
+
     def test_same_name_race_and_retry(self):
         final = self.root / "report"
         foreign = self.root / ".GUV-foreign.running"

@@ -323,7 +323,7 @@ class ReviewPlanTests(TemporaryProject):
         project = project_view(study())
         for changes in (
             dict(workers=True),
-            dict(workers=13),
+            dict(workers=33),
             dict(clearOnly=1),
             dict(action="trial", trialFrames=2),
             dict(action="trial", trialFrames=11),

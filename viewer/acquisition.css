@@ -1,0 +1,16 @@
+#acquisition-panel {margin:0 0 9px; border:1px solid #cfdfdf; border-radius:8px; background:#f7fbfa; color:#203b43; font-size:13px; min-width:0}
+#acquisition-panel summary {color:#125c5b; font-size:13px; font-weight:650; cursor:pointer; padding:7px 11px; line-height:1.6}
+#acquisition-current {margin-left:10px; font-weight:500; color:#395d6a; overflow-wrap:anywhere}
+#acquisition-panel .acq-tools {display:flex; gap:6px 18px; align-items:baseline; justify-content:space-between; flex-wrap:wrap; padding:0 12px 8px}
+#acquisition-panel a {color:#006c6a; text-decoration:underline; font-weight:600}
+#acquisition-panel p {margin:7px 12px 9px; line-height:1.55; color:#435f65; font-size:12px}
+#acquisition-content {max-height:min(355px,43vh); overflow:auto; background:white; border-block:1px solid #dce8e8; scroll-padding-top:48px}
+#acquisition-content table {width:100%; table-layout:auto; border-collapse:separate; border-spacing:0; font-size:13px; line-height:1.5; font-variant-numeric:tabular-nums}
+#acquisition-content :is(th,td) {text-align:left; min-width:126px; max-width:330px; padding:5px 12px; color:#203b43; white-space:normal; overflow-wrap:anywhere; border:0; border-bottom:1px solid #e6eeee; vertical-align:top; background:white}
+#acquisition-content th {font-weight:550; position:sticky; left:0; z-index:1; min-width:100px; background:#f6fafb}
+#acquisition-content thead th {position:sticky; top:0; left:auto; z-index:2; background:#ecf4f5; vertical-align:middle}
+#acquisition-content thead th:first-child {left:0; z-index:3}
+#acquisition-content button {width:auto; min-height:28px; padding:3px 10px; border-radius:6px; font-size:13px; border:1px solid #bfd4d5; color:#155b5b; background:white; cursor:pointer}
+#acquisition-content button[aria-pressed=true] {background:#086b68; color:white; border-color:#086b68}
+#acquisition-content td.acq-active {background:#effaf6; color:#0c5551}
+#acquisition-content tbody+tbody tr:first-child>* {border-top:2px solid #c6dada}

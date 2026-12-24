@@ -1,9 +1,9 @@
 """Convert measurements into one field record and save alternate tracking fits."""
 
-from pathlib import Path
-
 from guvstudio.core.geometry import fixed_guv_id, track_guv_id
 from guvstudio.imaging import sources as source_io
+from guvstudio.imaging.brightfield import label
+from guvstudio.imaging.intake import source_display_name
 from guvstudio.imaging.sources import signal_unit, spatial_scale, spatial_unit
 from guvstudio.measurement import region_signal
 from guvstudio.pipeline.request import Execution
@@ -21,19 +21,20 @@ def field_record(
     seed = item["seed_index"]
     dataset_meta = source_io.source_data(source)
     names = dataset_meta.channel_names
+    membrane = item.get("displayMembrane", source.membrane)
     field = dict(
         regionFluorescence=region_signal.method(field_options.region_widths),
         key=item["key"],
         file=item["file"],
         label=item["label"],
-        source=Path(source.path).name,
+        source=source_display_name(source.path, getattr(source, "files", None)),
         native=item["size"],
         width=item["width"],
         height=item["height"],
         pixelUm=source.pixel_um,
         pixelScale=spatial_scale(source),
         spatialUnit=spatial_unit(source),
-        signalUnit=signal_unit(dataset_meta),
+        signalUnit=signal_unit(dataset_meta, source),
         candidateMode=field_options.candidate_mode,
         outlineMethod=field_options.segmentation_strategy,
         detectionPolicy=field_options.detection_policy,
@@ -77,9 +78,10 @@ def field_record(
         signalNote=getattr(dataset_meta, "signal_note", "CZI 原始像素"),
         relative=getattr(dataset_meta, "relative", True),
         format=getattr(dataset_meta, "kind", "CZI"),
-        hasMembrane=source.membrane is not None and source.membrane != source.egfp,
+        hasMembrane=membrane is not None and membrane != source.egfp,
         egfpLabel=names[source.egfp],
-        membraneLabel=names.get(source.membrane),
+        membraneLabel=names.get(membrane),
+        membraneChannel=membrane,
         primary=source.egfp,
         locator=item["locator"],
         seedFrame=None if job.is_open else item["times"][seed] + 1,
@@ -93,6 +95,24 @@ def field_record(
         referenceAll=bool(csv_path and job.is_open and field_options.csv_samples == 0),
         referenceIds=[id_ for id_, _ in slots],
     )
+    bf = getattr(source, "brightfield", None)
+    if bf is not None:
+        field["brightfield"] = bf
+        field["brightfieldLabel"] = label(names[bf])
+        if bf == source.egfp:
+            field["egfpLabel"] = label(names[bf])
+            field["channels"][0]["name"] = label(names[bf])
+    extra_channels = [
+        dict(id=c, name=label(names[c]) if c == bf else names[c])
+        for c in item.get("images", ())
+        if c not in item["channels"]
+    ]
+    if extra_channels:
+        field["imageChannels"] = [*field["channels"], *extra_channels]
+    if not req.live:
+        from guvstudio.imaging.acquisition import attach
+
+        attach(field, dataset_meta, item)
     if "trackingStartFrame" in item:
         field["trackingStartFrame"] = item["trackingStartFrame"]
     if "localRecovery" in item:

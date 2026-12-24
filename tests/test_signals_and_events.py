@@ -112,6 +112,23 @@ class EventDetection(unittest.TestCase):
         self.assertFalse(pairs(tracks, overlap=11))
         self.assertAlmostEqual(pairs(tracks, overlap=10)[0][7], 10)
 
+    def test_one_change_interval_is_never_scored_as_synchrony(self):
+        for a, b, direction in [
+            ([10, 12], [10, 12], "变大"),
+            ([12, 10], [12, 10], "变小"),
+            ([10, 12], [12, 10], "一大一小"),
+        ]:
+            tracks = {"A": trajectory(a), "B": trajectory(b, 11)}
+            for threshold in (0, 25, 100):
+                (pair,) = pairs(tracks, overlap=threshold)
+                self.assertEqual(pair[2], f"邻近{direction}（待核）")
+                self.assertIsNone(pair[7])
+            self.assertFalse(pairs(tracks, minFrames=3))
+        # Nominally three measurements, but one track contains just one rising interval.
+        tracks = {"A": trajectory([10, 10, 12]), "B": trajectory([10, 11, 12], 11)}
+        event = events.pair_event(("A", 1), ("B", 1), 1, 3, [1, 0, -1], tracks, 0.1)
+        self.assertIsNone(event[7])
+
     @unittest.skipUnless(shutil.which("node"), "Node.js required for offline-view parity")
     def test_offline_event_rows_match_python_in_calibrated_units(self):
         path = Path(__file__).resolve().parents[1] / "viewer" / "size_events.js"
@@ -120,6 +137,8 @@ class EventDetection(unittest.TestCase):
             "A": trajectory([10, 11, 12, 11, 10]),
             "B": trajectory([12, 11, 10, 11, 12], 12),
             "C": trajectory([10, None, 12, 12, 12], 90),
+            "D": trajectory([10, 12], 150),
+            "E": trajectory([10, 12], 161),
         }
         view = dict(tracks=[])
         for name, track in tracks.items():
@@ -247,7 +266,7 @@ class EventSelection(unittest.TestCase):
         self.assertEqual((count["入选数"], count["尺寸实测数"]), (1, 0))
         self.assertIsNone(count["实测直径中位数"])
         self.assertIsNone(tables["observations"][0]["实测截面积"])
-        self.assertEqual(tables["signals"][0]["原始均值"], 150)
+        self.assertEqual(tables["signals"][0]["固定核心平均荧光（原始）"], 150)
 
     def test_event_csv_uses_only_valid_selected_observations(self):
         field = field_of(
@@ -284,6 +303,17 @@ class EventSelection(unittest.TestCase):
                     self.assertAlmostEqual(float(pair["最小有符号边缘间距"]), 1)
                     self.assertAlmostEqual(float(pair["同步变化重合(%)"]), 100)
 
+    def test_short_pair_csv_and_counts_are_distinct_from_scored_pairs(self):
+        field = field_of(*[[observed(1, d), observed(2, 22 - d)] for d in (10, 12)])
+        with TemporaryDirectory() as directory:
+            stage = self.export(directory, field, eventDetection=CONFIG)
+            settings = json.loads((stage / "统计设置.json").read_text(encoding="utf8"))
+            self.assertEqual(settings["eventCounts"], {"变大": 1, "变小": 1, "邻近一大一小（待核）": 1})
+            with (stage / events.FILE).open(encoding="utf-8-sig", newline="") as stream:
+                (pair,) = [r for r in csv.DictReader(stream) if r["B编号"]]
+            self.assertEqual(pair["事件类型"], "邻近一大一小（待核）")
+            self.assertEqual(pair["同步变化重合(%)"], "")
+
     def test_group_export_uses_valid_per_ball_denominators_and_paired_differences(self):
         a, b, c = [observed(i, d) for i, d in enumerate((10, 11, 12), 1)]
         field = field_of([observed(4, 10)], [a, b, c], [])
@@ -293,8 +323,8 @@ class EventSelection(unittest.TestCase):
         b[13]["1"] = [200, 200, 100, 100, 1, 0, 1000, "实测"]
         c[13]["1"] = [500, 450, 100, 400, None, 1, 100, "达到编码上限"]
         missing = [None, None, 0, None, "有效像素不足"]
-        a[25] = {"1": [500, 400, 100, 0, "实测", 300, 200, 900, 0, "实测"]}
-        b[25] = {"1": [300, 200, 50, 0, "实测", *missing]}
+        a[25] = {"1": [500, 400, 100, 0, "实测", 300, 200, 900, 0, "实测", 330, 230, 950, 0, "实测"]}
+        b[25] = {"1": [300, 200, 50, 0, "实测", *missing, 180, 80, 65, 0, "实测"]}
         c[25] = {"1": [*missing, 500, 400, 50, 0, "实测"]}
         with TemporaryDirectory() as directory:
             stage = self.export(directory, field, cohort=dict(mode="anchor", frames={"01_00": 2}))
@@ -307,17 +337,20 @@ class EventSelection(unittest.TestCase):
             )
             self.assertAlmostEqual(float(channel["等效直径均值"]), 11)
             self.assertAlmostEqual(float(channel["等效直径样本标准差"]), 1)
-        self.assertEqual(gfp["原始荧光有效数"], "2")
-        self.assertAlmostEqual(float(gfp["原始荧光均值"]), 100)
-        self.assertAlmostEqual(float(gfp["原始荧光样本标准差"]), 100 * 2**0.5)
-        self.assertAlmostEqual(float(gfp["扣背景荧光均值"]), 0)
-        self.assertAlmostEqual(float(gfp["膜区原始荧光均值"]), 400)
-        self.assertAlmostEqual(float(gfp["内部原始荧光均值"]), 400)
-        self.assertEqual(gfp["膜区减内部有效数"], "1")
-        self.assertAlmostEqual(float(gfp["膜区减内部均值"]), 200)
-        self.assertEqual(gfp["膜区减内部样本标准差"], "")
+        self.assertEqual(gfp["固定核心平均荧光（原始）有效数"], "2")
+        self.assertAlmostEqual(float(gfp["固定核心平均荧光（原始）均值"]), 100)
+        self.assertAlmostEqual(float(gfp["固定核心平均荧光（原始）样本标准差"]), 100 * 2**0.5)
+        self.assertAlmostEqual(float(gfp["固定核心平均荧光（扣背景）均值"]), 0)
+        self.assertAlmostEqual(float(gfp["膜区平均荧光（原始）均值"]), 400)
+        self.assertAlmostEqual(float(gfp["内部平均荧光（原始）均值"]), 400)
+        self.assertEqual(gfp["全轮廓内平均荧光（原始）有效数"], "2")
+        self.assertAlmostEqual(float(gfp["全轮廓内平均荧光（原始）均值"]), 255)
+        self.assertAlmostEqual(float(gfp["全轮廓内平均荧光（扣背景）均值"]), 155)
+        self.assertEqual(gfp["膜区减内部平均荧光差（原始）有效数"], "1")
+        self.assertAlmostEqual(float(gfp["膜区减内部平均荧光差（原始）均值"]), 200)
+        self.assertEqual(gfp["膜区减内部平均荧光差（原始）样本标准差"], "")
         self.assertEqual([float(gfp[k]) for k in region_signal.WIDTH_HEADERS], [2, 3, 1])
-        self.assertEqual((cy5["原始荧光有效数"], cy5["原始荧光均值"]), ("0", ""))
+        self.assertEqual((cy5["固定核心平均荧光（原始）有效数"], cy5["固定核心平均荧光（原始）均值"]), ("0", ""))
         for channel in (empty_gfp, empty_cy5):
             self.assertEqual((channel["原始帧"], channel["入选数"], channel["等效直径均值"]), ("3", "0", ""))
 

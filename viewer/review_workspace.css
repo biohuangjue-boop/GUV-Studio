@@ -16,12 +16,25 @@ summary {cursor:pointer}
 #review-cancel {color:#863f1c;border-color:#dcbcae;font-size:13px;padding:5px 9px}
 #review-cancel-status {font-size:12px;color:#82460d}
 #review-progress:has(+.review-feedback) {margin-top:3px}
+#draft-changes {flex-basis:100%;font-size:13px;color:#34595b}
+#draft-changes summary {cursor:pointer;color:var(--accent);font-weight:600}
+#draft-changes ul {padding-left:21px;margin:6px 0;line-height:1.6;overflow-wrap:anywhere}
+#review-progress:not([hidden]) ~ #draft-changes {display:none}
 #apply-impact {overflow-wrap:anywhere;color:#405b67}
 #apply-impact[data-kind] {border-left:3px solid #007e80;padding-left:8px}
 #apply-impact:is([data-kind=detect],[data-kind=track],[data-kind=search],[data-kind=extend]) {border-left-color:#b77528}
-#review-progress:not([hidden]) + .review-feedback #apply-impact {display:none}
+#review-progress:not([hidden]) + .review-feedback #draft-changes {flex-basis:100%;font-size:13px;color:#34595b}
+#draft-changes summary {cursor:pointer;color:var(--accent);font-weight:600}
+#draft-changes ul {padding-left:21px;margin:6px 0;line-height:1.6;overflow-wrap:anywhere}
+#review-progress:not([hidden]) ~ #draft-changes {display:none}
+#apply-impact {display:none}
 #frame-hotkeys {margin-left:auto;font-size:12px}
 .navigation a {margin-left:0}
+.navigation .manual-link {display:inline-flex;align-items:center;color:#09655d}
+@media (max-width:700px) {
+  .navigation .manual-link {padding:8px 6px}
+  .navigation #frame-hotkeys {display:none}
+}
 .navigation #frame-hotkeys~a:last-child {padding-left:12px}
 .flow-panel>div:first-child {flex:1 1 auto}
 .flow-panel .flow-actions {gap:7px 10px}
@@ -213,3 +226,30 @@ summary {cursor:pointer}
   .trial-grid #applyFull {flex-grow:1}
   .trial-grid #frame {width:auto}
 }
+#score-help, .top-table .score-link { color:#135e54; background:#f0f8f6; border:1px solid #bdd9d2; border-radius:5px; padding:4px 7px; font-size:13px; white-space:nowrap; line-height:1.35; cursor:pointer }
+#score-help:hover, .top-table .score-link:hover { background:#dbefea; text-decoration:underline }
+dialog.score-guide { box-sizing:border-box; width:min(680px,95vw); max-height:90vh; padding:0; color:#1b3535; border:1px solid #cededb; border-radius:13px; box-shadow:0 12px 40px #0b32333b; font-size:14px; line-height:1.6; text-align:left }
+dialog.score-guide::backdrop { background:rgba(12,32,38,.45) }
+.score-head { position:sticky; top:0; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 19px; background:white; border-bottom:1px solid #dbe8e5 }
+.score-head h2 { font-size:17px; margin:0; color:#18413f; overflow-wrap:anywhere }
+.score-head button { padding:5px 10px; color:white; background:#165d54; border-radius:6px; border:none; white-space:nowrap; cursor:pointer }
+.score-body { padding:14px 19px 20px; background:white }
+.score-body h3 { font-size:15px; color:#173c3b; margin:14px 0 7px }
+.score-body p { margin:5px 0 9px; font-size:14px; line-height:1.65 }
+.score-body .score-note { background:#edf7f4; color:#125347; padding:9px 12px; border-radius:6px; margin:0 }
+.score-values { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:9px; margin:10px 0 }
+.score-values section { border:1px solid #d1e4df; padding:10px 12px; border-radius:7px; font-size:13px; margin:0; background:#fbfdfc }
+.score-values section div { display:flex; justify-content:space-between; gap:6px; padding:3px 0; font-variant-numeric:tabular-nums }
+.score-body summary { color:#17655c; cursor:pointer }
+
+#review-expert:not([hidden]){
+  position:fixed;right:10px;top:85px;bottom:14px;z-index:40;
+  width:min(545px,94vw);padding:0 14px 14px;overflow:auto;overscroll-behavior:contain;
+  border:1px solid #b9d6ce;border-radius:12px;background:white;box-shadow:0 12px 45px #143e4333
+}
+#review-expert .expert-close-row{display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:#fff;padding:9px 0;border-bottom:1px solid #d9e9e7;z-index:2}
+#review-expert #expert-controls,#review-expert #expert-controls>*{min-width:0;max-width:100%}
+#review-expert #expert-controls :is(.form-grid,.strategy-grid){grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}
+.chart-toolbar:has(#top-enabled:not(:checked)) :is(#score-help,#top-limit-label){display:none}
+#shape-single{width:100%;font-size:12px;line-height:1.45;padding:3px 6px;height:auto;min-height:26px;margin:4px 0;background:#e9f6f3;color:#076456}
+#shape-group{color:#075d57;border:1px solid #a9cfc5;background:#ebf6f2}

@@ -1,5 +1,6 @@
 """Bounded, field-local storage for decoded planes that do not fit in the RAM cache."""
 
+import os
 import shutil
 import tempfile
 import zlib
@@ -15,6 +16,7 @@ class TemporaryPlanes:
 
     def __init__(self, directory):
         self.directory = directory
+        self._private = None
         self.file = None
         self.entries = {}
         self.used = self.hits = 0
@@ -26,10 +28,15 @@ class TemporaryPlanes:
             return
         try:
             if self.file is None:
+                # On Windows the output may be visible to a whole team. Keep
+                # uncompressed source planes in a private, per-job temp directory.
+                if os.name == "nt":
+                    self._private = tempfile.TemporaryDirectory(prefix="GUV-planes-")
+                    self.directory = self._private.name
                 free = shutil.disk_usage(self.directory).free
                 self.limit = min(1024 * MIB, max(0, free - 2048 * MIB) // 4)
                 if self.limit < raw.nbytes:
-                    self.disabled = True
+                    self.close()
                     return
                 self.file = tempfile.TemporaryFile(
                     mode="w+b", dir=self.directory, prefix=".guv-planes-", buffering=0
@@ -68,3 +75,7 @@ class TemporaryPlanes:
             with suppress(OSError):
                 self.file.close()
             self.file = None
+        if self._private is not None:
+            with suppress(OSError):
+                self._private.cleanup()
+            self._private = None

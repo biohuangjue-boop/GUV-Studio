@@ -11,7 +11,8 @@ window.GUVWorkspace=(()=>{
   function geometryDelta(after,before,hasRegions,channel,geometry){
     const changes=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?a-b:null;
     const a=geometry(after),b=geometry(before);
-    const regions=hasRegions?[0,5].map(i=>changes(after[25]?.[channel]?.[i],before[25]?.[channel]?.[i])):[];
+    const reading=(values,i)=>GUVSignalColumns.regionValid(values,i)?values[i]:null;
+    const regions=hasRegions?[10,0,5].map(i=>changes(reading(after[25]?.[channel],i),reading(before[25]?.[channel],i))):[];
     return [...regions,...a.map((v,i)=>changes(v,b[i]))];
   }
   // Hit test against the measured shape, including non-circular and nested outlines.

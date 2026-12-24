@@ -2,6 +2,7 @@
 
 import ctypes
 import sys
+from collections import deque
 
 
 def attach(root, callback):
@@ -32,6 +33,8 @@ class FileDrop:
         from ctypes import wintypes
 
         self.root = root
+        self._pending = deque()
+        self._callback = callback
         root.update_idletasks()
         self.handle = int(root.tk.call("wm", "frame", root._w), 0)
         user = ctypes.WinDLL("user32", use_last_error=True)
@@ -65,7 +68,9 @@ class FileDrop:
                     query(wparam, i, value, n + 1)
                     paths.append(value.value)
                 if paths:
-                    root.after_idle(lambda: callback(paths))
+                    # The native callback may be nested inside Tcl's own wait loop.
+                    # Re-entering Tk here can abort the entire interpreter.
+                    self._pending.append(tuple(paths))
             finally:
                 finish(wparam)
             return 0
@@ -76,6 +81,13 @@ class FileDrop:
             raise ctypes.WinError(ctypes.get_last_error())
         self.accept(window, True)
 
+    def dispatch(self):
+        # Each import may begin a background probe. Leave any following batches
+        # in the queue until the window is ready for the next one.
+        if self._pending:
+            self._callback(self._pending.popleft())
+
     def close(self):
+        self._pending.clear()
         self.accept(self.handle, False)
         self.set_proc(self.handle, -4, self.previous)

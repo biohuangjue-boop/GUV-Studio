@@ -6,14 +6,16 @@ from guvstudio.selection.clear_rules import evaluate as clarity
 from guvstudio.selection.clear_rules import validate as validate_clarity
 from guvstudio.selection.track_control import validate_stability
 
-RULES = {"cautious": (3, 1), "balanced": (2, 1), "flexible": (2, 2)}
+RULES = {"trajectory": (2, 1), "cautious": (3, 1), "balanced": (2, 1), "flexible": (2, 2)}
 METHOD = {
+    "trajectory": "连续两帧合格。启用清晰单球时，也保留同号清晰观测之间最多三帧位置、尺寸和近圆轮廓吻合的弱边缘实测。",
     "off": "关闭稳定筛选，稳定标记沿用相邻帧同号的原统计口径。",
     "cautious": "同一明确编号在至少三个连续原始帧有合格实测。",
     "balanced": "同一明确编号在至少两个连续原始帧有合格实测。",
     "flexible": "同一明确编号至少两次合格实测，相邻合格观测间最多空过一个原始帧。",
 }
 REASONS = {
+    "track_support": "同号两侧支持 · 原图弱边缘实测",
     "stable": "稳定段内实测",
     "off": "未启用稳定筛选",
     "single_frame": "仅一帧，保留实测，稳定性无法判断",
@@ -129,9 +131,13 @@ def evaluate(
             row.append(reason)
     for run in runs.values():
         admit(run)
+    if stability == "trajectory" and clear_only and assessable:
+        from guvstudio.selection.track_support import support
+
+        support(field, ids, reasons, clear_strictness, check)
     return dict(
         mode=stability,
         assessable=assessable,
         reasons=reasons,
-        kept=[[i for i, v in enumerate(row) if v in ("stable", "single_frame")] for row in reasons],
+        kept=[[i for i, v in enumerate(row) if v in ("stable", "single_frame", "track_support")] for row in reasons],
     )

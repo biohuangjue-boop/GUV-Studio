@@ -7,6 +7,7 @@ if (!study?.fields?.length) {
   $("start-error").hidden = false;
 } else {
   start(study);
+  window.GUVReviewReady?.();
 }
 
 function start(study) {
@@ -158,8 +159,17 @@ function start(study) {
   }
   const isCompare = () => state.compare && state.field.frames.length > 1;
   const channels = field => field.channels ?? [{id:0,name:field.egfpLabel || "EGFP"}];
-  const rawSignal = object => object?.[13] ? object[13][$("trace-channel").value]?.[0] : object?.[5];
-  const ratioSignal = object => object?.[13] ? object[13][$("trace-channel").value]?.[4] : object?.[7];
+  function coreSignal(object,index,legacy){
+    if(!object?.[13])return object?.[12]>0?null:object?.[legacy];
+    const values=object[13][$("trace-channel").value];
+    return GUVSignalColumns.coreValid(values,object[3])?values[index]:null;
+  }
+  const rawSignal = object => coreSignal(object,0,5);
+  const ratioSignal = object => coreSignal(object,4,7);
+  function regionalSignal(object,index){
+    const values=object?.[25]?.[$("trace-channel").value];
+    return GUVSignalColumns.regionValid(values,index)?values[index]:null;
+  }
   const PAGE_SIZE = 25;
   let sizePage = 0;
   let renderedSizePage = null;
@@ -182,6 +192,9 @@ function start(study) {
     if(o&&onlySelected()&&!activeSelection?.keep.has(o))return null;
     switch ($("metric").value) {
       case "5": return rawSignal(o);
+      case "whole": return regionalSignal(o,10);
+      case "mem": return regionalSignal(o,0);
+      case "inner": return regionalSignal(o,5);
       case "7": return ratioSignal(o);
       case "4": return o?.[4];
       case "11": return o?.[11];
@@ -207,10 +220,24 @@ function start(study) {
     return o[14] || (o[4] == null ? "未记录合格尺寸" : "已测");
   }
 
+  function membraneChannel(field) {
+    if(!field.hasMembrane)return null;
+    if(Number.isInteger(field.membraneChannel)){
+      return field.membraneChannel===field.brightfield||field.membraneChannel===field.primary?null:field.membraneChannel;
+    }
+    // Older studies stored only a label and the tracking locator. A locator
+    // explicitly set to brightfield must never be tinted as a membrane.
+    const named=(field.channels||[]).filter(c=>field.membraneLabel&&c.name===field.membraneLabel&&
+      c.id!==field.brightfield&&c.id!==field.primary);
+    if(named.length===1)return named[0].id;
+    if(Number.isInteger(field.brightfield))return null;
+    return field.locator;
+  }
+
   function imagePath(field, t, channel) {
     if (field.channels) {
       if (channel==="egfp") channel=`c${field.primary}`;
-      if (channel==="at647") channel=`c${field.locator}`;
+      if (channel==="at647") channel=`c${membraneChannel(field)}`;
       if (!field.frames[t].images.includes(Number(channel.slice(1)))) return null;
     }
     return `frames/${field.key}/${String(t + 1).padStart(2, "0")}_${channel}.webp`;
@@ -233,15 +260,16 @@ function start(study) {
   }
 
   function frameAsset(field, t) {
-    if (state.channel !== "mix") return asset(imagePath(field,t,state.channel));
-    const key = `${field.key}:${t}`;
+    const bfMix=state.channel==="bright-mix";
+    if (state.channel !== "mix"&&!bfMix) return asset(imagePath(field,t,state.channel));
+    const key = `${field.key}:${t}:${state.channel}`;
     if (blends.has(key)) {
       const result = blends.get(key);
       blends.delete(key);
       blends.set(key,result);
       return result;
     }
-    const a = asset(imagePath(field,t,"at647")), g = asset(imagePath(field,t,"egfp"));
+    const a = asset(imagePath(field,t,bfMix?"c"+field.brightfield:"at647")), g = asset(imagePath(field,t,"egfp"));
     if (a.status === "unavailable" || g.status === "unavailable") return {status:"unavailable"};
     if (a.status === "error" || g.status === "error") return {status: "error"};
     if (a.status !== "ready" || g.status !== "ready") return {status: "loading"};
@@ -256,10 +284,18 @@ function start(study) {
       context.globalCompositeOperation = "source-over";
       return buffer;
     };
-    const image = tint(a.image,"#ff00ff");
+    const image = tint(a.image,bfMix?"#dfdfdf":"#ff00ff");
     const context = image.getContext("2d");
-    context.globalCompositeOperation = "lighter";
-    context.drawImage(tint(g.image,"#00ff00"),0,0);
+    const green=tint(g.image,"#00ff00");
+    if(bfMix){
+      // Compress midtones only in the overlay. Canvas compositing also
+      // works on local file URLs where reading image pixels is restricted.
+      const signal=green.getContext("2d");
+      signal.globalCompositeOperation="multiply";
+      for(let n=0;n<3;n++)signal.drawImage(g.image,0,0);
+      context.globalCompositeOperation="screen";
+    }else context.globalCompositeOperation="lighter";
+    context.drawImage(green,0,0);
     context.globalCompositeOperation = "source-over";
     const entry = {image, status: "ready"};
     blends.set(key,entry);
@@ -302,18 +338,34 @@ function start(study) {
       state.id=first?pick.label.get(first)||first[0]:state.id;
     }
     preferredTrack=null;
-    state.channel = state.field.hasMembrane ? "mix" : "egfp";
-    if (state.field.smartLocator && !state.field.hasMembrane && state.field.locator!==state.field.primary)
+    const membrane=membraneChannel(state.field);
+    const hasMix=state.field.hasMembrane&&(!state.field.channels||Number.isInteger(membrane));
+    const locateBF=Number.isInteger(state.field.brightfield)&&state.field.locator===state.field.brightfield;
+    state.channel = hasMix ? "mix" : "egfp";
+    if (locateBF || state.field.smartLocator && !hasMix && state.field.locator!==state.field.primary)
       state.channel=`c${state.field.locator}`;
-    const images=channels(state.field).map(c=>option(state.field.channels?`c${c.id}`:"egfp",c.name));
-    if (state.field.hasMembrane) {
-      images.unshift(option("mix","主通道与定位膜叠加"));
-      if (!channels(state.field).some(c=>c.id===state.field.locator))
-        images.push(option("at647",state.field.membraneLabel || "定位膜通道"));
+    const available=state.field.imageChannels||channels(state.field);
+    const images=available.map(c=>option(state.field.channels?`c${c.id}`:"egfp",c.name));
+    if (Number.isInteger(state.field.brightfield)&&state.field.brightfield!==state.field.primary) {
+      const bf=state.field.brightfield;
+      if(!available.some(c=>c.id===bf))images.push(option("c"+bf,state.field.brightfieldLabel||"明场"));
+      images.push(option("bright-mix","明场与主通道叠加"));
+    }
+    if (hasMix) {
+      images.unshift(option("mix","主通道与膜通道叠加"));
+      if (!available.some(c=>c.id===membrane))
+        images.push(option("at647",state.field.membraneLabel || "膜通道"));
     }
     if (state.field.channels && state.channel==="egfp") state.channel=`c${state.field.primary}`;
     $("image-channel").replaceChildren(...images);
     $("image-channel").value=state.channel;
+    const gray=GUVSignalColumns.brightfieldOnly(state.field);
+    const mixedBF=Number.isInteger(state.field.brightfield)&&!gray;
+    $("brightfield-note").hidden=!gray;
+    $("acquisition-tip").textContent=gray?"本视野仅记录了明场。":
+      mixedBF?"点击明场只切换图像，定量曲线保留荧光通道。":"点击通道名，同步切换定量曲线";
+    if(mixedBF)$("image-channel").dataset.tip="切换图像不会改变定量通道。叠加时用绿色显示主通道，淡化较弱的背景。比较强度请查看单通道和原始读数。";
+    else delete $("image-channel").dataset.tip;
     $("trace-channel").replaceChildren(...channels(state.field).map(c=>option(c.id,c.name)));
     $("trace-channel").value=state.field.primary ?? 0;
     $("edit-x").max = state.field.width-1;
@@ -324,13 +376,13 @@ function start(study) {
     $("auto-review-link").hidden = !state.field.autoReview;
     const openField=state.field.cohortMode==="all_frames";
     bracketRows=[];
-    if(state.field.bracketRecovery?.added){
+    if(state.field.bracketRecovery?.added||state.field.localRecovery?.ringGap?.added){
       state.field.frames.forEach((fr,t)=>fr.objects.forEach(o=>{
         if(o[9]?.includes("双端实测"))bracketRows.push({t,o});
       }));
     }
     $("inspect-bracket").hidden=!bracketRows.length;
-    $("inspect-bracket").textContent="查看单帧补测（"+bracketRows.length+" 处）";
+    $("inspect-bracket").textContent="查看缺口补测（"+bracketRows.length+" 处）";
     $("open-filter-label").hidden=!openField&&!flow;
     $("open-filter").querySelector('[value="uncertain"]').hidden=!openField;
     if(!openField&&$("open-filter").value==="uncertain")$("open-filter").value="visible";
@@ -342,6 +394,15 @@ function start(study) {
       else a.removeAttribute("href");
     }
     const signal = intensityUnit(state.field);
+    const calibrated=sizes!=="px"&&state.field.pixelScale>0;
+    const scaleNote=calibrated?"本视野标定为 "+Number(state.field.pixelScale.toPrecision(6))+" µm/px，直径以 µm 表示，面积以 µm² 表示。":
+      "本次分析未采用物理标定。直径用原图像素 px，面积用 px²。重新导入时，双击数据源打开「通道与空间标定」，检查自动值或填写已知的 µm/px。";
+    for(const [id,limit] of [["flow-low","下限"],["flow-high","上限"]]){
+      const tip=scaleNote+"\n按检测直径筛选。填 0 不限"+limit+"，画面缩放不影响数值。";
+      $(id).dataset.tip=$(id+"-bar").dataset.tip=tip;
+    }
+    $("flow-unit").dataset.tip=scaleNote;
+    $("measured-diameter").dataset.tip=scaleNote+"\n按所选边界的二维面积换算等效圆直径，可能与筛选用的检测直径不同。";
     $("edit-size-label").textContent = `建议等效直径（${sizes}）`;
     const diameterName=state.field.circleSize ? "拟合圆直径" : "等效直径";
     const areaName=state.field.circleSize ? "拟合圆面积" : "面积";
@@ -349,7 +410,7 @@ function start(study) {
     $("trace-area-label").textContent = `${areaName}（${sizes}²）`;
     $("alt-diameter-label").textContent = `${state.field.circleSize ? "轮廓等效直径":"拟合圆直径"}（${sizes}）`;
     $("alt-area-label").textContent = `${state.field.circleSize ? "轮廓面积":"拟合圆面积"}（${sizes}²）`;
-    $("trace-radius-label").textContent = `核心半径（${sizes}）`;
+    $("trace-radius-label").textContent = `固定核心半径（${sizes}）`;
     const {segmentationLabel, centerLabel, hasCenterMeasurements} = state.field;
     const methods = [state.field.areaBoundaryLabel && `计算面积的边界 · ${state.field.areaBoundaryLabel}`,
       segmentationLabel && `分割策略 · ${segmentationLabel}`, centerLabel && `圆心方法 · ${centerLabel}`].filter(Boolean);
@@ -362,7 +423,8 @@ function start(study) {
     if(calibration?.decision==="recalibrated") methods.push("校准 · 已重新校准");
     if(state.field.localRecovery?.positionSearch?.added)methods.push("按已知位置补找 · "+state.field.localRecovery.positionSearch.added+" 条候选");
     if(state.field.localRecovery?.added)methods.push("原图局部补找 · 全段新增 "+state.field.localRecovery.added+" 条实测");
-    if(state.field.bracketRecovery?.enabled)methods.push("10 级双端原图补测 · "+(state.field.bracketRecovery.added||0)+" 个球帧");
+    if(state.field.localRecovery?.ringGap?.added)methods.push("其中短缺口环边补测 "+state.field.localRecovery.ringGap.added+" 条实测");
+    if(state.field.bracketRecovery?.enabled)methods.push("双端原图补测 · "+(state.field.bracketRecovery.added||0)+" 个球帧");
     $("strategy-info").textContent = methods.join("　");
     $("strategy-info").title=calibration?.reason||"";
     $("strategy-info").hidden = methods.length === 0;
@@ -387,13 +449,15 @@ function start(study) {
     const metric = $("metric");
     const selectedMetric=metric.value;
     const metrics=[
-      ["5", `${signal === "ADU" ? "原始强度" : "像素强度"}（${signal}）`],
+      ["5", GUVSignalColumns.name("core","mean",state.field)+" · "+signal],
+      ...(state.field.regionFluorescence ? (state.field.regionFluorescence.version>=3?["whole","mem","inner"]:["mem","inner"])
+        .map(key=>[key,GUVSignalColumns.name(key,"mean",state.field)+" · "+signal]):[]),
       ["4", `${diameterName}（${sizes}）`], ["11", `${areaName}（${sizes}²）`],
       ...(state.field.circleSize ?
         [["contourD",`轮廓等效直径（${sizes}）`],["contourA",`轮廓面积（${sizes}²）`]] :
         [["circleD",`拟合圆直径（${sizes}）`],["circleA",`拟合圆面积（${sizes}²）`]]),
     ];
-    if (state.field.relative !== false) metrics.push(["7","F/F₀"]);
+    if (state.field.relative !== false) metrics.push(["7",GUVSignalColumns.brightfieldOnly(state.field)?"固定核心灰度比 I/I₀":"固定核心 F/F₀"]);
     metric.replaceChildren(...metrics.map(([value,title])=>option(value,title)));
     if (metrics.some(([value])=>value===selectedMetric)) metric.value=selectedMetric;
     sizePage=Math.floor(state.time/PAGE_SIZE);
@@ -421,6 +485,43 @@ function start(study) {
     refresh();
   }
 
+  // View-only warning for a local pair that temporarily resolves as one outline.
+  // Evaluate once per selected trajectory, outside the scoring and measurement paths.
+  let lastContact=null;
+  function showContactCheck(field,id){
+    const button=$("contact-check");
+    if(!button)return;
+    if(lastContact?.field===field&&lastContact.id===id&&lastContact.labels===activeSelection.label)return;
+    lastContact={field,id,labels:activeSelection.label};
+    button.hidden=true;
+    const scale=field.pixelScale||(field.spatialUnit==="px"?1:null),frames=field.frames;
+    if(!id||!(scale>0))return;
+    for(let t=0;t+2<frames.length;t++){
+      const a=frames[t].lookup.get(id);
+      if(!a||!(a[23]>0))continue;
+      for(const b of frames[t].objects){
+        if(b===a||!(b[23]>.55*a[23]&&b[23]<1.8*a[23]))continue;
+        const r=(a[23]+b[23])/(4*scale);
+        if(Math.abs(a[1]-b[1])>2.5*r||Math.hypot(a[1]-b[1],a[2]-b[2])>2.5*r)continue;
+        const x=(a[1]+b[1])/2,y=(a[2]+b[2])/2;
+        const near=f=>f.objects.filter(o=>(o[1]-x)**2+(o[2]-y)**2<3.24*r*r);
+        if(near(frames[t]).length!==2)continue;
+        for(let k=t+1;k<frames.length&&k<=t+9;k++){
+          if(frames[k].sourceFrame!==frames[t].sourceFrame+k-t)break;
+          const group=near(frames[k]);
+          if(group.length===1&&Math.hypot(group[0][1]-x,group[0][2]-y)<.9*r)continue;
+          if(group.length===2&&k>t+1){
+            button.textContent="疑似重叠 · 回看第 "+frames[t].sourceFrame+"–"+frames[k].sourceFrame+" 帧";
+            button.hidden=false;
+            button.onclick=()=>{stopPlayback();setFrame(t);selectTrack(id,true);};
+            return;
+          }
+          break;
+        }
+      }
+    }
+  }
+
   function selectTrack(id, reveal=false) {
     if(onlySelected()){
       const row=state.field.frames[state.time].lookup.get(id);
@@ -434,6 +535,7 @@ function start(study) {
       }
     }
     preferredTrack=onlySelected()?id:null;
+    roster?.followPick();
     state.id = id;
     $("lookup").value = id;
     $("search-status").textContent = "";
@@ -498,7 +600,7 @@ function start(study) {
       const thumb = make("img");
       thumb.alt = "";
       thumb.loading = "lazy";
-      const path=imagePath(state.field,t,state.channel==="mix"?"egfp":state.channel);
+      const path=imagePath(state.field,t,["mix","bright-mix"].includes(state.channel)?"egfp":state.channel);
       if (path) thumb.src=path;
       button.append(thumb, make("span", sourceLabel(state.field,t)));
       return button;
@@ -506,8 +608,28 @@ function start(study) {
     $("gallery").replaceChildren(...buttons);
   }
 
+  function imageOnlyChannel() {
+    if(!/^c\d+$/.test(state.channel))return null;
+    const id=Number(state.channel.slice(1));
+    return channels(state.field).some(c=>c.id===id)?null:id;
+  }
+
+  function selectAcquisitionChannel(id) {
+    const quantitative=channels(state.field).some(c=>c.id===+id);
+    if(!quantitative||imageOnlyChannel()!==null){
+      state.channel=$("image-channel").value="c"+id;
+      renderGallery();
+      if(!quantitative){refresh();return;}
+    }
+    const input=$("trace-channel");
+    input.value=String(id);
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+
   function refresh() {
     const frame = state.field.frames[state.time];
+    window.GUVAcquisition?.update(state.field,frame,imageOnlyChannel()??$("trace-channel").value,selectAcquisitionChannel);
+    if ($("acquisition-download")) $("acquisition-download").hidden=!state.field.acquisition;
     const preferredRow=onlySelected()?frame.lookup.get(preferredTrack):null;
     const lastSelection=activeSelection;
     if(flow)refreshIdentityView();
@@ -522,6 +644,12 @@ function start(study) {
       const lookup=$("lookup");
       if(document.activeElement!==lookup&&(!lookup.value||lookup.value===prior))lookup.value=state.id||"";
     }
+    // The roster can move focus to a retained ID. Resolve it before the canvas,
+    // comparison link, status line and signal panels read the active ID.
+    const priorId=state.id;
+    const draft=flow?.read(),pending=!!draft&&!flow.liveFilters(draft);
+    roster?.update(activeSelection,pending);
+    if(priorId!==state.id&&$("lookup").value===priorId)$("lookup").value=state.id||"";
     const compareArgs=new URLSearchParams({field:state.field.key,frame:frame.sourceFrame});
     if (state.id) compareArgs.set('guv',state.id);
     if(flow){
@@ -533,12 +661,14 @@ function start(study) {
       }
       $("flow-unit").textContent=state.field.spatialUnit+" · 0 不限";
       bars.sync(state.field);
-      const bracket=GUVStability.bracketHint(state.field,mode,flow.previewSettings().relink);
+      const settings=flow.previewSettings().relink;
+      const gapChange=!flow.same(settings,flow.def.relink)&&GUVStability.ringChange(state.field,settings);
+      const bracket=gapChange?"短缺口环边补测范围有变化。应用后将核对原图，当前显示已有实测。":GUVStability.bracketHint(state.field,mode,settings);
       $("stability-guide").textContent=pick.missingProfile?"此视野没有保存所选匹配档的编号，原图上显示已保存的匹配结果。需在桌面重新试跑。":
         pick.replay.pending?"本视野缺少可重放的接回证据，当前编号沿用已保存的设置。需在桌面重新分析。":
         (mode!=="off"&&!pick.stable.assessable?"单帧仅作形态计数，无法评估跨帧稳定性":GUVStability.hint(mode))+
         (bracket?"。"+bracket:!flow.same(flow.previewSettings().relink,flow.def.relink)||flow.previewSettings().trackingFit!==flow.def.trackingFit?"。匹配或接回参数已修改，预览沿用本版实测。应用时核对各视野的编号变化。":"。");
-      $("stability-guide").hidden=!(pick.missingProfile||pick.replay.pending);
+      $("stability-guide").hidden=!(pick.missingProfile||pick.replay.pending||mode==="trajectory"||bracket);
       $("selection-count").textContent=line.outside?"当帧清晰 "+line.clearCount+" 颗 · 本帧早于第 "+pick.windowStart+" 帧，不参与本组统计":pick.pending?"入选数待计算":(preview?"预览 · ":"")+"第 "+frame.sourceFrame+" 帧 · 入选 "+line.count+" 颗 · 当帧清晰 "+(line.clearCount??"—")+" 颗 · 检出 "+frame.objects.length+" 颗"+(mode!=="off"?" · 稳定性不足 "+line.waiting+" 颗":"")+
         (pick.windowStart&&pick.t===null?" · 从第 "+pick.windowStart+" 帧起逐帧统计":"")+
         (ranking?" · 已选编号 "+ranking.selected.length+" / 目标 "+ranking.target+(pick.t!==null?"（对照第 "+pick.t+" 帧）":""):
@@ -551,15 +681,30 @@ function start(study) {
       $("frame-in").textContent=line.outside?"统计前":pick.pending?"待算":line.count;
       $("frame-extra").textContent=[
         line.outside?"第 "+pick.windowStart+" 帧开始":pick.pending?"缺少对照帧":ranking?"优选 "+ranking.selected.length+" / "+ranking.target:line.waiting?"稳定性不足 "+line.waiting:"",
-        recovered?"补检 "+recovered:"",unresolved?"疑似黏连 "+unresolved:""
+        recovered?"补检 "+recovered:"",unresolved?"疑似黏连 "+unresolved+" 处":""
       ].filter(Boolean).join(" · ");
+      if (unresolved) {
+        $("frame-extra").tabIndex=0;
+        $("frame-extra").dataset.tip="紫框内有相接的轮廓或细腰，边缘证据不足以可靠分开。单个变形球也可能触发。数字表示区域数，框本身不计为球。请对照原图和前后帧。";
+      } else {
+        $("frame-extra").removeAttribute("tabindex");
+        delete $("frame-extra").dataset.tip;
+      }
+      if(mode==="trajectory"){
+        const supported=frame.objects.filter(o=>pick.keep.has(o)&&pick.stable.code(o)==="track_support").length;
+        $("selection-count").textContent+=" · 其中同号支持 "+supported+" 颗";
+      }
       if(recovered)$("selection-count").textContent+=" · 弱边缘补检 "+recovered+" 颗";
       if(unresolved)$("selection-count").textContent+=" · 疑似黏连区域 "+unresolved+" 处";
       const row=state.id?ranking?.records.get(Number(state.id.split("_G").at(-1))):null;
       const contact=frame.lookup.get(state.id)?.[24]?.contact;
-      const recoveryLabel=frame.lookup.get(state.id)?.[9]?.includes("弱边缘补检")?"弱边缘补检 · ":"";
+      const currentRow=frame.lookup.get(state.id),source=currentRow?.[9]||"";
+      const recoveryLabel=(source.includes("短缺口环边")?"短缺口环边补测 · ":
+        source.includes("双端实测")?"双端原图补测 · ":source.includes("弱边缘补检")?"弱边缘补检 · ":"")+
+        (pick.stable.code(currentRow)==="track_support"?"同号两侧支持 · 原图弱边缘实测 · ":"");
       $("selection-object").textContent=state.id?state.id+" · "+(contact?contact+" · ":"")+recoveryLabel+(why?why==="这一帧缺测"?why:"本帧未入选 · "+why:"本帧入选")+
         (row?.rank?" · 可靠度第 "+row.rank+" 名":""):"尚未选中编号";
+      showContactCheck(state.field,state.id);
       $("top-review").hidden=!ranking;
       topTable?.update(ranking,state.field.key,preview?"这里显示修改后的预览。":flow.stage==="trial"?"试跑排名只基于已计算的窗口。":"本版已算参数。");
       $("trend-field").value=state.field.key;
@@ -575,8 +720,8 @@ function start(study) {
     const counts=state.field.openFrameCounts?.[state.time];
     $("coverage").textContent = counts ?
       (state.field.trackingStartFrame?"起始第 "+state.field.trackingStartFrame+" 帧 · 固定编号":"逐帧全场")+` · 本帧实测 ${counts.observed} 颗`+(counts.localRecovered?"（含原图局部补找 "+counts.localRecovered+" 颗）":"")+
-      ` · 首次观测 ${counts.new} · 重现 ${counts.reappeared} · 身份待定 ${counts.provisional} · 当前通道实测 ${n}` :
-      `${state.field.cohortMode==="reference" ? "双向追踪对照帧" : "入组帧"} ${state.field.seedFrame ?? 1} · ${cohortLabel} · 当前通道实测 ${n}`;
+      ` · 首次观测 ${counts.new} · 重现 ${counts.reappeared} · 身份待定 ${counts.provisional} · 当前通道核心有效 ${n}` :
+      `${state.field.cohortMode==="reference" ? "双向追踪对照帧" : "入组帧"} ${state.field.seedFrame ?? 1} · ${cohortLabel} · 当前通道核心有效 ${n}`;
     $("include-supp").closest("label").hidden=!!state.field.cohort||onlySelected();
     $("frame-slider").min = "1";
     $("frame-slider").max = String(count);
@@ -603,9 +748,10 @@ function start(study) {
     $("reference-status").textContent = `${timeStamp(state.ref)} · ${present(state.ref) ? "可定位" : noTrack}`;
     $("main-status").textContent = present(state.time) ? short(state.id)+(present(state.time)[9]?.includes("双端实测")?" · 双端原图补测":present(state.time)[9]?.includes("原图局部补找")?" · 原图局部补找":"") :
       state.id?short(state.id)+" · "+missingLabel(state.id,state.time):noTrack;
-    const green=state.field.egfpLabel || "EGFP";
+    const green=channels(state.field).find(c=>c.id===state.field.primary)?.name || state.field.egfpLabel || "EGFP";
     const membrane=state.field.membraneLabel || "膜通道";
     $("channel-key").textContent = ({
+      "bright-mix": `灰度 明场 · 绿色 ${green} · 仅叠加显示，弱信号已淡化`,
       mix: `绿色 ${green} · 洋红 ${membrane}`,
       egfp: `${green} · 灰度`,
       at647: `${membrane} · 灰度`,
@@ -622,8 +768,6 @@ function start(study) {
       $("scope-context").textContent="当前视野第 "+frame.sourceFrame+" 帧。"+(study.fields.length>1?"统计模式对所有视野生效，其他视野沿用各自帧号，未设时使用第一帧。":"仅改变入选范围，保留原始实测。");
     }
     expert?.refresh();windowPreview?.update();
-    const draft=flow?.read(),pending=!!draft&&!flow.liveFilters(draft);
-    roster?.update(activeSelection,pending);
     updateRegionSample();
     eventReview?.update(pending);
     if($("profile").open){drawTrace();observations();}
@@ -938,15 +1082,18 @@ function start(study) {
     if(!state.id&&onlySelected())$("track-status").textContent=$("track-list-status").textContent;
     $("prev-hit").disabled = !series.slice(0,state.time).some(o=>metricValue(o)!=null);
     $("next-hit").disabled = !series.slice(state.time+1).some(o=>metricValue(o)!=null);
-    for(const h of document.querySelectorAll(".region-col"))h.hidden=!state.field.regionFluorescence;
-    $("trace-intensity-label").textContent=`固定核心 · ${$("trace-channel").selectedOptions[0]?.textContent ?? ""}（${intensityUnit(state.field)}）`;
+    document.querySelectorAll(".region-col").forEach((h,i)=>{
+      h.hidden=!state.field.regionFluorescence;
+      h.textContent=GUVSignalColumns.name(["whole","mem","inner"][i],"mean",state.field);
+    });
+    $("trace-intensity-label").textContent=GUVSignalColumns.name("core","mean",state.field)+` · ${$("trace-channel").selectedOptions[0]?.textContent ?? ""}（${intensityUnit(state.field)}）`;
     const alt=state.field.circleSize ? contourValue : circleValue;
     const geometry=o=>[o?.[4],o?.[11],alt(o,false),alt(o,true)];
     const row = (t, caption) => {
       const o = series[t];
-      const status=o?.[13]?.[$("trace-channel").value]?.[7] ?? o?.[9] ?? "追踪缺测";
-      const regions=o?.[25]?.[$("trace-channel").value];
-      const extra=state.field.regionFluorescence?[format(regions?.[0]),format(regions?.[5])]:[];
+      const core=o?.[13]?.[$("trace-channel").value];
+      const status=core?.[7]==="实测"&&!GUVSignalColumns.coreValid(core,o[3])?"饱和或取样信息不足":core?.[7] ?? o?.[9] ?? "追踪缺测";
+      const extra=state.field.regionFluorescence?[10,0,5].map(i=>format(regionalSignal(o,i))):[];
       const cells = [`${caption} ${sourceLabel(state.field,t)}`, format(rawSignal(o)), ...extra, ...geometry(o).map(v=>format(v,2)), format(o?.[3], 2),
         o ? `${format(o[1])}, ${format(o[2])}` : "—", status, [o?.[9],sizeStatus(o),o?.[22],shapeStatus(o),o&&activeSelection?(activeSelection.reason(o)||"当前筛选入选"):""].filter(Boolean).join(" · ")];
       const tr = make("tr");
@@ -1209,7 +1356,7 @@ function start(study) {
   for (const link of document.querySelectorAll("[data-summary-export]")) link.hidden=preliminary||simple;
   if(!simple){
     const hasBands=study.fields.some(f=>f.regionFluorescence);
-    for(const id of ["show-membrane","show-interior"])$(id).parentElement.hidden=!hasBands;
+    for(const id of ["show-membrane","show-interior","show-whole"])$(id).parentElement.hidden=!hasBands;
     if(hasBands)bands={draw:GUVBands.overlay(()=>{
       const f=state.field?.regionFluorescence;
       if(!f)return null;
@@ -1277,9 +1424,9 @@ function start(study) {
     $("flow-clear").onchange=$("clear-strictness").onchange=()=>{
       flow.setShape($("flow-clear").checked,$("clear-strictness").value);applyControls();
     };
-    topControls=GUVReliable.controls(flow.def.topN,n=>{
-      flow.setTop(n);applyControls();
-    },()=>{flow.incomplete("topN",flow.previewSettings());updateFlow();});
+    topControls=GUVReliable.controls(flow.def.topN,(n,quality)=>{
+      flow.setTop(n,quality);applyControls();
+    },()=>{flow.incomplete("topN",flow.previewSettings());updateFlow();},flow.def.quality);
     $("flow-admission").onchange=()=>{
       flow.setTracking($("flow-admission").value,flow.previewSettings().relink);applyControls();
     };
@@ -1306,6 +1453,10 @@ function start(study) {
     if(model){
       $("excluded-label").hidden=false;
       $("show-excluded").onchange=paintAll;
+      $("shape-mode").value=study.simpleAnalysis.shapeMode||"basic";
+      $("shape-option").hidden=!flow.online||flow.stage==="trial";
+      $("shape-result").hidden=!flow.confirmed||study.simpleAnalysis.shapeMode!=="cluster";
+      $("shape-mode").onchange=()=>updateFlow();
       eventReview=GUVEventReview(study,model,state,{
         jump(start,end,id){
           stopPlayback();
@@ -1395,7 +1546,7 @@ function start(study) {
       }catch{}
     }else if(input.has("preview"))flow.consumeInputs(["preview"]);
     const validRange=r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isFinite(n)&&n>=0)&&(!r[1]||r[0]<=r[1]);
-    const settingsKeys=["regionWidths","stability","relink","clear","clearStrictness","ranges","lo","hi","fit","topN","cohort","strategy"];
+    const settingsKeys=["regionWidths","stability","relink","clear","clearStrictness","ranges","lo","hi","fit","topN","quality","cohort","strategy"];
     if(!input.has("preview")&&settingsKeys.some(k=>input.has(k))){
       const s={...flow.def,ranges:{...flow.def.ranges}},field=study.fields.find(f=>f.key===input.get("field"))||study.fields[0];
       const json=(key,test)=>{try{const x=JSON.parse(input.get(key));return test(x)?x:null;}catch{return null;}};
@@ -1404,6 +1555,7 @@ function start(study) {
       if(["0","1"].includes(input.get("clear")))s.clearOnly=input.get("clear")==="1";
       if(["recommended","adaptive","conservative","legacy"].includes(input.get("fit")))s.trackingFit=input.get("fit");
       if(input.has("topN")&&(input.get("topN")==="0"||GUVReliable.valid(Number(input.get("topN")))))s.topN=GUVReliable.value(Number(input.get("topN")));
+      if(input.has("quality"))s.quality=json("quality",GUVQuality.valid)||s.quality;
       if(input.has("relink"))s.relink=json("relink",GUVRelink.valid)||s.relink;
       if(input.has("regionWidths"))s.regionWidths=json("regionWidths",GUVBands.valid)||s.regionWidths;
       if(input.has("strategy"))s.strategy=json("strategy",x=>x&&typeof x==="object"&&!Array.isArray(x))||s.strategy;
@@ -1438,6 +1590,11 @@ function start(study) {
       const live=flow.liveFilters(pending);
       const draft=pending?.draft;
       const visible=draft||flow.def,n=GUVReliable.value(visible.topN);
+      const changes=draft&&!shift&&!pending?.incomplete?flow.differences(visible):[];
+      $("draft-changes").hidden=!changes.length;
+      if(!changes.length)$("draft-changes").open=false;
+      $("draft-count").textContent="（"+changes.length+"）";
+      $("draft-lines").replaceChildren(...changes.map(text=>make("li",text)));
       const changed=!flow.same(flow.previewSettings(),visible)||!flow.same(displayedLists,GUVManual.current);
       displayedLists=GUVManual.current;
       $("flow-clear").checked=visible.clearOnly;$("clear-strictness").value=visible.clearStrictness;
@@ -1455,8 +1612,8 @@ function start(study) {
       bars.lock(!!shift);
       $("clear-strictness").disabled=$("flow-clear").disabled||!visible.clearOnly;
       if(changed||pendingChanged||topControls.get()!==n){
-        flow.setTop(n);
-        if(pending?.issue!=="topN")topControls.set(n);
+        flow.setTop(n,visible.quality);
+        if(pending?.issue!=="topN")topControls.set(n,visible.quality);
         flow.setShape(visible.clearOnly,visible.clearStrictness);flow.setTracking(visible.stability,visible.relink);flow.setRanges(visible.ranges);flow.setScope(visible.cohort,visible.trackingFit);flow.setStrategy(visible.strategy);
       }
       if((force===true||changed||pendingChanged)&&$("field").options.length){refresh();if(state.page==="figures")renderTrend();}
@@ -1471,7 +1628,7 @@ function start(study) {
       planner.update(planNeeded&&flow.online&&workers.checkValidity()?
         {...draft,action:"full",trialFrames:null,workers:workers.valueAsNumber}:null,planNeeded?flow.impact(draft):"");
       updateRegionSample();
-      const oldMaximum=GUVStability.strengthNumber(flow.def.relink)===10&&study.fields.some(f=>f.candidateMode!=="free_outline"&&f.frames.length>=3&&!f.bracketRecovery?.enabled);
+      const oldMaximum=GUVStability.strengthNumber(flow.def.relink)>=10&&study.fields.some(f=>f.candidateMode!=="free_outline"&&f.frames.length>=3&&!f.bracketRecovery?.enabled);
       const oldLinks=(study.simpleAnalysis?.relinkVersion??2)<4&&study.fields.some(f=>f.frames.length>1&&f.relinkAudit);
       $("candidate-history").hidden=!study.candidateCatalog;
       const unmatched=Object.values(study.simpleAnalysis?.unmatchedObservationExclusions||{}).reduce((n,rows)=>n+rows.length,0);
@@ -1481,12 +1638,14 @@ function start(study) {
       $("flow-recover").disabled=false;
       topControls.lock(!!shift);$("top-apply-link").hidden=!!live||!pending||!!shift;
       const edited=!flow.same(GUVManual.saved,GUVManual.current);
-      const eventEdit=eventReview?.dirty;
-      $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
+      const shapeEdit=model&&$("shape-mode").value!==(study.simpleAnalysis.shapeMode||"basic");
+      $("shape-mode").disabled=saving||!!shift;
+      const eventEdit=eventReview?.dirty||shapeEdit;
+      $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":shapeEdit?"形状统计已改":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
       $("flow-context").textContent=!flow.online?"从桌面程序打开可生成正式统计":shift?"":issue?"修正后可继续":
         live?"筛选即时生效":pending?"原图实测待更新":flow.stage==="trial"?"全段运行后可编辑名单":
-        edited?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
+        edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
       $("export-menu").hidden=!model&&!study.candidateCatalog&&!study.fields.some(f=>f.cohortMode==="all_frames");
       $("flow-title").dataset.tip=flow.online?"确认后按当前名单另存统计。":"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
@@ -1510,7 +1669,8 @@ function start(study) {
         draft&&!flow.same(widths,flow.def.regionWidths)?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
         !eventReview?.valid()&&model?"请检查 Event 检测阈值，修正后即可确认。":
         draft&&!flow.online&&!live?"离线仅预览，无法重新测量原图。":
-        draft&&model&&!live?"更新或撤销参数后可继续编辑名单。":"";
+        draft&&model&&!live?"更新或撤销参数后可继续编辑名单。":
+        shapeEdit&&$("shape-mode").value==="cluster"?"将按全项目实测轮廓聚类，分别汇总全部与入选，不改变编号。":"";
     }
     function current(){
       if(saving)return false;
@@ -1519,7 +1679,7 @@ function start(study) {
     }
     $("flow-use-saved").onclick=()=>{
       if(!current())return;
-      flow.clear();expert.sync(flow.def,false,true);unfinishedRange=null;topControls.set(flow.def.topN);
+      flow.clear();expert.sync(flow.def,false,true);unfinishedRange=null;topControls.set(flow.def.topN,flow.def.quality);
       redraw(true);
     };
     function begin(){
@@ -1527,7 +1687,7 @@ function start(study) {
       $("flow-start-here").disabled=$("flow-anchor-here").disabled=$("flow-reference-here").disabled=$("flow-all").disabled=true;
       regionBlocked=true;windowPreview?.update();expert.lock(true);bands.lock(true);updateRegionSample();
       roster?.lock(true);
-      eventReview?.lock(true);
+      eventReview?.lock(true);$("shape-mode").disabled=true;
       saving=true;apply.disabled=confirm.disabled=$("flow-recover").disabled=$("flow-use-saved").disabled=true;
       for(const id of ["flow-clear","clear-strictness","tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=true;
       topControls.lock(true);
@@ -1596,7 +1756,7 @@ function start(study) {
       if(!current()||confirm.hidden||(flow.read()&&!flow.liveFilters(flow.read()))||!flow.online||!model)return;
       begin();message.textContent="正在按本版参数生成正式统计…";
       try{
-        const url=await model.confirm(s=>{message.textContent=s;},eventReview.config());
+        const url=await model.confirm(s=>{message.textContent=s;},eventReview.config(),$("shape-mode").value);
         location.assign(url);
       }catch(e){saving=false;roster?.lock(false);eventReview?.lock(false);redraw();message.textContent=e.message;}
     };

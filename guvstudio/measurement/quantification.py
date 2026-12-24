@@ -9,8 +9,10 @@ import numpy as np
 from guvstudio.core.geometry import SIDE, native_center, track_guv_id
 from guvstudio.core.runtime import frame_concurrency, ordered_frames
 from guvstudio.imaging import sources as source_io
+from guvstudio.imaging.brightfield import measurement_name
 from guvstudio.imaging.sources import signal_unit, spatial_scale, spatial_unit
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.morphology import attach as attach_morphology
 from guvstudio.segmentation.centers import measure_centers
 from guvstudio.segmentation.refinement import area_boundary_label, core_limit, selected_center
 from guvstudio.tracking.enrollment import sample_indices
@@ -220,7 +222,7 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
         else None
     )
     relative = getattr(data, "relative", True)
-    intensity_unit = signal_unit(data)
+    intensity_unit = signal_unit(data, source)
     ids = [track_guv_id(plan, i) for i in range(len(tracks))]
     if relative and not is_open and plan["seed_index"] > 0:
         at = plan["seed_index"]
@@ -409,6 +411,7 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
             if p is not None:
                 p.extend([None] * (25 - len(p)))
                 p.append(regions[id_])
+                attach_morphology(p)
             rows.append((p, cols))
             for c in channels:
                 multiple.append(
@@ -416,7 +419,7 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
                         *stamp,
                         id_,
                         c + 1,
-                        data.channel_names[c],
+                        measurement_name(data, source, c),
                         *stats[id_][str(c)],
                         intensity_unit,
                         *regions[id_][str(c)],

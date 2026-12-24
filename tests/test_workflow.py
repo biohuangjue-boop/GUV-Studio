@@ -104,6 +104,39 @@ class Workflow(unittest.TestCase):
             analysis._readers.load.cache_clear()
         gc.collect()
 
+    def test_optional_shape_modes_can_reconfirm_without_detection(self):
+        source = self.full
+        self.assertEqual(self.project.study["simpleAnalysis"]["shapeMode"], "off")
+        with self.assertRaises(ValueError):
+            apply(source, {"action": "confirm", "shapeMode": "auto"})
+        outputs = {}
+        for mode in ("off", "basic", "cluster"):
+            body = {"action": "confirm", "shapeMode": mode}
+            result = apply(source, body)
+            outputs[mode] = result
+            self.assertEqual(result, apply(source, body))
+            folder = result / "正式统计"
+            report = json.loads((folder / "统计设置.json").read_text("utf8"))
+            self.assertEqual(report["shapeMode"], mode)
+            self.assertEqual((folder / "入选逐球形状.csv").exists(), mode != "off")
+            self.assertEqual((folder / "形态分类.html").exists(), mode == "cluster")
+            self.assertEqual((folder / "形态聚类方法.json").exists(), mode == "cluster")
+            self.assertEqual("形态分类.html" in (folder / "index.html").read_text("utf8"), mode == "cluster")
+            self.assertTrue((folder / "同号荧光配对.csv").exists())
+            subset = rows(folder / "入选逐球观测.csv")
+            if mode == "off":
+                expected = subset
+            self.assertEqual(subset, expected)
+        self.assertEqual(len(set(outputs.values())), 3)
+        f = outputs["cluster"] / "正式统计"
+        s = rows(f / "形态逐球明细.csv")
+        self.assertEqual(sum(r["入选"] == "是" for r in s), len(expected))
+        self.assertTrue(any(r["最大Feret径"] for r in s))
+        self.assertNotIn("长轴方向均值", rows(f / "形态按编号汇总.csv")[0])
+        changed = apply(outputs["cluster"], {"action": "confirm", "shapeMode": "off"})
+        self.assertFalse((changed / "正式统计" / "形态分类.html").exists())
+        self.assertTrue((f / "形态分类.html").exists())
+
     def test_preview_to_full_and_fixed_measurements(self):
         self.assertTrue(load_project(self.trial).study["previewOnly"])
         self.assertEqual(len(self.field["frames"]), 7)
@@ -210,6 +243,17 @@ class Workflow(unittest.TestCase):
         self.assertTrue(expected)
         self.assertEqual(expected, got)
         self.assertEqual(len(rows(folder / FILES["signals"])), 2 * len(expected))
+        frozen = load_project(out).study["confirmedRoster"]
+        self.assertEqual(frozen["version"], 1)
+        selected = frozen["fields"][self.key]
+        self.assertEqual(selected[:3], [None] * 3)
+        used = set()
+        for frame, row in zip(f["frames"], selected, strict=True):
+            if row is None:
+                continue
+            self.assertEqual(row[:2], [frame["sourceFrame"], len(frame["objects"])])
+            used.update((row[0], frame["objects"][i][0]) for i in row[3])
+        self.assertEqual(used, got)
         for name in (FRAME_COUNTS, FILES["counts"]):
             self.assertEqual([int(r["原始帧"]) for r in rows(folder / name)], [4, 5, 6, 7])
         refs = rows(folder / "入选组参考格式" / (self.key + ".csv"))
@@ -227,6 +271,39 @@ class Workflow(unittest.TestCase):
             restored = apply(new, settings(regionWidths=cfg["regionWidths"]))
         for fr, old in zip(load_project(restored).fields[0]["frames"], self.field["frames"], strict=True):
             self.assertEqual(fr["objects"], old["objects"])
+
+    def test_quality_settings_go_through_live_confirmation_and_reuse(self):
+        from guvstudio.selection.best_tracks import AUDIT_NAME
+
+        profile = dict(tracking=25, edge=65, measurement=10, minimumCoverage=50, minimumMeasured=0)
+        filters = dict(
+            quality=profile, topN=2, clearOnly=False, clearStrictness="standard", stability="off",
+            cohort=dict(mode="anchor", frames={self.key: 3}), ranges={"µm": [0, 0]},
+        )
+        before = (self.full / "data/study.js").read_bytes()
+        with patch("guvstudio.imaging.sources.source_data", side_effect=AssertionError("重读了原图")):
+            plan = plan_update(read_context(self.full), settings(**filters))
+            self.assertEqual(plan.kind, "filter")
+            self.assertIn("质量标准", plan.changed)
+            via_apply = apply(self.full, settings(**filters))
+            out = apply(self.full, dict(action="confirm", selection=filters))
+            again = apply(via_apply, dict(action="confirm"))
+        self.assertEqual(before, (self.full / "data/study.js").read_bytes())
+        for root in (via_apply, out, again):
+            self.assertEqual(load_project(root).study["simpleAnalysis"]["quality"], profile)
+            ranking = rows(root / "results" / AUDIT_NAME)
+            self.assertTrue(ranking)
+            self.assertEqual(ranking[0]["边缘权重"], "65")
+            self.assertEqual(ranking[0]["最低合格帧数"], "3")
+        for root in (out, again):
+            folder = root / "正式统计"
+            exported = rows(folder / AUDIT_NAME)
+            self.assertEqual(exported, ranking)
+            report = json.loads((folder / "统计设置.json").read_text("utf8"))
+            self.assertEqual(report["quality"], profile)
+            self.assertEqual(report["trackRanking"]["compositeWeights"], {"identity": 25, "boundary": 75})
+            self.assertIn("25 ∶ 65 ∶ 10", (folder / "index.html").read_text("utf8"))
+            self.assertEqual(load_project(root).study["confirmedRoster"], load_project(out).study["confirmedRoster"])
 
     def test_top_n_and_manual_reintroduction(self):
         limited = apply(self.full, settings(topN=2))

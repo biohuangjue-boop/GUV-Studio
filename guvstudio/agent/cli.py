@@ -7,6 +7,7 @@ from pathlib import Path
 from guvstudio import __version__
 from guvstudio.agent import API_VERSION, jobs
 from guvstudio.agent.access import Scope
+from guvstudio.agent.guide import guide
 from guvstudio.agent.protocol import LIMIT, decode, encode, serve
 from guvstudio.agent.tools import call, catalog
 
@@ -29,7 +30,7 @@ def main(argv=None):
         "--allow-run", action="store_true", help="Allow new local jobs under the specified roots"
     )
     parser.add_argument(
-        "--max-workers", type=int, default=4, help="Upper limit for each new analysis (1 to 12)"
+        "--max-workers", type=int, default=4, help="Upper limit for each new analysis (1 to 32)"
     )
     parser.add_argument(
         "--only-project",
@@ -38,7 +39,8 @@ def main(argv=None):
         metavar="NAME",
         help="Read only this project under --projects. Repeat for multiple projects. Disables jobs and inputs.",
     )
-    actions = parser.add_subparsers(dest="action", required=True, metavar="{tools,call,mcp}")
+    actions = parser.add_subparsers(dest="action", required=True, metavar="{guide,tools,call,mcp}")
+    actions.add_parser("guide", help="Show scope-aware examples and measurement conventions as JSON")
     actions.add_parser("tools", help="Print available tools and their JSON schemas")
     operation = actions.add_parser("call", help="Call a single tool")
     operation.add_argument("name")
@@ -66,7 +68,9 @@ def main(argv=None):
     if options.action == "mcp":
         return serve(scope, sys.stdin.buffer, sys.stdout.buffer)
     try:
-        if options.action == "tools":
+        if options.action == "guide":
+            value = guide(scope)
+        elif options.action == "tools":
             value = dict(ok=True, **catalog(scope))
         else:
             if options.file is not None:

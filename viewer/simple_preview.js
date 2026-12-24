@@ -11,9 +11,9 @@
   const planner=GUVWorkspace.planner(get("apply-impact"));
   const bars=GUVWorkspace.diameterBars(["lo","hi"],["loBar","hiBar"]);
   const workers=get("trial-workers");
-  workers.value=GUVWorkspace.parameter(params,"workers",cfg.workers,1,12,10);
+  workers.value=GUVWorkspace.parameter(params,"workers",cfg.workers,1,32,10);
   workers.parentElement.hidden=!online;
-  const settingsKeys=["regionWidths","fit","clear","clearStrictness","ranges","lo","hi","cohort","strategy","relink","topN","stability"];
+  const settingsKeys=["regionWidths","fit","clear","clearStrictness","ranges","lo","hi","cohort","strategy","relink","topN","quality","stability"];
   const incoming=settingsKeys.some(k=>params.has(k));
   const draft=incoming&&params.get("resumeDraft")!=="1"?null:flow.read()?.draft;
   let initialBands=draft?.regionWidths||flow.def.regionWidths;
@@ -33,10 +33,12 @@
     const text=params.get("topN"),n=Number(text);
     if(text==="null"||text==="0")initialTop=null;else if(/^\d+$/.test(text)&&GUVReliable.valid(n))initialTop=n;else badTop=true;
   }
+  let initialQuality=draft?.quality||flow.def.quality;
+  if(params.has("quality"))try{const p=JSON.parse(params.get("quality"));if(GUVQuality.valid(p))initialQuality=p;}catch{}
   const top=GUVReliable.controls(initialTop,()=>{refresh();draftChanged();},()=>{
     get("trial-reset").hidden=false;
     flow.incomplete();get("tuning-version").textContent="每视野目标数需为 1–500 的整数。当前画面保留上一组有效设置。";
-  });
+  },initialQuality);
   const rankTable=GUVReliable.table((id,t)=>{
     wanted=id;
     if(rows.some(r=>Math.abs(r.id)===id)){refresh();return;}
@@ -176,11 +178,11 @@
     const ref=newStart?(original.frames[field.key]??null):advanced.reference(),range=ranges[field.spatialUnit],n=top.get(),clear=get("clear").checked;
     const level=get("clear-strictness").value;
     const {excludedIds,includedIds}=GUVManual.current;
-    const mode=get("stability-mode").value,signature=JSON.stringify([field.key,range,ref,proposed.mode,n,clear,level,mode,excludedIds[field.key],includedIds[field.key],GUVManual.current.excludedObservations?.[field.key]]);
+    const mode=get("stability-mode").value,signature=JSON.stringify([field.key,range,ref,proposed.mode,n,top.quality(),clear,level,mode,excludedIds[field.key],includedIds[field.key],GUVManual.current.excludedObservations?.[field.key]]);
     if(idFrames!==rankIds||rankKey!==signature){
       const remapped=replay.alternate||replay.changed;
       selection=GUVStability.select(field,idFrames,range,clear,level,mode,ref,n,
-        remapped?[]:excludedIds[field.key],remapped?[]:includedIds[field.key],(newStart?original:proposed).mode,GUVManual.current.excludedObservations?.[field.key]);
+        remapped?[]:excludedIds[field.key],remapped?[]:includedIds[field.key],(newStart?original:proposed).mode,GUVManual.current.excludedObservations?.[field.key],top.quality());
       ranked=selection.ranking;rankKey=signature;rankIds=idFrames;
     }
     rankTable.update(ranked,field.key,(trial?"试跑排名只使用试跑帧，运行全段后重新排名。":"")+
@@ -190,7 +192,7 @@
     const previous=(!selection.windowStart||frame.sourceFrame>selection.windowStart)&&field.frames[i-1]?.sourceFrame===frame.sourceFrame-1?neighbors[i-1]:null;
     const next=field.frames[i+1]?.sourceFrame===frame.sourceFrame+1?neighbors[i+1]:null;
     const selectedRows=rows.filter(r=>!r.reasons.length);
-    for(const r of selectedRows)r.stable=mode==="off"?r.id>0&&Boolean(previous?.has(r.id)||next?.has(r.id)):selection.stable.code(r.o)==="stable";
+    for(const r of selectedRows)r.stable=mode==="off"?r.id>0&&Boolean(previous?.has(r.id)||next?.has(r.id)):["stable","track_support"].includes(selection.stable.code(r.o));
     if(keepIndex>=0&&rows[keepIndex])wanted=rows[keepIndex].id;
     detail(wanted==null?null:rows.find(r=>Math.abs(r.id)===Math.abs(wanted)));
     const q=new URLSearchParams({field:field.key,frame:frame.sourceFrame});
@@ -207,6 +209,7 @@
         field.frames.length>1?" · 当前分析段入选 "+selection.selectedIdCount+" 个编号":"");
     const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
     if(recovered)get("count").textContent+=" · 检出 "+frame.objects.length+" 颗，其中补检 "+recovered+" 颗";
+    get("count").title=frame.contactRegions?.length?"紫框中相邻边缘难以分开，单个有细腰的变形球也可能触发。框本身不计数。":"";
     if(frame.contactRegions?.length)get("count").textContent+=" · 疑似黏连区域 "+frame.contactRegions.length+" 处";
     const alternate=actualFit()!==field.trackingProfile.selected;
     const changedIds=alternate||replay.changed;get("changedKey").hidden=!changedIds;
@@ -293,7 +296,7 @@
   }
   function settings(){
     return {regionWidths:bands.get(),stability:get("stability-mode").value,clearStrictness:get("clear-strictness").value,clearOnly:get("clear").checked,trackingFit:get("fit").value,ranges,
-      strategy:advanced.strategy(),cohort:advanced.cohort(),relink:relink.settings(),topN:top.get()};
+      strategy:advanced.strategy(),cohort:advanced.cohort(),relink:relink.settings(),topN:top.get(),quality:top.quality()};
   }
   function draftChanged(){
     const s=settings(),valid=bands.valid()&&get("lo").checkValidity()&&get("hi").checkValidity()&&
@@ -337,7 +340,7 @@
     get("fit").value=value.trackingFit;
     get("hi").setCustomValidity("");
     [get("lo").value,get("hi").value]=ranges[field.spatialUnit];bars.sync(field);
-    top.set(value.topN);bands.set(value.regionWidths);relink.set(value.relink);
+    top.set(value.topN,value.quality);bands.set(value.regionWidths);relink.set(value.relink);
     advanced.sync(value);identities();syncStrength();advanced.keyList();advanced.pending();refresh(i);draftChanged();
   }
   flow.watch(()=>{

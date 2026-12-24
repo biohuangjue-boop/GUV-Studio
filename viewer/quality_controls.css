@@ -1,0 +1,15 @@
+#relink-extended:not([hidden]) { display:block; color:#864019; font-size:12px; margin:3px 0; padding:4px 8px; background:#fff5e7; border-radius:5px }
+#quality-controls { padding:0 6px; margin:3px 0; border:1px solid #d6e6e2; border-radius:7px; background:#f5faf9; color:#204942; font-size:13px; line-height:1.4 }
+#quality-controls[hidden] { display:none!important }
+#quality-controls:not([open]), #quality-controls summary, div.quality-picker[hidden] { display:none!important }
+#quality-controls[open] { padding:7px }
+#quality-reset { float:right; margin:0 0 3px 10px; padding:3px; font-size:12px; color:#136359; border:1px solid #bed4ce; border-radius:4px; background:white; cursor:pointer }
+#quality-controls .quality-grid { clear:both }
+div.quality-picker { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:3px; justify-content:flex-start }
+div.quality-picker :is(select,button) { font:inherit; color:#15594b; background:white; padding:4px; border-radius:5px; border:1px solid #bacfc8; cursor:pointer }
+#quality-controls .quality-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px; padding:5px 4px }
+#quality-controls .quality-grid section { display:block; padding:0; margin:0; min-width:0; border:none; background:none; box-shadow:none }
+#quality-controls .quality-grid label { display:grid; grid-template-columns: max-content minmax(38px,1fr) 36px; gap:6px; margin:4px 0; align-items:center; line-height:1.5 }
+#quality-controls .quality-grid input { width:100%; min-width:0; margin:0; padding:0; height:20px; accent-color:#187666 }
+#quality-controls .quality-grid output { font-weight:600; text-align:right; font-variant-numeric:tabular-nums }
+#quality-controls p { margin:0 4px 5px; font-size:12px; color:#375952; white-space:normal }

@@ -8,8 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 from time import monotonic, sleep
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from unittest.mock import patch
+from urllib.request import ProxyHandler, build_opener
 from zipfile import ZipFile
 
 import cv2
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import App
 from guvstudio import __version__, updates
 from guvstudio.cli import create_root
+from guvstudio.project.templates import VIEWER
 from guvstudio.review.session import DesktopReviewServer
 from guvstudio.selection.postselection import load_project
 
@@ -61,10 +63,31 @@ def exercise(root, folder):
         if errors:
             raise AssertionError(errors)
 
+    def launch_advanced(text):
+        def visit(parent):
+            for item in parent.winfo_children():
+                yield item
+                yield from visit(item)
+
+        p.advanced_button.invoke()
+        editor = app.advanced_settings
+        editor.withdraw()
+        assert not app.advanced.winfo_manager() and p.winfo_manager()
+        choice = next(w for w in visit(editor) if isinstance(w, ttk.Button) and w["text"] == text)
+        choice.invoke()
+        assert not editor.winfo_exists()
+
     # No outbound network access or real installations during automated tests.
     with patch("guvstudio.desktop.update_ui.webbrowser.open", return_value=True) as browser:
         p.feedback_button.invoke()
         browser.assert_called_once_with(updates.FEEDBACK)
+    with patch("guvstudio.desktop.window.open_local") as opened:
+        assert "使用说明" in p.manual_button["text"] and root.bind("<F1>")
+        p.manual_button.invoke()
+        app.manual_button.invoke()
+        assert opened.call_count == 2
+        assert all(c.args == (VIEWER / "使用说明.html",) for c in opened.call_args_list)
+        assert (VIEWER / "使用说明.html").is_file()
     if sys.platform == "win32":
         check_windows_updates(app, p, folder, wait)
     elif sys.platform == "darwin":
@@ -88,7 +111,7 @@ def exercise(root, folder):
     p.outline_box.current(1)
     p.change_outline_mode()
     assert not p.clear_only.get()
-    p.run_button.invoke()
+    launch_advanced("试跑")
     assert app.task == "simple_trial"
     wait(lambda: not app.busy)
     assert p.trial and pages[-1][1]["review"]
@@ -124,7 +147,8 @@ def exercise(root, folder):
     p.scope_number.set("2")
     p.strength_value.set(7)
     wanted = p.run_settings()
-    p.run_button.invoke()
+    launch_advanced("运行全段并复核")
+    assert wanted == p.run_settings()
     assert app.busy and app.task == "simple_full"
     wait(lambda: not app.busy)
     result = load_project(p.finished)
@@ -136,6 +160,9 @@ def exercise(root, folder):
     assert p.can_continue_review()
     assert pages[-1][0] == result.root and not pages[-1][1].get("review")
     assert not (result.root / "正式统计").exists()
+    assert "custom-export" in (result.root / "单球原图与轨迹.html").read_text("utf-8")
+    assert all((result.root / name).is_file() for name in ("metric_export.js", "metric_export.css", "数据简表.html"))
+    print("Advanced trial and full analysis share the modern workspace and export controls.", flush=True)
     p.scope_box.current(2)
     p.edit_scope()
     p.scope_number.set("3")
@@ -150,6 +177,11 @@ def exercise(root, folder):
     )
     app.review_server = server
     server._url(after.root, "单球原图与轨迹.html")
+    local = build_opener(ProxyHandler({}))
+    for doc in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+        with local.open(server._url(after.root, doc), timeout=5) as guide:
+            assert guide.read() == (VIEWER / doc).read_bytes()
+    print("Desktop, F1 binding and local review documentation passed.", flush=True)
     settings = p.run_settings().payload()
     settings.update(workers=3, clearOnly=True, topN=1)
     status, _ = server.submit(server.by_root[after.root], settings)
@@ -165,6 +197,7 @@ def exercise(root, folder):
     wait(lambda: app.handled_web_job == 2 and not app.busy)
     assert p.finished != result
     assert (p.finished / "正式统计/入选组逐帧汇总.csv").is_file()
+    assert "../数据简表.html" in (p.finished / "正式统计/index.html").read_text("utf-8")
     assert p.can_continue_review()
     p.share_button.invoke()
     assert app.task == "archive"
@@ -173,6 +206,8 @@ def exercise(root, folder):
     with ZipFile(package) as zipped:
         assert zipped.testzip() is None
         expected = [
+            "使用说明.html",
+            "给AI的说明.md",
             "正式统计/入选组逐帧汇总.csv",
             "单球原图与轨迹.html",
             "viewer.js",
@@ -180,6 +215,8 @@ def exercise(root, folder):
             "data/study.js",
         ]
         assert all(p.finished.name + "/" + name in zipped.namelist() for name in expected)
+        for doc in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+            assert zipped.read(p.finished.name + "/" + doc) == (VIEWER / doc).read_bytes()
     assert not errors, errors
     print(
         "Desktop review server, browser parameter adoption, confirmed statistics and ZIP passed.", flush=True

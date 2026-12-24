@@ -1,0 +1,184 @@
+"use strict";
+// In-memory review sheets. Only the generated rows below enter the viewer.
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const path=require("node:path");
+const {JSDOM}=require("jsdom");
+const src=name=>fs.readFileSync(path.join(__dirname,"..","viewer",name),"utf8");
+const core="固定核心平均荧光（原始）",whole="全轮廓内平均荧光（原始）",net="全轮廓内平均荧光（扣背景）";
+const difference="膜区减内部平均荧光差（原始）";
+
+function fixture(t,version=3){
+  const object=(id,value,n)=>{
+    const o=[id,40,40,4];
+    o[13]={0:[20,20,5,15,1,0,49,"实测"]};
+    o[19]=n;o[20]=o[23]=20;
+    const regions=[110,105,50,0,"实测",35,30,80,0,"实测"];
+    if(version===3)regions.push(...(value==null?[null,null,n,1,"达到编码上限"]:[value,value-5,n,0,"实测"]));
+    o[25]={0:regions};
+    return o;
+  };
+  const objects=[object("A_G1",0,200),object("A_G2",80,400),object("A_G3",null,300)];
+  const field={key:"A",label:"synthetic",native:100,width:100,height:100,cohortMode:"all_frames",pixelScale:1,
+    spatialUnit:"px",signalUnit:"ADU",primary:0,locator:0,channels:[{id:0,name:"GFP"}],
+    regionFluorescence:{version,inwardPx:1,outwardPx:2,gapPx:3},
+    frames:[{sourceFrame:1,objects,images:[]},{sourceFrame:2,objects:[],images:[]}]};
+  const study={study:"synthetic",preview:100,fields:[field]};
+  const {window:w}=new JSDOM(src("筛选后导出.html"),{runScripts:"outside-only",url:"https://example.invalid/"});
+  t.after(()=>w.close());
+  w.GUV_STUDY=study;
+  let blob;
+  w.Blob=Blob;w.URL.createObjectURL=b=>{blob=b;return "blob:csv"};
+  w.HTMLAnchorElement.prototype.click=()=>{};
+  for(const script of w.document.scripts){
+    const file=script.getAttribute("src");
+    if(file!=="data/study.js")w.eval(src(file));
+  }
+  w.eval(src("metric_export.js"));
+  const saved={includedIds:{},excludedIds:{}};
+  w.GUVManual={saved,current:saved};
+  w.GUVReliable={idsFrom:()=>[[1,2,3],[]]};
+  const def={cohort:{mode:"all"},ranges:{}};
+  const flow={def,read:()=>null,liveFilters:()=>null,previewSettings:()=>def,same:Object.is,
+    selection:()=>({keep:new Set(objects),sizes:[{},{}],reason:()=>""})};
+  const model=w.GUVSelectionModel(study,flow);
+  async function rows(){
+    // All test values are comma-free and the application quotes each cell.
+    const [header,...lines]=(await blob.text()).trim().split("\r\n").map(l=>l.slice(1,-1).split('","'));
+    assert.equal(new Set(header).size,header.length);
+    return lines.map(line=>{
+      assert.equal(line.length,header.length);
+      return Object.fromEntries(header.map((name,i)=>[name,line[i]]));
+    });
+  }
+  return {w,model,field,rows};
+}
+
+test("single, selection, and post-filter downloads share the same four signal labels",async t=>{
+  const {model,w,field,rows}=fixture(t);
+  for(const download of [()=>model.download(),()=>model.downloadSingle(field,"A_G1"),()=>w.document.getElementById("values").click()]){
+    download();
+    const [first]=await rows();
+    assert.deepEqual([core,whole,net,"固定核心像素数","全轮廓内像素数","背景P20",difference,"内部间隔(px)"].map(k=>first[k]),
+      ["20","0","-5","49","200","5","75","3"]);
+    assert.equal(first["膜区平均荧光（原始）"],"110");
+    assert.equal(first["内部平均荧光（原始）"],"35");
+  }
+  model.downloadSingle(field,"A_G1");
+  const [,missing]=await rows();
+  assert.equal(missing[whole],"");
+  assert.equal(missing["全轮廓内像素数"],"");
+});
+
+test("group and custom exports weight each valid observation equally, keep true zero and exclude saturation",async t=>{
+  const {model,w,rows}=fixture(t);
+  model.downloadGroup();
+  const [first,missing]=await rows();
+  assert.equal(first[whole+"均值"],"40");
+  assert.equal(first[net+"均值"],"35");
+  assert.equal(first[whole+"有效数"],"2");
+  assert.equal(first[core+"有效数"],"3");
+  assert.equal(missing[whole+"均值"],"");
+  assert.equal(missing[whole+"有效数"],"0");
+  const custom=(mode,columns)=>w.GUVMetricExport.plan(model.sheetForExport(false),{mode,columns,valid:true});
+  const frames=custom("frame",["whole","wholeNet"]);
+  const [frame]=frames.entries();
+  assert.equal(frame[frames.headers.indexOf(whole+"均值 (ADU)")],40);
+  assert.equal(frame[frames.headers.indexOf(net+"有效数")],2);
+  const detail=custom("object",["whole","wholeNet","wholePixels","wholeStatus","background"]);
+  const [real,,sat]=detail.entries();
+  assert.equal(real[detail.headers.indexOf(net+" (ADU)")],-5);
+  assert.equal(real[detail.headers.indexOf("全轮廓内像素数")],200);
+  assert.equal(sat[detail.headers.indexOf(whole+" (ADU)")],null);
+  assert.equal(sat[detail.headers.indexOf("全轮廓内定量状态")],"达到编码上限");
+  assert.match(detail.hints[detail.headers.indexOf(net+" (ADU)")],/P20/);
+});
+
+test("the custom spreadsheet menu previews and exports both raw and corrected whole-contour values",async t=>{
+  const {model,w,rows}=fixture(t);
+  const root=w.document.createElement("div");
+  w.document.body.append(root);
+  w.GUVMetricExport.mount(root,model.sheetForExport(false),{study:"synthetic",close(){}});
+  root.querySelector('[data-metric="signal"]').click();
+  const el=id=>root.querySelector("#mx-"+id);
+  assert.ok(el("m-whole").checked&&el("m-wholeNet").checked);
+  assert.match(el("m-whole").parentElement.title,/不含外侧膜带/);
+  const th=Array.from(el("table").rows[0].cells).find(h=>h.textContent===net+"均值 (ADU)");
+  assert.match(th.title,/P20/);
+  assert.match(th.title,/等权/);
+  el("save").click();
+  const [row]=await rows();
+  assert.equal(row[whole+"均值 (ADU)"],"40");
+  assert.equal(row[net+"均值 (ADU)"],"35");
+});
+
+test("legacy region rows never reuse pixels, shift subsequent cells, or invent a whole-contour mean",async t=>{
+  const {model,rows,w,field}=fixture(t,2);
+  model.download();
+  const [row]=await rows();
+  assert.equal(row[whole],"");
+  assert.equal(row["全轮廓内定量状态"],"未保存全轮廓读数");
+  assert.equal(row[difference],"75");
+  assert.equal(row["膜区内宽(px)"],"1");
+  assert.equal(field.frames[0].objects[0][25][0].length,10);
+  const old=w.GUVMetricExport.plan(model.sheetForExport(false),{mode:"frame",columns:["raw","whole"]});
+  assert.deepEqual(Array.from(old.metrics,m=>m.key),["raw"]);
+});
+
+test("review and post-filter summaries reject clipped or inconsistent signals but preserve source",async t=>{
+  const {model,rows,w,field}=fixture(t);
+  const [first,second]=field.frames[0].objects;
+  first[13][0]=[754.35,100,110,644.35,null,1,100,"达到编码上限"];
+  first[25][0][3]=1; // A legacy record retained a mean despite reaching the ceiling.
+  second[13][0][6]=0;
+  model.downloadGroup();
+  const [group]=await rows();
+  assert.equal(group[core+"有效数"],"1");
+  assert.equal(group[core+"均值"],"20");
+  assert.equal(group["膜区平均荧光（原始）有效数"],"2");
+  assert.equal(group[difference+"有效数"],"2");
+  w.document.getElementById("summary").click();
+  const [summary]=await rows();
+  assert.equal(summary["主通道固定核心有效数"],"1");
+  model.download();
+  const [detail]=await rows();
+  assert.equal(detail[core],"");
+  assert.equal(detail["固定核心定量状态"],"达到编码上限");
+  assert.equal(detail["膜区平均荧光（原始）"],"");
+  assert.equal(detail[difference],"");
+  assert.equal(first[13][0][0],754.35);
+  assert.equal(first[25][0][0],110);
+});
+
+test("two-frame neighbour changes stay inspectable and are never counted or downloaded as 100% overlap",t=>{
+  const {window:w}=new JSDOM(src("index.html"),{runScripts:"outside-only",url:"https://example.invalid/?events=1&eventOverlap=100&field=A"});
+  t.after(()=>w.close());
+  const el=id=>w.document.getElementById("event-"+id);
+  const drafts=[];
+  w.GUVDrafts={event:null,setEvent:v=>drafts.push(v)};
+  for(const name of ["size_events.js","event_review.js"])w.eval(src(name));
+  const field={key:"A",label:"synthetic",pixelScale:1,spatialUnit:"px",frames:[{sourceFrame:1},{sourceFrame:2}]};
+  const tracks=[0,11].map((x,i)=>({id:"A_G"+i,rows:[10,12].map((d,j)=>[j,{d,area:d*d,nativeX:x,nativeY:0}])}));
+  const view={tracks},written=[];
+  const model={fields:[field],view:()=>view,csvFile:()=>({write:r=>written.push(r),save(){}})};
+  const state={field,id:"A_G0"};
+  const api=w.GUVEventReview({simpleAnalysis:{}},model,state,{jump(){},changed(){},paint(){}});
+  api.update(false);
+  assert.equal(drafts[0].overlap,100);
+  assert.equal(w.location.search,"?field=A");
+  assert.match(el("summary").textContent,/变大 2 · 变小 0 · 协同候选 0 · 邻近变化待核 1/);
+  el("filter").value="pairs";el("filter").onchange();
+  assert.equal(el("choice").disabled,true);
+  el("filter").value="pending";el("filter").onchange();
+  assert.equal(el("choice").options.length,2);
+  el("choice").value="0";el("choice").onchange();
+  api.update(false);
+  assert.match(el("contact").textContent,/重合无法判定/);
+  el("download").click();
+  const header=written[0];
+  const pair=written.find(r=>r[2]==="邻近变大（待核）");
+  assert.equal(pair[header.indexOf("同步变化重合(%)")],null);
+  el("enabled").click();
+  assert.equal(drafts.at(-1),undefined);
+});

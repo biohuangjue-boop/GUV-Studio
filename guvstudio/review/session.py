@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from guvstudio.project.templates import TEMPLATES, VIEWER, _uses_simple_viewer
 from guvstudio.review.settings import validate_update as _settings
+from guvstudio.review.study_stream import copy_json, desktop_html, seek_json
 
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -62,6 +63,9 @@ class _Project:
     current_templates: bool = False
     output: Path | None = None
     output_page: str = ""
+    # One initial index per project. The notes and bookmarks requests arrive
+    # together, and an lru_cache alone allows duplicate concurrent misses.
+    marks_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def result_available(self):
         return bool(
@@ -148,8 +152,18 @@ class _Handler(BaseHTTPRequestHandler):
         if route is None:
             return
         session, project, parts = route
+        if parts == ["review-api", "study"]:
+            self._study(project)
+            return
+        if parts == ["review-api", "draft"]:
+            self._draft(project)
+            return
         if parts == ["review-api", "marks"]:
-            self._marks(project)
+            try:
+                self._marks(project)
+            except (ConnectionError, TimeoutError):
+                # A refresh or a closed tab can interrupt a long first read.
+                self.close_connection = True
             return
         if parts == ["review-api", "status"]:
             with session.lock:
@@ -173,20 +187,83 @@ class _Handler(BaseHTTPRequestHandler):
                 or resolved.suffix.lower() not in TYPES
             ):
                 raise FileNotFoundError()
-            with resolved.open("rb") as f:
-                self._headers(200, TYPES[resolved.suffix.lower()], os.fstat(f.fileno()).st_size)
+            if base == VIEWER and project.current_templates and parts == ["单球原图与轨迹.html"]:
+                html = desktop_html(resolved.read_bytes())
+                self._headers(200, TYPES[".html"], len(html))
                 if self.command != "HEAD":
+                    self.wfile.write(html)
+                return
+            prefix = b""
+            if base == VIEWER and project.current_templates and parts == ["review_flow.js"]:
+                from guvstudio.review.drafts import script_seed
+
+                prefix = script_seed(project.root)
+            with resolved.open("rb") as f:
+                self._headers(200, TYPES[resolved.suffix.lower()], len(prefix) + os.fstat(f.fileno()).st_size)
+                if self.command != "HEAD":
+                    if prefix:
+                        self.wfile.write(prefix)
                     shutil.copyfileobj(f, self.wfile, 128 * 1024)
         except (FileNotFoundError, PermissionError, RuntimeError):
             self._json(404, dict(message="无此项目文件"))
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             pass
 
+    def _study(self, project):
+        # Match the same root and file restrictions as the offline study.js route.
+        try:
+            path = (project.root / "data/study.js").resolve(strict=True)
+            if not path.is_relative_to(project.root) or path.suffix.lower() != ".js" or not path.is_file():
+                raise FileNotFoundError()
+            with path.open("rb") as source:
+                length = seek_json(source)
+                try:
+                    self._headers(200, TYPES[".json"], length)
+                    if self.command != "HEAD":
+                        copy_json(source, self.wfile, length)
+                except OSError:
+                    # A short response causes fetch to reject. Never append an error
+                    # page to an already-started JSON response.
+                    self.close_connection = True
+        except ValueError:
+            self._json(422, dict(message="项目数据不完整，请等待文件写入或同步完成后重新打开。"))
+        except (OSError, RuntimeError):
+            self._json(503, dict(message="暂时读不到项目数据，请确认结果目录仍可访问。"))
+
+    def _draft(self, project, body=None):
+        from guvstudio.review import drafts
+
+        if not project.current_templates:
+            self._json(404, dict(message="该项目不支持复核草稿"))
+            return
+        try:
+            if self.command != "POST":
+                self._json(200, drafts.snapshot(project.root))
+                return
+            result = drafts.save(project.root, body)
+        except drafts.StaleDraft:
+            self._json(409, dict(message="项目或草稿已更新，请刷新后再修改。"))
+            return
+        except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            self._json(400, dict(message="请检查复核参数和手动名单。"))
+            return
+        except (OSError, RuntimeError):
+            self._json(503, dict(message="本机暂时无法保存复核草稿。"))
+            return
+        notify = self.server.session.on_draft
+        if notify:
+            try:
+                notify(project.root, result["value"])
+            except Exception:
+                logging.getLogger(__name__).exception("Could not refresh desktop draft state")
+        self._json(200, dict(revision=result["revision"]))
+
     def _marks(self, project, body=None):
         from guvstudio.project.marks import access
 
         try:
-            result = access(project.root, body)
+            with project.marks_lock:
+                result = access(project.root, body)
         except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
             self._json(400, dict(message="复核记录与此项目的视野、帧或编号不符"))
             return
@@ -200,6 +277,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route is None:
             return
         session, project, parts = route
+        draft = parts == ["review-api", "draft"]
         marks = parts == ["review-api", "marks"]
         preview = parts == ["review-api", "region-preview"]
         window = parts == ["review-api", "window-preview"]
@@ -207,6 +285,7 @@ class _Handler(BaseHTTPRequestHandler):
         cancelling = parts == ["review-api", "cancel"]
         if (
             not marks
+            and not draft
             and not preview
             and not window
             and not planning
@@ -233,6 +312,9 @@ class _Handler(BaseHTTPRequestHandler):
             if len(body) != length:
                 raise ValueError("参数未读完")
             decoded = json.loads(body.decode("utf8"))
+            if draft:
+                self._draft(project, decoded)
+                return
             if cancelling:
                 if (
                     not isinstance(decoded, dict)
@@ -301,8 +383,10 @@ class _Handler(BaseHTTPRequestHandler):
 class DesktopReviewServer:
     """Lazily start one private listener. All opened projects share one analysis worker."""
 
-    def __init__(self, notify=None, *, activity=None, task_lock=None):
+    def __init__(self, notify=None, *, activity=None, task_lock=None, workers=None):
+        self.shared_workers = workers
         self.notify = notify
+        self.on_draft = None
         self.activity = activity
         self.task_lock = task_lock if task_lock is not None else threading.Lock()
         from guvstudio.review.region_preview import RegionPreview
@@ -367,9 +451,12 @@ class DesktopReviewServer:
             url += "?" + urlencode(terms, doseq=True)
         return url
 
-    def open(self, project, page="index.html", query=None):
+    def open(self, project, page="index.html", query=None, *, fragment=None):
         url = self._url(project, page, query)
-        webbrowser.open(url)
+        if fragment:
+            url += "#" + quote(fragment, safe="")
+        if webbrowser.open(url) is False:
+            raise RuntimeError("系统未能启动默认浏览器。请检查默认浏览器后，从「打开项目」重试。")
         return url
 
     @property
@@ -459,9 +546,12 @@ class DesktopReviewServer:
         try:
             if self.closed.is_set():
                 return
+            from contextlib import nullcontext
+
             from guvstudio.review.apply import apply
 
-            output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
+            with self.shared_workers.bind() if self.shared_workers is not None else nullcontext():
+                output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
             page, message = {
                 "trial": ("GUV预览.html", "试跑完成"),
                 "full": ("单球原图与轨迹.html", "全段测量完成，请复核"),

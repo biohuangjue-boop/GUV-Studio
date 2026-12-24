@@ -7,6 +7,9 @@ from html import escape
 from statistics import median
 from urllib.parse import quote, urlencode
 
+from guvstudio.measurement import region_signal
+from guvstudio.measurement.validity import core_valid
+from guvstudio.reporting import fluorescence as fluor
 from guvstudio.selection.clear_rules import LABELS as CLARITY
 from guvstudio.selection.clear_rules import evaluate
 from guvstudio.selection.clear_rules import saved as saved_clarity
@@ -62,7 +65,7 @@ def write_track_summary(stage, study, cancel):
                 "身份待定帧数",
                 "轮廓面积中位数",
                 "轮廓直径中位数",
-                "主通道原始均值的中位数",
+                fluor.CORE_MAIN_MEDIAN,
                 "主通道",
                 "尺寸单位",
                 "强度单位",
@@ -70,6 +73,7 @@ def write_track_summary(stage, study, cancel):
                 "稳定性筛选档位",
                 "稳定段内实测帧数",
                 "单帧无法判断保留数",
+                *("主通道" + col for col in fluor.REGION_MEDIAN_HEADERS),
             ]
         )
 
@@ -104,14 +108,21 @@ def write_track_summary(stage, study, cancel):
                         sum(o[8] == "身份待定" for o in rows),
                         middle(o[19] for o in rows),
                         middle(o[20] for o in rows),
-                        middle(o[5] for o in rows),
+                        middle(
+                            reading[0]
+                            for o in rows
+                            if core_valid(reading := (o[13] or {}).get(str(f["primary"])), o[3])
+                        ),
                         f["egfpLabel"],
                         f["spatialUnit"],
                         f["signalUnit"],
                         CLARITY[level],
                         STABILITY_LABELS[stability],
-                        sum(reason == "stable" for _, _, reason in hits) if screening else None,
+                        sum(reason in ("stable", "track_support") for _, _, reason in hits) if screening else None,
                         sum(reason == "single_frame" for _, _, reason in hits) if screening else None,
+                        *fluor.region_medians(
+                            [region_signal.from_observation(o, f["primary"]) for o in rows]
+                        ),
                     ]
                 )
 
@@ -166,7 +177,7 @@ def write_preliminary(stage, study, cancel):
             + "</section>"
         )
     html.append(
-        '<nav><a href="智能分析记录.json" download>下载智能分析记录</a><a href="追踪与尺寸测量方法.html">查看分析方法</a></nav></main></html>'
+        '<nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><a href="智能分析记录.json" download>下载智能分析记录</a><a href="追踪与尺寸测量方法.html">查看分析方法</a></nav></main></html>'
     )
     if not study.get("simpleAnalysis"):
         (stage / "智能分析结果.html").write_text("".join(html), "utf8")
@@ -186,6 +197,7 @@ def write_preliminary(stage, study, cancel):
             cohort=config["cohort"],
             relink=config["relink"],
             topN=config.get("topN"),
+            quality=config.get("quality"),
             stability=saved_stability(study),
             clearOnly=study["smartAnalysis"]["clearOnly"],
         )
@@ -287,7 +299,9 @@ def write_results(stage, final, study, parameters, cancel):
             stats.update(sizeEligible=size_eligible, shapeExcluded=rejected)
             label = f"大小入围 {size_eligible:,} 次，形态排除 {rejected:,} 次，清晰单球入选"
             figure = plot_clear_selection(stage / "figures", f, rows)
-            out.append(link("figures/" + quote(figure), "查看清晰单球逐帧计数、面积及主通道荧光图"))
+            out.append(
+                link("figures/" + quote(figure), "查看清晰单球逐帧计数、面积及主通道固定核心平均荧光图")
+            )
         else:
             label = "范围内有"
         out.append(

@@ -2,27 +2,30 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>GUV 逐帧原图</title>
 <link rel="stylesheet" href="simple.css">
 <link rel="stylesheet" href="review_workspace.css"><script src="review_workspace.js" defer></script>
-<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script></head>
-<body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a></nav></header>
+<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script></head>
+<body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a> <a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a></nav></header>
 <p id="tuning-version" class="hint"></p><p id="guide"></p>
 <div class="trial-grid"><aside>
 <div class="controls tuning">
 <h2>入选条件 <button type="button" class="help" data-tip-source="stability-guide" aria-label="参数如何生效">?</button></h2>
 <label><input id="clear" type="checkbox"> 只选清晰单球</label><label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口；标准沿用原判；严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
-<label class="tracking-strength-control" data-tip="调高可放宽同一编号的断轨接回阈值。">接回力度 <input id="tracking-strength" type="range" min="0" max="10" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label><label>时间入选条件 <select id="stability-mode"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option></select></label>
-<label>最小直径 <input id="lo" data-tip="按等效直径过滤，填 0 表示不限下限。" type="number" min="0" step="any"></label><input id="loBar" aria-label="最小直径滑杆" type="range" min="0">
-<label>最大直径 <input id="hi" data-tip="填 0 表示不限上限。" type="number" min="0" step="any"></label><input id="hiBar" aria-label="最大直径滑杆" type="range" min="0">
+<label class="tracking-strength-control" data-tip="调高可放宽同一编号的断轨接回阈值。">接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label><label>时间入选条件 <select id="stability-mode"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
+<label>最小检测直径 <input id="lo" data-tip="按检测直径筛选，填 0 表示不限下限。" type="number" min="0" step="any"></label><input id="loBar" aria-label="最小检测直径滑杆" type="range" min="0">
+<label>最大检测直径 <input id="hi" data-tip="填 0 表示不限上限。" type="number" min="0" step="any"></label><input id="hiBar" aria-label="最大检测直径滑杆" type="range" min="0">
 <span id="units"></span>
 </div>
 <p id="stability-guide" hidden></p>
 <details id="top-panel" class="top-ranking"><summary>按质量限选与排名 <span id="top-badge" class="hint"></span></summary>
 <div class="toolRow"><label><input id="top-enabled" data-tip="根据置信度和追踪稳定性优先保留可靠编号。" type="checkbox"> 限制每个视野的入选数</label>
-<label id="top-limit-label" hidden>每视野最多 <input id="top-limit" type="number" min="1" max="500" step="1" value="70" required> 颗</label></div>
+<label id="top-limit-label" hidden>每视野最多 <input id="top-limit" type="number" min="1" max="500" step="1" value="70" required> 颗</label>
+<button type="button" id="score-help" aria-haspopup="dialog">评分说明</button></div>
+<small id="relink-extended" role="status" hidden></small>
+<details id="quality-controls" hidden></details>
 <div id="top-rank-content"></div></details>
 <div class="controls trial-run">
   <label data-tip="只影响浏览范围和下一次试跑。全段运行会处理全部帧。"><input id="subset" type="checkbox"> 只看前</label>
   <label><input id="n" aria-label="试跑帧数" type="number" min="3" max="10" step="1" value="5" required> 帧</label>
-  <label data-tip="本次原图计算最多使用的并行进程数。">进程上限 <input id="trial-workers" type="number" min="1" max="12" step="1" value="10" required></label>
+  <label data-tip="本项目上限 1–32，受桌面端共享上限、内存和帧数限制。">进程上限 <input id="trial-workers" type="number" min="1" max="32" step="1" value="10" required></label>
 </div>
 <footer><div><button id="applyFull" type="button">运行全段并复核</button> <button id="applyTrial" type="button">重新试跑</button>
   <button id="trial-reset" type="button" hidden>撤销参数修改</button></div>

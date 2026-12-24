@@ -1,4 +1,4 @@
-"""Manual updates and public feedback. Network I/O runs outside the Tk thread."""
+"""Opt-in version notices, manual installation and public feedback. Network I/O runs outside the Tk thread."""
 
 import tkinter as tk
 import webbrowser
@@ -21,10 +21,11 @@ def open_link(app, url):
 
 
 def check_updates(app):
-    active = getattr(app, "update_window", None)
-    if active and not active.closed:
-        active.window.lift()
-        return
+    for panel in app.desk.cards:
+        active = getattr(panel, "update_window", None)
+        if active and not active.closed:
+            active.window.lift()
+            return
     app.update_window = UpdateWindow(app)
 
 
@@ -53,6 +54,14 @@ class UpdateWindow:
         ttk.Label(panel, textvariable=self.detail, wraplength=span, justify="left").pack(anchor="w")
         self.progress = ttk.Progressbar(panel, length=span, maximum=100, style="Slim.Horizontal.TProgressbar")
         self.progress.pack(fill="x", pady=(15, 14))
+        self.notice = app.desk.notice
+        if self.notice:
+            self.auto = tk.BooleanVar(window, self.notice.enabled)
+            self.auto_button = ttk.Checkbutton(
+                panel, text="启动时检查 GitHub 更新（每天最多一次，仅提示）",
+                variable=self.auto, command=self.set_notice,
+            )
+            self.auto_button.pack(anchor="w", pady=(0, 10))
         buttons = ttk.Frame(panel)
         buttons.pack(fill="x")
         ttk.Button(buttons, text="版本页", command=lambda: open_link(app, updates.LATEST)).pack(side="left")
@@ -65,6 +74,13 @@ class UpdateWindow:
         y = app.root.winfo_rooty() + max(10, (app.root.winfo_height() - window.winfo_reqheight()) // 3)
         window.geometry(f"+{max(0, x)}+{max(0, y)}")
         window.grab_set()
+
+    def set_notice(self):
+        try:
+            self.notice.toggle(self.auto.get())
+        except OSError:
+            self.auto.set(self.notice.enabled)
+            self.detail.set("未能保存更新提醒偏好，已保留原设置。")
 
     def close(self):
         if self.closed:
@@ -81,7 +97,7 @@ class UpdateWindow:
                 pass
         self.window.destroy()
         # Tk variables must be released on this thread, including on mid-download cancel.
-        self.title = self.detail = None
+        self.title = self.detail = self.auto = None
         self.app.update_window = None
 
     def display(self, title, detail, button=None, command=None):
@@ -150,6 +166,8 @@ class UpdateWindow:
         self.work(lambda: updates.check_latest(cancel, direct=direct), self.checked)
 
     def checked(self, release):
+        if self.notice:
+            self.notice.record(release)
         if not release.newer():
             self.display("当前无需更新", f"GitHub 最新正式版为 {release.version}。")
             return
@@ -168,11 +186,7 @@ class UpdateWindow:
         )
 
     def busy(self):
-        return (
-            self.app.busy
-            or self.app.task_lock.locked()
-            or (self.app.review_server is not None and self.app.review_server.running)
-        )
+        return self.app.desk.running()
 
     def download(self):
         if self.busy():
@@ -193,7 +207,15 @@ class UpdateWindow:
 
     def install(self, path):
         self.ready = path
-        if self.busy() or not self.app.task_lock.acquire(blocking=False):
+        acquired = []
+        if not self.busy():
+            for panel in self.app.desk.cards:
+                if not panel.task_lock.acquire(blocking=False):
+                    break
+                acquired.append(panel.task_lock)
+        if not acquired or len(acquired) != len(self.app.desk.cards):
+            for lock in acquired:
+                lock.release()
             self.display(
                 "下载已完成",
                 "请等待分析或复核任务结束，再安装并重启。",
@@ -204,7 +226,8 @@ class UpdateWindow:
         try:
             updates.launch(path, self.release)
         except (OSError, updates.UpdateError):
-            self.app.task_lock.release()
+            for lock in acquired:
+                lock.release()
             self.display("未能启动安装", "请关闭其他 GUV Studio 窗口，或从版本页重新下载安装包。")
             return
         # Keep task_lock until the local review server is down. No job may start during handoff.

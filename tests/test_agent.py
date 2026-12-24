@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -127,6 +128,55 @@ class ToolContracts(unittest.TestCase):
         self.assertFalse(self.s.projects.exists())
         self.assertRaises(RequestError, Scope, self.root, None, True)
 
+    def test_cli_and_mcp_agree_on_readonly_plane_exposure(self):
+        import numpy as np
+        import tifffile
+
+        path = self.root / "两通道.ome.tif"
+        tifffile.imwrite(
+            path,
+            np.zeros((2, 2, 32, 32), np.uint16),
+            photometric="minisblack",
+            metadata={
+                "axes": "TCYX",
+                "Channel": {"Name": ["Red", "Green"]},
+                "Plane": {
+                    "ExposureTime": [1, 2, 3, 0.04],
+                    "ExposureTimeUnit": ["ms", "ms", "ms", "s"],
+                    "DeltaT": [0, 0.1, 5, 5.1],
+                },
+            },
+        )
+        args = dict(source=path.name, frame=2, channel=2)
+        command = [
+            sys.executable,
+            "-m",
+            "guvstudio.agent",
+            "--projects",
+            self.s.projects,
+            "--inputs",
+            self.root,
+        ]
+        cli = subprocess.run(
+            [*command, "call", "guv_inspect", "--stdin"],
+            cwd=Path(__file__).resolve().parents[1],
+            input=encode(args),
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+        reply = decode(cli.stdout)
+        (plane,) = reply["result"]["acquisition"]["items"]
+        self.assertEqual((plane["channel_name"], plane["exposure_ms"]), ("Green", 40))
+        self.assertEqual((plane["delta_source"], plane["delta_s"]), ("OME Plane DeltaT", 5.1))
+        self.assertTrue(plane["exposure_source"])
+        session = Session(Scope(self.s.projects, self.root))
+        result = session.reply(
+            message("tools/call", _meta={VERSION: MODERN, CLIENT: {}}, name="guv_inspect", arguments=args)
+        )
+        self.assertEqual(reply, result["result"]["structuredContent"])
+        self.assertFalse(self.s.projects.exists())
+
     def test_refuse_mixed_absolute_traversal_or_link_paths(self):
         for path in ("../file", "..\\file", "\\\\server\\a", "C:foo", "a/../b", "a:b", "/abc", "a./b", "../"):
             self.assertRaises(RequestError, checked, self.root, path, optional=True)
@@ -151,7 +201,7 @@ class ToolContracts(unittest.TestCase):
                 {"membrane_in_px": 0.3},
                 {"membrane_in_px": 0, "membrane_out_px": 0},
                 {"interior_gap_px": 20.5},
-                {"relink_level": 11},
+                {"relink_level": 13},
                 {"max_diameter": 1, "min_diameter": 5},
             ):
                 args = {"source": ".", "request_id": "sample", **extras}
@@ -167,7 +217,7 @@ class ToolContracts(unittest.TestCase):
         hello = session.reply(message("initialize", protocolVersion="2025-11-25", capabilities={}))
         self.assertEqual(hello["result"]["protocolVersion"], "2025-11-25")
         self.assertIsNone(session.reply(dict(jsonrpc="2.0", method="notifications/initialized")))
-        self.assertEqual(len(session.reply(message())["result"]["tools"]), 11)
+        self.assertEqual(len(session.reply(message())["result"]["tools"]), 13)
         body = message("tools/call", name="guv_projects", arguments={})
         self.assertTrue(session.reply(body)["result"]["structuredContent"]["ok"])
         body["params"]["name"] = "guv_analyze"
@@ -315,6 +365,52 @@ class TestAgentWorkflow(unittest.TestCase):
             call(self.api, "guv_extend_trial", dict(project=self.name, request_id="invalid"))["ok"]
         )
 
+    def test_acquisition_readonly_and_authorized_input(self):
+        scope = Scope(self.api.projects, only_projects=(self.name,))
+        args = dict(project=self.name, field=self.f)
+        with patch.object(Scope, "source", side_effect=AssertionError("reopened raw image")):
+            records = task(scope, "guv_acquisition", **args, channel=2, limit=2)
+            self.assertTrue(records["available"])
+            self.assertEqual((records["total"], records["next_offset"]), (7, 2))
+            item = task(scope, "guv_acquisition", **args, channel=2, frame=4)["items"][0]
+            tail = task(scope, "guv_acquisition", **args, channel=2, offset=3, limit=1)
+            self.assertEqual(tail["items"], [item])
+            self.assertEqual(
+                (item["channel_name"], item["frame"], item["applied_pixel_um"]), ("EGFP", 4, 0.2)
+            )
+            self.assertIsNone(item["exposure_ms"])
+            self.assertFalse(call(scope, "guv_acquisition", {"project": self.trial["project"]})["ok"])
+            self.assertFalse(call(scope, "guv_inspect", {"source": "sample.ome.tif"})["ok"])
+        source = dict(source="sample.ome.tif", frame=4, channel=2)
+        plane = task(self.api, "guv_inspect", **source)["acquisition"]["items"][0]
+        for key in ("frame", "scene", "z", "channel", "channel_name", "exposure_ms", "pixel_um_x"):
+            self.assertEqual(plane[key], item[key], key)
+        self.assertEqual(plane["pixel_um_x"], 0.2)
+        self.assertNotIn(str(self.api.inputs), json.dumps(plane, ensure_ascii=False))
+        for key in ("scene", "frame", "z_plane", "channel"):
+            self.assertFalse(call(self.api, "guv_inspect", {**source, key: 100})["ok"])
+
+    def test_diagnose_matches_saved_observations(self):
+        scope = Scope(self.api.projects, only_projects=(self.name,))
+        args = dict(project=self.name, field=self.f)
+        first = task(scope, "guv_frame", **args, frame=1)["items"][0]
+        report = task(scope, "guv_diagnose", **args, frame=1)
+        self.assertEqual(report["counts"]["detected"], task(scope, "guv_frame", **args, frame=1)["total"])
+        self.assertIsNone(report["selected_count"])
+        report = task(scope, "guv_diagnose", **args, frame=1, track=first["track"], channel=2)
+        self.assertTrue(report["observed"])
+        self.assertEqual(report["measurement"]["signals"], [s for s in first["signals"] if s["channel"] == 2])
+        shapes = report["shape"]["by_clarity"]
+        self.assertEqual(set(shapes), {"relaxed", "standard", "strict"})
+        self.assertEqual(shapes[report["clarity"]]["reasons"], first["shape_reasons"])
+        for extra in (
+            dict(track="absent"),
+            dict(channel=1),
+            dict(frame=90),
+            dict(track=first["track"], channel=5),
+        ):
+            self.assertFalse(call(scope, "guv_diagnose", {**args, "frame": 1, **extra})["ok"])
+
     def test_timeseries_channel_numbers_and_formal_scope(self):
         fields = dict(project=self.name, field=self.f)
         frames = task(self.api, "guv_frames", **fields, limit=3)
@@ -332,13 +428,16 @@ class TestAgentWorkflow(unittest.TestCase):
         self.assertEqual(sorted(v["channel"] for v in raw["signals"]), [1, 2])
         self.assertEqual(series["items"][0]["size_unit"], "µm")
         self.assertIsNone(raw["selected"])
-        self.assertTrue(all("interior" in v and "membrane" in v for v in raw["signals"]))
+        self.assertTrue(all({"interior", "membrane", "whole"} <= v.keys() for v in raw["signals"]))
         same = next(o for o in task(self.api, "guv_frame", **fields, frame=1)["items"] if o["track"] == tid)
         self.assertEqual(raw["signals"], same["signals"])
         formal = apply(self.p, dict(action="confirm", excludedIds={self.f: [tid]}))
         rows = task(self.api, "guv_track", project=formal.name, field=self.f, track=tid)["items"]
         self.assertTrue(all(r["measurement"]["selected"] is False for r in rows))
         self.assertTrue(task(self.api, "guv_frames", project=formal.name)["confirmed"])
+        check = task(self.api, "guv_diagnose", project=formal.name, field=self.f, frame=1, track=tid)
+        self.assertIs(check["measurement"]["selected"], False)
+        self.assertTrue(check["in_formal_window"])
 
     def test_missing_frame_is_null_with_original_time(self):
         import shutil
@@ -351,12 +450,25 @@ class TestAgentWorkflow(unittest.TestCase):
         study = read_study(body)
         frames = study["fields"][0]["frames"]
         tid = frames[1]["objects"].pop(0)[0]
+        frames[1]["contactRegions"] = [[1, 2, 4, 5]]
         write_study(body, study, lambda: None)
         records = task(self.api, "guv_track", project=replacement.name, field=self.f, track=tid)["items"]
         self.assertEqual(records[1]["frame"], 2)
         self.assertFalse(records[1]["observed"])
         self.assertIsNone(records[1]["measurement"])
         self.assertEqual(len(records), 7)
+        gap = task(self.api, "guv_diagnose", project=replacement.name, field=self.f, frame=2, track=tid)
+        self.assertFalse(gap["observed"])
+        self.assertIsNone(gap["measurement"])
+        self.assertEqual(gap["counts"]["suspected_contact_regions"], 1)
+        self.assertEqual(gap["counts"]["detected"], len(frames[1]["objects"]))
+        self.assertEqual((gap["previous_observation"], gap["next_observation"]), (1, 3))
+        from guvstudio.imaging.acquisition import CSV_FILE
+
+        (replacement / "results" / CSV_FILE).unlink(missing_ok=True)
+        old = task(self.api, "guv_acquisition", project=replacement.name)
+        self.assertFalse(old["available"])
+        self.assertEqual(old["items"], [])
 
     def test_cancel_and_scope(self):
         job = task(self.api, "guv_analyze", **dict(self.options, request_id="cancel-test", mode="full"))

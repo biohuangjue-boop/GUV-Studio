@@ -153,6 +153,7 @@ def write_payload(job: Execution, schema: TableSchema):
             version=5,
             regionWidths=list(options.region_widths),
             stage="trial" if options.frame_limit else "review",
+            shapeMode="off",
             workers=options.workers,
             workerPool=workers,
             trialFrames=options.frame_limit or None,
@@ -163,6 +164,7 @@ def write_payload(job: Execution, schema: TableSchema):
             relink=relink,
             relinkVersion=req.relink_version,
             topN=req.selection.top_n,
+            quality=req.selection.quality,
             stability=req.selection.stability,
             clearStrictness=req.selection.clear_strictness,
         )
@@ -192,7 +194,13 @@ def write_payload(job: Execution, schema: TableSchema):
         from guvstudio.selection.best_tracks import write_audit as write_ranking
 
         write_ranking(stage, payload, cancel)
+    from guvstudio.imaging.acquisition import write_csv
     from guvstudio.project.study import write_study
+    from guvstudio.reporting.shape_report import write_shapes
+
+    write_csv(stage, project, cancel)
+    if not payload.get("previewOnly"):
+        write_shapes(stage / "results", project, cancel)
 
     write_study(stage / "data/study.js", payload, cancel)
 

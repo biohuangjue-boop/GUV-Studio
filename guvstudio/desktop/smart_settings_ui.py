@@ -12,6 +12,16 @@ from guvstudio.selection.relink_settings import DEFAULTS as RELINK_DEFAULTS
 from guvstudio.selection.relink_settings import normalize as normalize_relink
 
 
+def calibration_label(scale, original, reason=""):
+    """Describe the effective setting without rounding the value used by the analysis."""
+    if scale is not None:
+        mode = "自动标定" if scale == original else "手动标定"
+        return f"{mode} · {scale:.6g} µm/px"
+    if original is not None:
+        return "已选 px · 可恢复自动标定"
+    return "未标定 · px · " + (reason or "可在「通道与标定」中填写")
+
+
 def edit_source(panel, key):
     """Set the measurement and acquisition metadata of one dataset in place."""
     app = panel.app
@@ -19,7 +29,7 @@ def edit_source(panel, key):
         return
     source = app.sources[key]
     info = app.metadata(key)
-    labels = app.labels_for(key)
+    labels = {i: f"{i + 1} · {info.channel_names[i]}" for i in info.channels}
     win = tk.Toplevel(panel)
     win.transient(app.root)
     win.title("通道与空间标定")
@@ -43,38 +53,100 @@ def edit_source(panel, key):
         return box
 
     primary = choice(1, "主定量通道", labels, source.egfp)
-    hint(primary, "预览和逐球统计使用的主要信号。智能分析会同时测量所有可读通道。")
+    hint(primary, "多通道数据中，明场只作定位和图像参照。其余可读通道分别定量。")
     membrane = {None: "未指定", **labels}
     preferred = choice(2, "膜通道", membrane, source.membrane)
     hint(preferred, "自动定位会优先考虑有稳定边缘的膜通道。指定定位通道后，以指定通道为准。")
     locating = {None: "自动选择", **labels}
     locator = choice(3, "定位通道", locating, source.locator_channel)
     hint(locator, "只用来识别位置与追踪。零强度或弱边界时可以指定其他通道。")
-    z = choice(4, "Z 层", {level: str(level) for level in info.z}, source.z)
-    row(5, "像素大小（µm/px）")
+    bright = choice(4, "明场（BF）", membrane, source.brightfield)
+    hint(bright, "选择现有的明场或透射光通道。多通道时不把明场计作荧光。选定后会同步定位通道，可再单独修改。")
+    bright.bind("<<ComboboxSelected>>", lambda _: set_roles())
+    z = choice(5, "Z 层", {level: str(level) for level in info.z}, source.z)
+    original = getattr(info, "source", info).pixel_um
+    reason = getattr(info, "calibration_note", "")
+    row(6, "文件标定")
+    recorded = f"{original:.6g} µm/px" if original is not None else reason or "未找到可靠标定"
+    ttk.Label(body, text=recorded, style="Line.TLabel", wraplength=250).grid(row=6, column=1, sticky="w")
+    row(7, "像素大小（µm/px）")
     pixel = tk.StringVar(win, str(source.pixel_um) if source.pixel_um else "")
     entry = ttk.Entry(body, textvariable=pixel)
-    entry.grid(row=5, column=1, sticky="ew", pady=5)
-    hint(entry, "留空时按像素统计。该值决定尺寸、面积和直径筛选使用的单位。")
-    note = ttk.Label(
-        body, text="尺寸按像素标定，智能分析同时测量所有通道。", style="Hint.TLabel", wraplength=370
-    )
-    note.grid(row=6, column=0, columnspan=2, sticky="w", pady=(6, 12))
+    entry.grid(row=7, column=1, sticky="ew", pady=5)
+    hint(entry, "填写每个原图像素对应的微米数。例如 10 µm 对应 25 px，填写 0.4。没有可靠标定时用 px 和 px²，不能仅凭物镜倍数换算。")
+
+    def restore_scale():
+        pixel.set(str(original) if original is not None else "")
+
+    actions = ttk.Frame(body, style="Card.TFrame")
+    actions.grid(row=8, column=1, sticky="w")
+    restore = ttk.Button(actions, text="恢复自动标定", width=0, command=restore_scale)
+    restore.pack(side="left")
+    restore.configure(state="disabled" if original is None else "normal")
+    hint(restore, "只恢复文件记录的像素大小，保留通道和 Z 层。")
+    ttk.Button(actions, text="使用 px", width=0, command=lambda: pixel.set("")).pack(side="left", padx=(6, 0))
+    note = ttk.Label(body, style="Hint.TLabel", wraplength=390)
+    note.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 12))
+
+    def set_roles():
+        from guvstudio.imaging.brightfield import primary_for
+
+        bf = tuple(membrane)[bright.current()]
+        if bf is not None:
+            locator.current(tuple(locating).index(bf))
+            if preferred.current() == bright.current():
+                preferred.current(0)
+            main = primary_for(info.channels, tuple(labels)[primary.current()], bf, tuple(membrane)[preferred.current()])
+            primary.current(tuple(labels).index(main))
+            text = "已用明场定位。可另选定位通道，荧光与明场分开显示。"
+            note.configure(text=text if len(labels) > 1 else "仅明场，强度读数代表明暗，不代表荧光。")
+        else:
+            describe()
+
+    def read_scale():
+        raw = pixel.get().strip()
+        if not raw:
+            return None
+        scale = float(raw)
+        if not math.isfinite(scale) or scale <= 0:
+            raise ValueError
+        return scale
+
+    def describe(*_):
+        try:
+            scale = read_scale()
+        except ValueError:
+            note.configure(text="像素大小请输入正数，或留空使用 px。")
+            return
+        if scale is None:
+            note.configure(text="留空时直径用 px，面积用 px²。已知标定可在上方填写。")
+        else:
+            mode = "自动标定" if scale == original else "手动标定"
+            note.configure(text=f"{mode} · 直径用 µm，面积用 µm²。")
+
+    pixel.trace_add("write", describe)
+    describe()
 
     def save(*_):
         if app.busy or app.sources.get(key) != source:
             note.configure(text="数据源已更改或正在计算，完成后请重新打开。")
             return
         try:
-            scale = float(pixel.get().strip()) if pixel.get().strip() else None
-            if scale is not None and (not math.isfinite(scale) or scale <= 0):
-                raise ValueError
+            scale = read_scale()
         except ValueError:
-            note.configure(text="像素大小请输入正数，或留空使用 px。")
+            describe()
             entry.focus_set()
+            return
+        bf = tuple(membrane)[bright.current()]
+        if bf is not None and preferred.current() == bright.current():
+            note.configure(text="明场与膜染料不能指定为同一个通道。")
+            return
+        if len(labels) > 1 and bf == tuple(labels)[primary.current()]:
+            note.configure(text="请选择明场以外的主定量通道。")
             return
         updated = replace(
             source,
+            brightfield=bf,
             egfp=tuple(labels)[primary.current()],
             membrane=tuple(membrane)[preferred.current()],
             z=info.z[z.current()],
@@ -93,16 +165,18 @@ def edit_source(panel, key):
     def reset():
         from guvstudio.desktop.intake import guess
 
+        from guvstudio.imaging.brightfield import identify
+
         g, m = guess(info)
+        bright.current(tuple(membrane).index(identify(info)))
         primary.current(tuple(labels).index(g))
         preferred.current(tuple(membrane).index(m))
         locator.current(0)
         z.current(0)
-        original = info.source.pixel_um if key in app.source_info else info.pixel_um
-        pixel.set(str(original) if original else "")
+        restore_scale()
 
     commands = ttk.Frame(body, style="Card.TFrame")
-    commands.grid(row=7, column=0, columnspan=2, sticky="ew")
+    commands.grid(row=10, column=0, columnspan=2, sticky="ew")
     ttk.Button(commands, text="恢复文件默认值", command=reset).pack(side="left")
     ttk.Button(commands, text="应用", style="Primary.TButton", command=save).pack(side="right")
     ttk.Button(commands, text="取消", command=win.destroy).pack(side="right", padx=6)
@@ -114,15 +188,25 @@ def edit_source(panel, key):
 
 
 def edit(panel, *, tracking_tab=False):
+    from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
+    from guvstudio.measurement.region_signal import DEFAULT
+    from guvstudio.measurement.region_signal import normalize as normalize_regions
+    from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES, clarity_preset
+    from guvstudio.selection.best_tracks import validate_limit
+    from guvstudio.selection.diameter_preview import validate_range
+    from guvstudio.selection.track_control import relink_level, relink_settings
+
+    original_sources = tuple(panel.app.sources.items())
+    original_run = (id(panel.trial), panel.finished, panel.app.handled_web_job)
     win = tk.Toplevel(panel)
-    win.title("关键帧与检测设置")
+    win.title("更多设置 · 当前项目")
     win.transient(panel.app.root)
     tabs = ttk.Notebook(win)
     tabs.pack(fill="both", expand=True, padx=10, pady=(10, 0))
     body = ttk.Frame(tabs, padding=10)
     tabs.add(body, text="关键帧与统计对象")
     body.columnconfigure(1, weight=1)
-    config = panel.strategy
+    config = dict(panel.strategy)
     entries = {}
 
     def label(row, title):
@@ -141,10 +225,8 @@ def edit(panel, *, tracking_tab=False):
         box.grid(row=row, column=1, sticky="ew", pady=3)
         return box
 
-    scope_modes = ["all", "reference", "forward", "since"]
-    modes = ["全段逐帧统计", "固定对照帧编号，查看全段", "从指定帧重新追踪", "从指定帧起逐帧统计"]
-    modes.append("固定对照帧编号，只向后统计")
-    scope_modes.append("anchor")
+    scope_modes = tuple(panel.scope_modes)
+    modes = list(panel.scope_modes.values())
     if panel.reference_frames:
         modes.append("沿用复核页各视野的设置")
     mode = combo(
@@ -167,6 +249,11 @@ def edit(panel, *, tracking_tab=False):
     body = ttk.Frame(tabs, padding=10)
     tabs.add(body, text="检测与定量")
     body.columnconfigure(1, weight=1)
+    policy = combo(0, "找球策略", tuple(DETECTION_POLICIES.values()),
+                   tuple(DETECTION_POLICIES).index(config.get("detection_policy", "balanced")))
+    hint(policy, "与主窗口共用策略。未手动指定清晰度时同步推荐筛选条件。")
+    indicator = tk.StringVar(win)
+    ttk.Label(body, textvariable=indicator, style="Hint.TLabel").grid(row=1, columnspan=2, sticky="w")
     captions = {
         "candidate_mode": "找球方法",
         "segmentation_strategy": "定位轮廓",
@@ -192,6 +279,11 @@ def edit(panel, *, tracking_tab=False):
     for row in (8, 9):
         hint(body.grid_slaves(row=row, column=1)[0], "留空使用智能默认值。修改后需从原图重新计算。")
     hint(menus["area_boundary"][0], "选择用于测量面积和等效直径的边界。")
+    widths = [entry(11 + i, name, f"{v:g}") for i, (name, v) in enumerate(zip(
+        ("膜区内宽 (px)", "膜区外宽 (px)", "内部间隔 (px)"), panel.app.region_widths
+    ))]
+    for i in range(11, 14):
+        hint(body.grid_slaves(row=i, column=1)[0], "原图像素，0–20，步长 0.5。内外宽不能同时为零。")
     body = ttk.Frame(tabs, padding=10)
     tabs.add(body, text="断轨接回")
     if tracking_tab:
@@ -214,15 +306,85 @@ def edit(panel, *, tracking_tab=False):
         controls[key] = (entry(row, title, f"{panel.relink[key] * mult:g}"), mult)
     hint(body.grid_slaves(row=1, column=1)[0], "0 帧允许接回相邻两帧。同帧共存或身份有竞争时保留原编号。")
     hint(body.grid_slaves(row=4, column=1)[0], "提高相似度门槛，会减少接回。")
-    stability_levels = ("cautious", "balanced", "flexible", "off")
-    stable = combo(
-        6,
-        "统计轨迹所需证据",
-        ("连续 3 帧可信", "连续 2 帧可信", "2 次可信观测，中间可空 1 帧", "关闭稳定性筛选"),
-        stability_levels.index(panel.stability),
-    )
+    profile = combo(5, "基础追踪方式", panel.profile_box.cget("values"), panel.profile_box.current())
+    level = relink_level(panel.relink)
+    strength = combo(6, "接回力度", ["自定义", *map(str, range(11)), "11 · 加强", "12 · 长缺口"], 0 if level is None else level + 1)
+    hint(strength, "改变力度会同步上面的接回阈值。手改阈值后显示「自定义」。")
+
+    def set_relink(settings):
+        enabled.set(settings["enabled"])
+        for key, (var, mult) in controls.items():
+            var.set(f"{settings[key] * mult:g}")
+        level = relink_level(settings)
+        strength.current(0 if level is None else level + 1)
+
+    def apply_strength(_event=None):
+        if strength.current():
+            set_relink(relink_settings(strength.current() - 1))
+
+    strength.bind("<<ComboboxSelected>>", apply_strength)
+    for variable in [enabled, *(v for v, _ in controls.values())]:
+        variable.trace_add("write", lambda *_: strength.current(0))
+
+    body = ttk.Frame(tabs, padding=10)
+    tabs.add(body, text="筛选与运行")
+    body.columnconfigure(1, weight=1)
+    clear = tk.BooleanVar(win, panel.clear_only.get())
+    manual = panel.manual_clarity
+
+    def changed_clarity(*_):
+        nonlocal manual
+        manual = True
+        show_policy()
+
+    def show_policy():
+        desc = strictness.box.get() if clear.get() else "关闭"
+        indicator.set(f"清晰单球 · {desc}  ·  {'已手动指定' if manual else '随推荐预设'}")
+
+    def policy_changed(*_):
+        if not manual:
+            enabled_now, level = clarity_preset(tuple(DETECTION_POLICIES)[policy.current()])
+            clear.set(enabled_now)
+            strictness.set(level)
+        show_policy()
+
+    strictness = StrictnessPicker(body, changed_clarity, show_label=False)
+    strictness.set(panel.strictness.get())
+    strictness.enable(clear.get())
+    strictness.grid(row=0, column=1, sticky="w")
+    clear.trace_add("write", lambda *_: strictness.enable(clear.get()))
+    ttk.Checkbutton(body, text="仅清晰单球", variable=clear, command=changed_clarity).grid(row=0, column=0, sticky="w")
+    policy.bind("<<ComboboxSelected>>", policy_changed)
+    show_policy()
+    stability_levels = panel.admission_modes
+    stable = combo(1, "轨迹入选", panel.admission_box.cget("values"), stability_levels.index(panel.stability))
+    limit = tk.BooleanVar(win, panel.limit_enabled.get())
+    ttk.Checkbutton(body, text="按质量优选", variable=limit).grid(row=2, column=0, sticky="w")
+    top_n = tk.StringVar(win, panel.limit_value.get())
+    box = ttk.Spinbox(body, textvariable=top_n, from_=1, to=500, width=9)
+    box.grid(row=2, column=1, sticky="w")
+    limit.trace_add("write", lambda *_: box.configure(state="normal" if limit.get() else "disabled"))
+    limit.set(limit.get())
+    sizes = {}
+    for i, unit in enumerate(panel.units):
+        label(3+i, f"检测直径范围 ({unit})")
+        bounds = ttk.Frame(body)
+        bounds.grid(row=3+i, column=1, sticky="ew")
+        sizes[unit] = [tk.StringVar(win, v.get()) for v in panel.ranges[unit]]
+        for j, var in enumerate(sizes[unit]):
+            if j:
+                ttk.Label(bounds, text=" 至 ").pack(side="left")
+            control = ttk.Entry(bounds, textvariable=var, width=9)
+            control.pack(side="left")
+            hint(control, "按检测直径筛选，0 或留空表示不限制。实测等效直径在结果中单独显示。")
+    trial_count = entry(6, "试跑帧数（3–10）", panel.trial_count.get())
+    ttk.Label(body, text="按视野应用筛选，完整复核仍可调整。").grid(row=8, columnspan=2, sticky="w", pady=8)
+    # Widgets are exposed for keyboard/UI tests without storing a second set of run settings.
+    win.tabs = tabs
 
     def reset():
+        nonlocal manual
+        manual = False
         mode.current(0)
         ref.set("1")
         keys.set("")
@@ -232,12 +394,23 @@ def edit(panel, *, tracking_tab=False):
             box.current(0)
         for var in entries.values():
             var.set("")
-        enabled.set(RELINK_DEFAULTS["enabled"])
+        set_relink(RELINK_DEFAULTS)
         stable.current(stability_levels.index("balanced"))
-        for key, (var, mult) in controls.items():
-            var.set(f"{RELINK_DEFAULTS[key] * mult:g}")
+        profile.current(0)
+        policy.current(0)
+        for var, v in zip(widths, DEFAULT):
+            var.set(f"{v:g}")
+        clear.set(True)
+        strictness.set("standard")
+        show_policy()
+        limit.set(False)
+        top_n.set("70")
+        trial_count.set("3")
+        for pair in sizes.values():
+            for var in pair:
+                var.set("")
 
-    def save():
+    def save(action=None):
         try:
             result = {k: vals[box.current()] for k, (box, vals) in menus.items() if box.current()}
             for k, var in entries.items():
@@ -248,8 +421,8 @@ def edit(panel, *, tracking_tab=False):
             if keys.get().strip():
                 result["keyframes"] = [int(t) for t in re.split(r"[,，、;；\s]+", keys.get().strip()) if t]
             target = int(ref.get()) if 0 < mode.current() < len(scope_modes) else None
-            if target is not None and target < 1:
-                raise ValueError("对照帧从 1 开始")
+            if target is not None and not 1 <= target <= 10_000_000:
+                raise ValueError("请输入从 1 开始的原始帧号。")
             relink = {
                 "enabled": enabled.get(),
                 **{
@@ -258,28 +431,66 @@ def edit(panel, *, tracking_tab=False):
                 },
             }
             relink = normalize_relink(relink)
-            if "detection_policy" in config:
-                result["detection_policy"] = config["detection_policy"]
-            if panel.app.busy:
-                raise ValueError("正在分析，请待任务完成后再应用。")
-            panel.strategy = normalize(result)
+            result["detection_policy"] = tuple(DETECTION_POLICIES)[policy.current()]
+            strategy = normalize(result)
+            if panel.app.busy or original_sources != tuple(panel.app.sources.items()):
+                raise ValueError("数据源已更改或正在分析，请稍后重新打开。")
+            if original_run != (id(panel.trial), panel.finished, panel.app.handled_web_job):
+                raise ValueError("项目已在复核页更新。请取消并重新打开更多设置，核对最新设置。")
+            regions = normalize_regions([float(v.get()) for v in widths])
+            n = int(trial_count.get())
+            if not 3 <= n <= 10:
+                raise ValueError("试跑帧数请输入 3 至 10 的整数。")
+            if limit.get():
+                validate_limit(int(top_n.get()))
+            ranges = {unit: validate_range(*(v.get().strip() or 0 for v in pair))
+                      for unit, pair in sizes.items()}
+        except (ValueError, OverflowError) as exc:
+            messagebox.showwarning("请检查分析设置", str(exc), parent=win)
+            return
+        # Validate the entire draft before changing any live controls. Launch
+        # through SimplePanel so trials, full runs and resumed runs share one snapshot.
+        panel.restoring = True
+        try:
+            panel.strategy = strategy
+            panel.detection_box.current(policy.current())
             panel.relink = relink
             panel.stability = stability_levels[stable.current()]
-            panel.reference_frame = target
+            panel.profile_box.current(profile.current())
             if mode.current() < len(scope_modes):
+                panel.reference_frame = target
                 panel.reference_frames = {}
                 panel.scope_mode = scope_modes[mode.current()]
+            panel.app.set_regions(regions)
+            panel.trial_count.set(str(n))
+            panel.limit_enabled.set(limit.get())
+            panel.limit_value.set(top_n.get() if limit.get() else (top_n.get().strip() or "70"))
+            panel.manual_clarity = manual
+            panel.clear_only.set(clear.get())
+            panel.strictness.set(strictness.get())
+            for unit, pair in ranges.items():
+                for var, val in zip(panel.ranges[unit], pair):
+                    var.set(str(val) if val else "")
             panel.show_scope()
             panel.update_advanced_hint()
-        except (ValueError, OverflowError) as exc:
-            messagebox.showwarning("请检查关键帧与策略", str(exc), parent=win)
-            return
+        finally:
+            panel.restoring = False
         win.destroy()
+        panel.setting_changed()
+        if action is not None:
+            panel.use_trial.set(action == "trial")
+            panel.launch(action == "trial")
+        else:
+            panel.app.status.set("已应用到当前分析 · 试跑和全段复核共用设置")
 
     footer = ttk.Frame(win, padding=10)
     footer.pack(fill="x")
-    ttk.Button(footer, text="恢复默认设置", command=reset).pack(side="left")
-    ttk.Button(footer, text="应用", command=save).pack(side="right")
+    ttk.Button(footer, text="恢复默认", command=reset).pack(side="left")
+    if panel.app.sources:
+        ttk.Button(footer, text="运行全段并复核", command=lambda: save("full"),
+                   style="Primary.TButton").pack(side="right")
+        ttk.Button(footer, text="试跑", command=lambda: save("trial")).pack(side="right", padx=4)
+    ttk.Button(footer, text="应用到当前分析", command=save).pack(side="right")
     ttk.Button(footer, text="取消", command=win.destroy).pack(side="right", padx=5)
     win.bind("<Escape>", lambda _: win.destroy())
     win.grab_set()

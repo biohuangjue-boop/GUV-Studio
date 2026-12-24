@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>GUV Studio @@VERSION@@ · 使用说明</title>
+<style>
+:root{--ink:#12363c;--quiet:#45636a;--line:#d8e5e4;--accent:#006b62;--paper:#fff;--mist:#f2f7f6}
+*{box-sizing:border-box}
+html{scroll-padding-top:82px}
+body{margin:0;color:var(--ink);background:#fff;font:16px/1.72 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,h3,p,ol,ul,figure{margin:0}
+a{color:var(--accent);text-underline-offset:4px}
+a,button,input{font:inherit} a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #e69f39;outline-offset:3px}
+section:focus{outline:none}
+[hidden]{display:none!important}
+header{background:#12363c;color:white;position:sticky;top:0;z-index:5}
+.top,.layout{width:min(1230px,100%);margin:auto;padding-inline:28px}
+.top{display:flex;align-items:center;gap:19px;min-height:68px}
+.brand{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:650;color:white;text-decoration:none;white-space:nowrap}
+.brand svg{width:34px;height:34px}
+.version{color:#b6d5d3;font-size:13px}
+.top .ai{margin-left:auto}
+.jump{color:white;font-size:14px;text-decoration:none;white-space:nowrap}
+.jump:hover{text-decoration:underline}
+.search{display:flex;align-items:center;border:1px solid #567579;border-radius:8px;gap:8px;background:#20464e;color:white;width:min(340px,34vw);padding:6px 12px;margin-left:14px}
+.search input{width:100%;min-width:0;border:0;background:none;outline:none;color:white;font-size:14px}
+.search input::placeholder{color:#c3d9da}
+.search svg{width:19px;flex:none}
+.search:focus-within{border-color:#74e8d4;box-shadow:0 0 0 2px #2c645e}
+.search input::-webkit-search-cancel-button{display:none}
+#clear-query{font-size:18px;border:0;padding:0;background:transparent;line-height:1.2}
+#menu{display:none}
+.layout{display:grid;grid-template-columns:224px minmax(0,1fr);gap:clamp(26px,4vw,68px);align-items:start}
+aside{position:sticky;top:68px;height:calc(100vh - 68px);padding:22px 17px 30px 0;overflow:auto;scrollbar-width:thin;border-right:1px solid var(--line)}
+nav{display:grid;gap:2px}
+nav strong{font-size:13px;letter-spacing:.04em;color:#61777c;margin:16px 10px 5px}
+nav strong:first-child{margin-top:0}
+nav a{padding:6px 11px;font-size:14px;color:#26484e;text-decoration:none;border-radius:6px;line-height:1.45}
+nav a:hover{background:#f1f7f7}
+nav a[aria-current]{color:#075e57;background:#deefea;font-weight:650;box-shadow:inset 3px 0 #138574}
+main{min-width:0;overflow-wrap:anywhere;padding:28px 0 0;max-width:860px}
+section{margin:0 0 20px}
+.guided main:not(.searching) section:not(.here),.guided main.searching section{display:none}
+#route-home{font-size:14px;color:#557177;margin-bottom:15px}
+#route-home a{text-decoration:none;font-weight:600}
+#route-home span:before{content:" / ";padding:0 7px;color:#8da3a7}
+h2{font-size:28px;letter-spacing:-.02em;line-height:1.45;margin-bottom:13px;color:#10353c}
+h3{font-size:19px;line-height:1.5;margin:25px 0 9px}
+p+p,p+ol,p+ul,ul+p,ol+p,.sheet+p,ol+.sheet,.sheet+ul{margin-top:13px}
+ol,ul{padding-left:1.55em}
+li+li{margin-top:9px}
+li::marker{color:var(--accent);font-weight:650}
+strong{font-weight:680}
+code{font: .92em/1.65 ui-monospace,"SFMono-Regular",Consolas,monospace;background:#edf4f3;color:#154c47;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{white-space:pre-wrap;background:#14383e;color:#f5f9f9;border-radius:8px;padding:14px 17px;font-size:15px;line-height:1.55;overflow:auto}
+pre code{background:none;color:inherit;padding:0}
+.sheet{overflow-x:auto;margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:15px;text-align:left;line-height:1.6}
+th,td{padding:10px 12px;border-bottom:1px solid #dce7e6;vertical-align:top}
+th{background:#e9f4f1;font-weight:650}
+td:first-child{font-weight:600;width:28%}
+#files td:first-child,#scale td:first-child{width:40%}
+#changes td:first-child{width:30%}
+#changes td:last-child{width:25%;color:#005f55;font-weight:550}
+tr:last-child td{border-bottom:0}
+tr:hover td{background:#f3f9f7}
+.sheet{border:1px solid #d8e6e6;border-radius:9px;margin:15px 0}
+.sheet tr:first-child{color:#124a4b}
+#time td:first-child{width:24%}
+#time td:nth-child(2){font-weight:650;color:#075e55}
+#matches a{display:grid;gap:4px;border-bottom:1px solid var(--line);padding:16px 4px;text-decoration:none}
+#matches a:hover b{text-decoration:underline}
+#matches span{color:var(--quiet);font-size:14px}
+#count{color:var(--quiet);font-size:15px}
+#search-pane{margin-top:8px}
+.related{border-top:1px solid var(--line);margin-top:26px;padding:15px 0 0;display:flex;gap:8px 20px;align-items:center;font-size:14px;flex-wrap:wrap}
+.related span{color:var(--quiet)}
+.related a{text-decoration:none;font-weight:600}
+.related a:hover{text-decoration:underline}
+#assistant{padding:22px;border-radius:10px}
+
+#time table{min-width:550px}
+#files td:first-child{overflow-wrap:anywhere}
+#assistant{border-color:#a0cfc8;background:#f9fffd}
+#prompt{background:#e6f4f0;padding:16px 20px;border-radius:9px;user-select:all}
+#copied{font-size:14px;color:var(--accent)}
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+button,.secondary{border:1px solid var(--accent);border-radius:8px;padding:6px 15px;cursor:pointer;text-decoration:none;font-weight:600}
+button{background:var(--accent);color:#fff}
+.secondary{background:#fff;font-size:15px}
+button:hover,.secondary:hover{filter:brightness(.94)}
+#empty{padding:44px 8px}
+#empty button{margin-top:12px}
+footer{padding:25px 0 56px;color:var(--quiet);font-size:14px;display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap}
+mark{background:#ffe3a1;color:inherit}
+@media(max-width:980px){
+ .layout{grid-template-columns:180px minmax(0,1fr);gap:24px}.top,.layout{padding-inline:18px}
+ .top{gap:12px}.search{margin-left:0}.version{display:none}
+}
+@media(max-width:760px){
+ .top{min-height:58px;gap:10px;padding-inline:13px}.top .jump{display:none}
+ .brand{font-size:15px;gap:5px}.brand svg{width:25px;height:25px}
+ .search{width:auto;flex:1;min-width:0;gap:5px;padding:6px}
+ #menu{display:block;background:none;color:white;font-size:14px;white-space:nowrap;padding:5px 9px;border-color:#567579}
+ .layout{display:block;padding-inline:16px}main{padding-top:20px}
+ .guided aside{display:none}.guided .open-nav aside{display:block}
+ aside{position:static;height:auto;padding:12px 0;border:0;border-bottom:1px solid var(--line)}
+ nav{grid-template-columns:repeat(2,1fr)}nav strong{grid-column:1/-1}
+ nav a{padding-inline:8px}h2{font-size:23px}h3{font-size:18px}body{font-size:15px}
+ td,th{padding:9px}table{font-size:14px}
+ .sheet table:has(th:nth-child(3)){min-width:500px}
+ #route-home{font-size:13px}#route-home span:before{padding:0 3px}
+}
+@media(max-width:440px){.brand span{display:none}}
+@media print{
+ body{background:white;font-size:11pt;color:#000}.layout{display:block;padding:0}
+ header,aside,.related,.actions,#empty,footer,#search-pane,#route-home,#copied,.start-demo{display:none}
+ .hero,section,section[hidden]{display:block!important;background:white;box-shadow:none;padding:8pt 0;margin:0;border:0}
+ h2,th{break-after:avoid}tr,li{break-inside:avoid}pre,code,#prompt,mark{color:inherit;background:none}
+}
+@@LESSON_STYLE@@
+</style>
+</head>
+<body id="top">
+<header><div class="top">
+<a class="brand" href="#workflow"><svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="17" cy="23" r="14" fill="none" stroke="#7ae4c8" stroke-width="2.4"/><circle cx="30" cy="10" r="7" fill="#10343a" stroke="#fff" stroke-width="2"/><circle cx="14" cy="20" r="4" fill="#58b9a6"/></svg><span>GUV Studio</span> 使用说明</a>
+<span class="version">@@VERSION@@</span>
+<label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l5 5"/></svg><input id="query" type="search" placeholder="搜索问题或参数" aria-label="搜索说明书"><button type="button" id="clear-query" aria-label="清除搜索" hidden>×</button></label>
+<button type="button" id="menu" aria-expanded="false" aria-controls="toc">目录</button>
+<a class="jump ai" href="#assistant">给 AI 使用</a><a class="jump" href="#where">下载说明书</a>
+</div></header>
+<div class="layout">
+<aside id="toc"><nav aria-label="章节">@@NAV@@</nav></aside>
+<main>
+<div id="route-home" hidden><a href="#workflow">操作总览</a><span id="crumb"></span><span id="topic"></span></div>
+<div id="search-pane" hidden>
+<h2>搜索结果</h2><div id="count" role="status"></div><div id="matches"></div>
+<div id="empty" hidden>没有找到匹配主题。试试「标定」「接回」「入组」或「CSV」。<br><button type="button" id="reset">返回说明书</button></div>
+</div>
+@@SECTIONS@@
+<footer>GUV Studio @@VERSION@@ · 离线使用说明<a href="#workflow">回到操作总览 ↑</a></footer>
+</main>
+</div>
+<script>
+"use strict";
+@@GUIDE_SCRIPT@@
+get("copy").addEventListener("click", async ()=>{
+  const text=get("prompt").textContent.trim();
+  let ok=false;
+  try {await navigator.clipboard.writeText(text);ok=true;}
+  catch(_){
+    const range=document.createRange();
+    range.selectNodeContents(get("prompt"));
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try{ok=document.execCommand("copy");}catch(_){}
+    if(ok) selection.removeAllRanges();
+  }
+  get("copied").textContent = ok ? "已复制提示，粘贴给助手后再说明想看哪个项目。" :
+    "提示已选中。请按 Ctrl+C 或 ⌘C 复制。";
+});
+@@LESSON_SCRIPT@@
+</script>
+</body></html>

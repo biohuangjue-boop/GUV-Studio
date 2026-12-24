@@ -16,7 +16,7 @@ def _xy(obj):
     return np.array([obj["x"], obj["y"]])
 
 
-def _observed_edge(raw, xy, radius, polarity=None):
+def _observed_edge(raw, xy, radius, polarity=None, *, blur_sigma=0):
     from guvstudio.tracking.temporal import _tracking_patch
 
     if radius < 4.5:
@@ -25,6 +25,8 @@ def _observed_edge(raw, xy, radius, polarity=None):
     if patch is None:
         return None
     im, corner = patch
+    if blur_sigma:
+        im = cv2.GaussianBlur(im, (0, 0), blur_sigma)
     edge = measure_edge(im, *(xy - corner), radius, polarity=polarity)
     if edge is None or edge[2] < 0.76:
         return None

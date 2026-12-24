@@ -12,12 +12,16 @@
   <script src="data/study.js" defer></script>
   <script src="review_marks.js" defer></script>
   <script src="relink_review.js" defer></script>
-  <script defer src="clear_rules.js"></script><script src="reliable_tracks.js" defer></script>
+  <script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="reliable_tracks.js" defer></script>
   <script defer src="stability_review.js"></script><script src="review_flow.js" defer></script>
   <link rel="stylesheet" href="selection_review.css">
   <link rel="stylesheet" href="review_workspace.css">
   <script src="review_workspace.js" defer></script>
   <script src="selection_model.js" defer></script>
+  <link rel="stylesheet" href="metric_export.css">
+  <script src="metric_export.js" defer></script>
+  <link rel="stylesheet" href="shape.css">
+  <script src="shape.js" defer></script>
   <script src="selection_review.js" defer></script>
   <script src="size_events.js" defer></script>
   <script src="event_review.js" defer></script>
@@ -25,9 +29,94 @@
   <script src="simple_tools.js" defer></script>
   <script src="window_preview.js" defer></script>
   <script src="review_data.js" defer></script>
+  <link rel="stylesheet" href="acquisition.css">
+  <script src="acquisition.js" defer></script>
   <script src="viewer.js" defer></script>
 </head>
 <body>
+  <style>
+    body[data-review-loading] > :not(#review-loading) { visibility: hidden; }
+    #review-loading { position: fixed; inset: 0; overflow: auto; padding: 10vh 6vw; background: #edf2f4; }
+    #review-loading > div { max-width: 540px; margin: auto; padding: 24px; line-height: 1.65; }
+    #review-loading h2 { margin: 0 0 8px; }
+    #review-loading button { margin-top: 14px; }
+  </style>
+  <section id="review-loading" hidden aria-live="polite">
+    <div class="panel">
+      <h2 id="review-loading-title">正在载入追踪复核</h2>
+      <p id="review-loading-message">正在读取项目。网络共享目录中的大型项目可能需要更长时间。</p>
+      <button class="primary" id="review-retry" type="button" hidden>重新载入</button>
+    </div>
+  </section>
+  <script id="review-bootstrap">
+  (() => {
+    // The desktop server marks the ordered review scripts. Detached copies
+    // retain their original deferred scripts, including the offline data.
+    const modules = Array.from(document.querySelectorAll("script[data-guv-src]"));
+    const desktop = modules.length > 0;
+    const panel = document.getElementById("review-loading");
+    const message = document.getElementById("review-loading-message");
+    const retry = document.getElementById("review-retry");
+    document.body.dataset.reviewLoading = "1";
+    panel.hidden = false;
+    let finished = false;
+    function finish(error) {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("error", failedScript, true);
+      delete window.GUVReviewReady;
+      if (!error) {
+        panel.hidden = true;
+        delete document.body.dataset.reviewLoading;
+        return;
+      }
+      document.getElementById("review-loading-title").textContent = "复核没有载入";
+      message.textContent = error + (desktop
+        ? " 请保持 GUV Studio 运行，检查结果目录是否可访问。若使用 NAS，可把整个结果目录复制到本机，再从桌面程序打开项目。"
+        : " 请完整解压项目，保留 data 和 frames 目录。也可从 GUV Studio 打开整个结果目录。");
+      retry.hidden = false;
+      retry.onclick = () => location.reload();
+    }
+    function failedScript(event) {
+      if (event.target === window || event.target instanceof HTMLScriptElement) {
+        finish("复核页面或项目数据未能完整加载。");
+      }
+    }
+    window.addEventListener("error", failedScript, true);
+    window.GUVReviewReady = () => finish();
+    document.addEventListener("DOMContentLoaded", async () => {
+      if (finished) return;
+      if (!desktop) return finish("未能打开离线复核。");
+      try {
+        // Parse the saved payload as JSON rather than compiling the whole
+        // study as one script. Never retry a failed read as executable JS.
+        const response = await fetch("review-api/study", {cache: "no-store"});
+        if (!response.ok) return finish("无法读取项目数据。");
+        const mb = Number(response.headers.get("Content-Length")) / 1048576;
+        if (mb >= 1) message.textContent = "正在载入 " + Math.ceil(mb) + " MB 的项目数据，请稍候。";
+        window.GUV_STUDY = await response.json();
+        const fields = window.GUV_STUDY?.fields;
+        if (!Array.isArray(fields) || !fields.length) return finish("项目中没有可读取的视野。");
+        message.textContent = "正在准备 " + fields.length + " 个视野的轨迹与读数。";
+        for (const entry of modules) {
+          const src = entry.dataset.guvSrc;
+          if (src === "data/study.js") continue;
+          if (finished) return;
+          await new Promise((resolve, reject) => {
+            const script = document.createElement("script");
+            script.onload = resolve;
+            script.onerror = reject;
+            script.src = src;
+            document.head.append(script);
+          });
+        }
+        if (!finished) finish("未能初始化复核界面。");
+      } catch {
+        finish("项目数据不完整，或与桌面程序的连接已中断。");
+      }
+    }, {once: true});
+  })();
+  </script>
   <header class="masthead">
     <div>
       <p class="study" id="study-name"></p>
@@ -43,7 +132,7 @@
     <a id="smart-link" href="智能分析结果.html" hidden>智能分析结果 ↗</a>
     <a id="postselect-link" href="筛选后导出.html" hidden>筛选后导出 ↗</a>
     <a id="compare-link" href="参数与追踪复核.html" hidden>参数与追踪对比 ↗</a>
-    <a href="阅读说明.md" download>下载说明 ↓</a>
+    <a class="manual-link" href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a>
   </nav>
   <main>
     <section id="flow-panel" class="panel flow-panel" hidden aria-labelledby="flow-title">
@@ -62,12 +151,19 @@
         </details>
         <label id="event-toggle" hidden data-tip="从入选轨迹中检测明显的直径变化和邻近球的协同变化，无需重跑图像。"><input type="checkbox" id="event-enabled"> Event 检测</label>
         <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert">高级设置</button>
+        <label id="shape-option" hidden data-tip="生成正式统计时才计算。基础导出轮廓统计，分类再测最长距离、最窄卡尺宽和椭圆轴等。关闭不影响原始记录或筛选。">
+          形状统计 <select id="shape-mode" aria-label="正式形状统计"><option value="off">关闭</option><option value="basic">基础</option><option value="cluster">分类与详细测量</option></select>
+        </label>
+        <a id="shape-result" hidden href="正式统计/形态分类.html" target="_blank" rel="noopener">已保存的分类 ↗</a>
+        <button type="button" id="shape-group" class="soft" hidden data-tip="按当前入选名单查看长宽比、圆度、周长和面积，或查看某个编号的形状变化。">形状预览</button>
+        <button type="button" id="custom-export" hidden class="soft" data-tip="选择关注的尺寸、数量和信号，查看简表并下载 CSV。完整结果保留。">自定义简表</button>
         <details id="export-menu" class="action-menu">
           <summary>导出与更多</summary>
           <div>
         <button id="download-single" type="button" hidden data-tip="仅导出当前选中编号的原始实测，标明每帧是否入选。">导出当前单球 CSV</button>
         <button id="download" type="button" hidden data-tip="导出所有视野内每个入选编号的逐帧、逐通道实测数据。">导出入选明细 CSV</button>
         <button id="primary" type="button" hidden data-tip="按当前名单汇总每个视野、每帧和每个通道的实测值。">导出入选组汇总 CSV</button>
+        <a id="acquisition-download" href="results/成像参数.csv" download hidden data-tip="按视野、原始帧、Z 层和定量通道导出。未记录的参数留空。">成像参数 CSV</a>
         <a id="candidate-history" href="候选与版本.html" hidden>候选与版本</a>
         <a id="sync-review" href="参数与追踪复核.html" target="_blank" rel="noopener" hidden data-tip="使用此版本已保存的测量和编号，比较两套筛选与追踪设置。">并排回放两套设置 ↗</a>
         <button id="flow-recover" type="button" class="soft" data-tip="按已保存的参数核对原图，保留旧版。按实际轮廓时，只补查两侧已有同一编号的 1–2 帧缺口。需要更新轨迹和测量，可能耗时数分钟。" hidden>补找漏检</button>
@@ -84,11 +180,17 @@
       <div class="review-feedback">
         <p id="apply-impact" class="hint" hidden></p><p id="flow-message" role="status"></p>
       </div>
+      <details id="draft-changes" hidden>
+        <summary>本次参数改动 <span id="draft-count"></span></summary>
+        <ul id="draft-lines"></ul>
+        <a href="使用说明.html#changes" target="_blank" rel="noopener">哪些步骤会重新计算？ ↗</a>
+      </details>
       <a id="transfer-audit" href="results/手动修改核对.csv" download hidden></a>
-      <div id="review-expert" hidden>
+      <div id="review-expert" hidden role="region" aria-label="高级设置">
+        <div class="expert-close-row"><strong>高级设置</strong><button type="button" class="soft" id="expert-close">返回复核 ×</button></div>
         <div id="expert-controls"></div>
         <div id="expert-preflight"><label>首视野试跑 <input type="number" id="expert-frames" min="3" max="10" step="1" value="3" required> 帧</label>
-          <label>本次计算进程上限 <input id="expert-workers" type="number" min="1" max="12" step="1" required></label>
+          <label>本项目进程上限 <input title="1–32，受桌面端共享上限、内存和可并行帧数限制" id="expert-workers" type="number" min="1" max="32" step="1" required></label>
           <a id="expert-result" hidden target="_blank" rel="noopener">查看本次试跑 ↗</a>
           <button id="expert-trial" type="button" class="soft">按当前设置试跑</button></div>
       </div>
@@ -97,7 +199,7 @@
       <h2>新参数 · 局部原图预览</h2><p id="window-status" role="status"></p>
       <button id="window-retry" type="button" class="soft" hidden>重试本帧</button>
       <div class="window-body"><canvas id="window-canvas" aria-label="局部原图和测量轮廓" hidden></canvas>
-        <div><strong id="window-count"></strong><label hidden>荧光通道 <select id="window-channel"></select></label>
+        <div><strong id="window-count"></strong><label hidden>定量通道 <select id="window-channel"></select></label>
         <p id="window-measure"></p><p class="hint">绿线为窗口内入选，红线为其他候选。点击球可查看黄色边界和蓝色核心取样圈。下方全段复核保留已保存的边界和读数。</p></div></div>
     </section>
     <section class="panel" id="event-panel" hidden aria-label="Event 大小变化">
@@ -105,13 +207,13 @@
         <strong id="event-summary" role="status"></strong>
         <label data-tip="同一编号连续入选的实测直径相对起点的变化。逐步累积也会计入，单帧突变又立即恢复会跳过。">直径变化 ≥ <input id="event-change" type="number" min="1" max="100" value="10" required> %</label>
         <label data-tip="事件从起点到极值所跨的连续原始帧数，包括首尾帧。邻球配对需在共同邻近时段内满足。">持续 ≥ <input id="event-frames" type="number" min="2" max="10000" step="1" value="2" required> 帧</label>
-        <label data-tip="比较两球在相同帧间隔内完成的变化比例。提高阈值要求两球的变化更同步。">协同变化重合 ≥ <input id="event-overlap" type="number" min="0" max="100" step="1" value="25" required> %</label>
+        <label data-tip="连续邻近期间，两球各自至少需要两个沿变化方向的间隔。只有一个时列为待核，不算重合度。重合度不代表存在物质交换。">协同变化重合 ≥ <input id="event-overlap" type="number" min="0" max="100" step="1" value="25" required> %</label>
         <label data-tip="用圆心距减去两球半径和，按较小球直径计算百分比。0 表示只接受相接或轻微重叠。投影重叠超过小球直径 20% 时排除。">邻球间距 ≤ <input id="event-gap" type="number" min="0" max="100" value="15" required> %</label>
         <button class="help" type="button" aria-label="协同候选判定" data-tip="只比较同视野连续、身份明确的入选实测。两球在连续邻近期间都要达到变化阈值，逐帧变化进度重合至少 25%。协同表示同时变化，不能据此推断因果关系。">?</button>
         <button type="button" class="soft" id="event-download" data-tip="导出所有视野的全部事件。下方类型仅筛选当前视野的显示。">事件 CSV</button>
       </div>
       <div class="event-row" id="event-controls">
-        <select id="event-filter" aria-label="事件类型"><option value="all">全部事件</option><option>变大</option><option>变小</option><option value="pairs">所有协同候选</option><option>一大一小</option><option>同步变大</option><option>同步变小</option></select>
+        <select id="event-filter" aria-label="事件类型"><option value="all">全部事件</option><option>变大</option><option>变小</option><option value="pairs">所有协同候选</option><option value="pending">邻近变化待核</option><option>一大一小</option><option>同步变大</option><option>同步变小</option></select>
         <select id="event-choice" aria-label="选择大小变化事件"></select>
         <button type="button" id="event-prev" aria-label="上一个事件">‹</button>
         <button type="button" id="event-next" aria-label="下一个事件">›</button>
@@ -142,7 +244,7 @@
         </label>
         <div id="roster" hidden>
             <div class="tabs">
-              <button id="kept" type="button" aria-pressed="true">入选 <b></b></button>
+              <button id="kept" type="button" aria-pressed="true">入选编号 <b></b></button>
               <button id="candidates" type="button" aria-pressed="false">未入选 <b></b></button>
               <button id="removed" type="button" aria-pressed="false">已移除 <b></b></button>
             </div>
@@ -150,7 +252,7 @@
           <div id="tracks" class="tracks" aria-label="入选名单"></div>
         </div>
         <p id="track-list-status" class="hint" aria-live="polite" hidden></p>
-        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="中间一帧漏检时，用前后帧分别定位，再从中间帧原图重新测量。">查看单帧补测</button>
+        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="点击逐个定位补测结果。仅当前后同号且原图边界吻合时，才保留缺口内 1–2 帧的实测。">查看缺口补测</button>
         <button id="inspect-missing" type="button" class="soft" hidden>对照原图查看</button>
         <div id="track-list" class="track-list" aria-label="GUV 列表"></div>
         <div class="list-legend"><span><i class="dot cyan"></i> 当帧可见</span><span><i class="dot gray"></i> 当帧缺测</span><span><i class="dot amber"></i> 补样</span></div>
@@ -188,23 +290,27 @@
               <div class="chart-toolbar">
                 <label data-tip="保留原始检测和追踪记录，仅按轮廓筛选统计。"><input type="checkbox" id="flow-clear"> 只选清晰单球</label>
                 <label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口，严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
-                <label>稳定性 <select id="flow-admission" data-tip="同号实测需满足的连续性条件。更改时即刻显示名单，不改变追踪力度。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option></select></label>
+                <label>稳定性 <select id="flow-admission" data-tip="连续 2 帧只保留相邻合格实测。按轨迹保留可在前后同号、大小位置稳定时保留 1–3 帧原图弱边缘。只改名单，不补空帧或改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
               </div>
               <div class="diameter-controls">
-                <label>最小直径 <input type="number" id="flow-low" data-tip="按检测直径筛选，填 0 表示不限下限。" min="0" step="any"></label>
-                <input type="range" id="flow-low-bar" min="0" aria-label="最小直径滑杆">
-                <label>最大直径 <input type="number" id="flow-high" data-tip="填 0 表示不限上限。" min="0" step="any"></label>
-                <input type="range" id="flow-high-bar" min="0" aria-label="最大直径滑杆">
+                <label>最小检测直径 <input type="number" id="flow-low" data-tip="按检测直径筛选，填 0 表示不限下限。" min="0" step="any"></label>
+                <input type="range" id="flow-low-bar" min="0" aria-label="最小检测直径滑杆">
+                <label>最大检测直径 <input type="number" id="flow-high" data-tip="填 0 表示不限上限。" min="0" step="any"></label>
+                <input type="range" id="flow-high-bar" min="0" aria-label="最大检测直径滑杆">
                 <span id="flow-unit"></span>
               </div>
               <div class="chart-toolbar">
-                <label class="tracking-strength-control" data-tip="提高力度可放宽接回阈值，稳定性仍由单独的入选条件控制。">接回力度 <input id="tracking-strength" type="range" min="0" max="10" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
+                <label class="tracking-strength-control" data-tip="提高力度可放宽接回阈值，稳定性仍由单独的入选条件控制。">接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
                 <label data-tip="按追踪连续性与原图边界质量排名。合格轨迹不足时按实际数量入选。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
                 <label id="top-limit-label" data-inline-limit>每视野前 <input id="top-limit" type="number" aria-label="每视野优选编号数" min="1" max="500" step="1" value="70" required> 个</label>
+                <button type="button" class="soft" id="score-help" aria-haspopup="dialog">评分说明</button>
                 <a id="top-apply-link" href="#flow-panel" hidden>查看本次更新</a>
               </div>
+              <small id="relink-extended" role="status" hidden></small>
+<details id="quality-controls" hidden></details>
             </div>
             <span id="selection-object"></span>
+            <button type="button" hidden id="contact-check" class="soft" title="附近两个轮廓短暂合成一个后重新分开。点击回看接触前的图像，仅提示，不改变入选或打分。"></button>
           </div>
           <details id="top-review" class="top-ranking" hidden><summary>查看轨迹排名与入选依据 <span id="top-badge" class="hint"></span></summary>
             <div id="top-rank-content"></div></details>
@@ -215,16 +321,24 @@
               <label id="excluded-label" hidden data-tip="显示红色排除轮廓和橙色暂缓轮廓。青色为入选，亮圈为当前选中。"><input id="show-excluded" type="checkbox"> 显示未入选</label>
               <label><input id="outline" type="checkbox" checked> 轮廓</label>
               <label><input id="labels" type="checkbox" checked> 编号</label>
-              <label title="显示选中球的橙色膜区取样范围"><input id="show-membrane" type="checkbox"> 膜区</label> <label title="显示选中球的青色内部取样范围"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="follow" type="checkbox"> 跟随选中</label>
+              <label data-tip="橙色带跨过实测边界。可在膜区检测参数中调整向内、向外的宽度。计算时剔除与邻球重叠的像素。"><input id="show-membrane" type="checkbox"> 膜区</label> <label data-tip="青色区域位于膜带以内，与膜带隔开一段距离。计算时剔除与邻球重叠的像素。"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="follow" type="checkbox"> 跟随选中</label>
               <details class="overlay-options"><summary>更多标记</summary><div>
               <label data-tip="显示拟合圆，切换显示不会改变面积的测量方法。"><input id="fit-circle" type="checkbox"> 拟合圆</label>
-              <label><input id="core" type="checkbox"> 荧光取样区</label>
+              <label data-tip="圆圈跟随追踪中心，半径保持不变。读数取圆内像素均值。"><input id="core" type="checkbox"> 固定核心</label>
+              <label data-tip="紫色填充标出当前球实测轮廓包住的范围。含内侧膜带和间隔，不含轮廓外部分。"><input id="show-whole" type="checkbox"> 全轮廓内</label>
               <label id="center-toggle" hidden><input id="centers" type="checkbox"> <span class="center-key" aria-hidden="true">✚</span> 测量圆心</label>
               <label><input id="suggestions" type="checkbox" checked> 复核标记</label>
               </div></details>
               <button id="reset-zoom" class="text-button">重置缩放</button>
             </div>
           </div>
+          <p id="brightfield-note" hidden>本视野仅有明场。各区读数为明场灰度，无法用于荧光定量。</p>
+          <details id="acquisition-panel" hidden>
+            <summary data-tip="展开对照本帧各通道的采集条件。切换帧会同步更新。">成像参数<span id="acquisition-current"></span></summary>
+            <div class="acq-tools"><span id="acquisition-tip">点击通道名，同步切换定量曲线</span><a id="acquisition-csv" href="results/成像参数.csv" download>下载全部成像参数 CSV</a></div>
+            <div id="acquisition-content" tabindex="0" role="region" aria-label="按通道查看"></div>
+            <p><span id="acquisition-scale"></span> 文件标定来自图像元数据。曝光时间、像素驻留、扫描帧耗时和帧间隔各有含义，缺少记录时不互相代填。</p>
+          </details>
           <div class="canvases" id="canvases">
             <figure id="reference-panel">
               <figcaption><label for="reference-frame">参考帧</label><select id="reference-frame"></select><span id="reference-status"></span></figcaption>
@@ -248,34 +362,36 @@
           </div>
           <div id="measurement" class="measurement">
             <div class="channel">
-              <label for="channel">荧光通道</label>
+              <label id="channel-label" for="channel">荧光通道</label>
               <select id="channel"></select>
-              <select id="reading" aria-label="荧光读数">
+              <select id="reading" aria-label="荧光读数" data-tip="原始均值为取样区内像素强度之和除以像素数。扣背景均值再减去同帧同通道背景。背景取球外采样像素的第 20 百分位数（P20）。没有可靠背景时扣背景值留空。">
                 <option value="mean">原始均值</option>
                 <option value="net">扣背景均值</option>
               </select>
             </div>
             <div id="zones" role="group" aria-label="选择荧光取样区" hidden>
-              <button type="button" data-zone="core" aria-pressed="true" data-tip="固定核心沿用原来的取样半径，随球心移动。">固定核心<b>—</b></button>
-              <button type="button" data-zone="mem" aria-pressed="false" data-tip="沿实测轮廓取样，可能混入轮廓两侧的信号。">膜区<b>—</b></button>
-              <button type="button" data-zone="inner" aria-pressed="false" data-tip="膜区内侧留出设定的间隔后取样。">内部<b>—</b></button>
+              <button type="button" data-zone="core" aria-pressed="true">固定核心平均荧光<b>—</b></button>
+              <button type="button" data-zone="whole" aria-pressed="false">全轮廓内平均荧光<b>—</b></button>
+              <button type="button" data-zone="mem" aria-pressed="false">膜区平均荧光<b>—</b></button>
+              <button type="button" data-zone="inner" aria-pressed="false">内部平均荧光<b>—</b></button>
             </div>
             <div id="pairBar" hidden>
-              <button type="button" id="pair" aria-pressed="false" data-tip="同一纵轴比较膜区和内部。缺测处断线。再次点击返回单曲线。">双曲线对比</button>
+              <button type="button" id="pair" aria-pressed="false" data-tip="橙色实线为膜区，青色虚线为内部。图上方显示同帧膜区均值减内部均值。两区共用背景，扣背景前后的差值相同。再点一次返回单区。">膜区与内部对比</button>
               <span id="signalCoverage"></span>
             </div>
             <div class="plot signal">
               <div class="plot-head">
-                <h3 id="regionHeading">固定核心荧光</h3>
+                <h3 id="regionHeading" tabindex="0">固定核心平均荧光</h3>
                 <div><strong id="signalValue"></strong> <span id="signalUnit"></span></div>
               </div>
               <svg id="signalChart" role="group" aria-label="各原始帧的单球荧光强度，点击数据点跳帧"></svg>
             </div>
             <div class="plot diameter">
               <div class="plot-head">
-                <h3>等效直径</h3>
+                <h3 id="measured-diameter" tabindex="0" data-tip="来自实测边界面积。大小筛选用检测直径，两者可能不同。">实测等效直径</h3>
                 <div><strong id="diameterValue"></strong> <span id="diameterUnit"></span></div>
               </div>
+              <button id="shape-single" type="button" hidden class="soft" data-tip="查看这个编号的形状曲线与逐帧数据。">单球形状</button>
               <svg id="diameterChart" role="group" aria-label="各原始帧的单球等效直径，点击数据点跳帧"></svg>
             </div>
             <p class="note" id="reason"></p>
@@ -295,7 +411,7 @@
           <p class="hint" id="signal-note" hidden></p>
           <canvas id="trace" width="1120" height="285" aria-label="选中 GUV 的时间曲线"></canvas>
           <div class="table-wrap">
-            <table><thead><tr><th>位置</th><th id="trace-intensity-label">像素强度</th><th class="region-col" hidden>膜区均值</th><th class="region-col" hidden>内部均值</th><th id="trace-diameter-label">等效直径</th><th id="trace-area-label">面积</th><th id="alt-diameter-label">另一种直径</th><th id="alt-area-label">另一种面积</th><th id="trace-radius-label">核心半径</th><th>追踪中心（原图 px）</th><th>强度状态</th><th>定位与边缘状态</th></tr></thead><tbody id="observations"></tbody></table>
+            <table><thead><tr><th>位置</th><th id="trace-intensity-label">固定核心平均荧光（原始）</th><th class="region-col" hidden>全轮廓内平均荧光（原始）</th><th class="region-col" hidden>膜区平均荧光（原始）</th><th class="region-col" hidden>内部平均荧光（原始）</th><th id="trace-diameter-label">等效直径</th><th id="trace-area-label">面积</th><th id="alt-diameter-label">另一种直径</th><th id="alt-area-label">另一种面积</th><th id="trace-radius-label">核心半径</th><th>追踪中心（原图 px）</th><th>固定核心定量状态</th><th>定位与边缘状态</th></tr></thead><tbody id="observations"></tbody></table>
           </div>
           <details id="size-detail" open>
             <summary>逐帧面积与直径</summary>

@@ -1,0 +1,261 @@
+"""The advanced dialog must never fork the review workflow or reset hidden user choices."""
+import sys
+from collections import deque
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from tkinter import ttk
+from unittest.mock import patch
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import App
+from guvstudio.selection.track_control import relink_level
+
+
+def widgets(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from widgets(child)
+
+
+def button(parent, text):
+    return next(b for b in widgets(parent) if isinstance(b, ttk.Button) and b["text"] == text)
+
+
+def at(dialog, tab, row):
+    page = dialog.nametowidget(dialog.tabs.tabs()[tab])
+    return page.grid_slaves(row=row, column=1)[0]
+
+
+def select(box, i):
+    box.current(i)
+    box.event_generate("<<ComboboxSelected>>")
+
+
+def typein(control, value):
+    control.delete(0, "end")
+    control.insert(0, value)
+
+
+class SharedAnalysis(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.errors = []
+        self.root.report_callback_exception = lambda *e: self.errors.append(e)
+        self.app = App(self.root)
+        self.panel = self.app.simple
+        self.addCleanup(self.app.close)
+        self.app.directory.set(self.temp.name)
+        raw = Path(self.temp.name) / "data.png"
+        Image.new("RGB", (92, 65)).save(raw)
+        self.app.add([raw])
+        self.warning = patch("guvstudio.desktop.smart_settings_ui.messagebox.showwarning").start()
+        self.addCleanup(patch.stopall)
+        self.root.update_idletasks()
+
+    def tearDown(self):
+        self.root.update_idletasks()
+        self.assertEqual([], self.errors)
+
+    def open(self):
+        self.panel.advanced_button.invoke()
+        editor = self.app.advanced_settings
+        editor.withdraw()
+        self.assertFalse(self.app.advanced.winfo_manager())
+        self.assertTrue(self.panel.winfo_manager())
+        return editor
+
+    def test_copying_parameters_coalesces_layout_jobs(self):
+        card = self.panel.settings_card
+        with patch.object(card, "_layout", wraps=card._layout) as arrange:
+            for _ in range(20):
+                card.schedule_layout()
+            self.root.update_idletasks()
+            arrange.assert_called_once()
+            self.assertIsNone(card._layout_job)
+
+    def test_close_with_pending_panel_timers(self):
+        # addCleanup calls app.close immediately, before these timers can fire.
+        self.panel.render_job = self.panel.after(20000, self.fail)
+        self.panel.elapsed_job = self.panel.after(20000, self.fail)
+
+    def test_shared_round_trip(self):
+        p = self.panel
+        p.limit_enabled.set(True)
+        p.limit_value.set("17")
+        p.strength_value.set(7)
+        self.app.desk.worker_box.set("16")
+        editor = self.open()
+        self.assertEqual(at(editor, 2, 6).get(), "7")
+        self.assertEqual(at(editor, 3, 2).get(), "17")
+        self.assertEqual(tuple(at(editor, 0, 0)["values"]), tuple(p.scope_box["values"]))
+        select(at(editor, 0, 0), tuple(p.scope_modes).index("reference"))
+        typein(at(editor, 0, 1), "2")
+        typein(at(editor, 0, 2), "2,3")
+        typein(at(editor, 1, 8), "0.85")
+        typein(at(editor, 1, 11), "2.5")
+        select(at(editor, 2, 6), 11)
+        select(at(editor, 3, 1), p.admission_modes.index("off"))
+        typein(at(editor, 3, 3).winfo_children()[0], "22")
+        self.assertFalse(at(editor, 3, 6).master.grid_slaves(row=7, column=1))
+        typein(at(editor, 3, 6), "6")
+        button(editor, "应用到当前分析").invoke()
+        self.warning.assert_not_called()
+        s = p.run_settings(validate=True)
+        self.assertEqual(s.strategy, {"keyframes": [2, 3], "sensitivity": .85})
+        self.assertEqual(s.cohort, {"mode": "reference", "frames": {"01_00": 2}})
+        self.assertEqual(s.stability, "off")
+        self.assertEqual(relink_level(s.relink), 10)
+        self.assertEqual(s.ranges["px"][0], 22)
+        self.assertEqual(s.regions, (2.5, 1.5, 1.5))
+        self.assertEqual(self.app.worker_count(), 16)
+        self.assertEqual(p.selected_count(), 6)
+        self.assertEqual(s.top_n, 17)
+        editor = self.open()
+        self.assertEqual(at(editor, 2, 6).get(), "10")
+        typein(at(editor, 1, 8), "0.9")
+        button(editor, "取消").invoke()
+        self.assertEqual(s, p.run_settings())
+
+    def test_validation_is_atomic_and_reuse_is_shared(self):
+        before = self.panel.run_settings()
+        editor = self.open()
+        typein(at(editor, 3, 6), "13")
+        typein(at(editor, 1, 8), "0.85")
+        with patch.object(self.app, "spawn") as start:
+            button(editor, "运行全段并复核").invoke()
+            self.warning.assert_called_once()
+            self.assertEqual(before, self.panel.run_settings())
+            start.assert_not_called()
+            typein(at(editor, 3, 6), "6")
+            button(editor, "运行全段并复核").invoke()
+            self.assertEqual(start.call_args.args[0], "simple_full")
+            self.assertEqual(self.panel.strategy, {"sensitivity": .85})
+        self.panel.remember_full_run(Path(self.temp.name) / "prior")
+        with patch.object(self.panel, "open_review") as opened, patch.object(self.app, "spawn") as start:
+            button(self.open(), "运行全段并复核").invoke()
+            opened.assert_called_once()
+            start.assert_not_called()
+        with patch.object(self.app, "spawn") as start:
+            button(self.open(), "试跑").invoke()
+            self.assertEqual(start.call_args.args[0], "simple_trial")
+
+    def test_reopened_results_edit_the_active_review_without_imported_sources(self):
+        p = self.panel
+        self.app.sources.clear()
+        p.finished = Path(self.temp.name) / "result"
+        with patch.object(self.app, "open_simple_page") as opened:
+            p.advanced_button.invoke()
+            opened.assert_called_once_with(p.finished, review=False, expert=True)
+            p.detached_trial = Path(self.temp.name) / "trial"
+            p.advanced_button.invoke()
+            opened.assert_called_with(p.detached_trial, review=True, expert=True)
+
+    def test_web_update_cannot_be_overwritten_by_an_outdated_dialog(self):
+        editor = self.open()
+        typein(at(editor, 1, 8), "1.12")
+        self.app.handled_web_job = 1234
+        button(editor, "应用到当前分析").invoke()
+        self.warning.assert_called_once()
+        self.assertNotIn("sensitivity", self.panel.strategy)
+        self.assertTrue(editor.winfo_exists())
+        button(editor, "取消").invoke()
+
+    def test_advanced_reference_finishes_and_opens_one_shared_review(self):
+        editor = self.open()
+        select(at(editor, 0, 0), tuple(self.panel.scope_modes).index("anchor"))
+        typein(at(editor, 0, 1), "4")
+        at(editor, 3, 2).master.grid_slaves(row=2, column=0)[0].invoke()
+        typein(at(editor, 3, 2), "6")
+        with patch.object(self.app, "spawn") as start:
+            button(editor, "运行全段并复核").invoke()
+        self.assertEqual(start.call_args.args[0], "simple_full")
+        self.assertEqual(self.panel.run_settings().cohort, {"mode": "anchor", "frames": {"01_00": 4}})
+        self.assertEqual(self.panel.run_settings().top_n, 6)
+        target = Path(self.temp.name) / "new"
+        target.mkdir()
+        self.app.set_busy("simple_full")
+        self.app.draw_progress(0, 0, working=True)
+        with patch.object(self.app, "open_simple_page") as opened:
+            self.app.receive(("done", "simple_full", target))
+            opened.assert_called_once()
+            self.assertEqual(opened.call_args.args[0], target)
+        self.assertFalse(self.app.busy)
+        self.assertEqual(self.panel.finished, target)
+        self.assertTrue(self.panel.can_continue_review())
+        for bar in (self.app.progress, self.panel.progress):
+            self.assertEqual(str(bar["mode"]), "determinate")
+            self.assertEqual(float(bar["value"]), float(bar["maximum"]))
+
+    def test_explicit_legacy_run_also_stops_progress_and_opens_its_own_result(self):
+        dest = Path(self.temp.name) / "compat"
+        dest.mkdir()
+        (dest / "index.html").write_text("compat", encoding="utf-8")
+        self.app.set_busy("analysis")
+        self.app.draw_progress(0, 0, working=True)
+        with patch("webbrowser.open", return_value=True) as browser:
+            self.app.receive(("done", "analysis", dest))
+            browser.assert_called_once_with((dest / "index.html").resolve().as_uri())
+        self.assertFalse(self.app.busy)
+        self.assertEqual(str(self.app.progress["mode"]), "determinate")
+        self.assertIsNone(self.panel.finished)
+
+    def test_default_browser_failure_is_visible(self):
+        from guvstudio.review.session import DesktopReviewServer
+
+        with (
+            patch.object(DesktopReviewServer, "_url", return_value="http://127.0.0.1/"),
+            patch("webbrowser.open", return_value=False),
+            patch("guvstudio.desktop.window.messagebox.showerror") as notice,
+        ):
+            self.app.open_simple_page(Path(self.temp.name))
+        notice.assert_called_once()
+        self.assertIn("默认浏览器", notice.call_args.args[1])
+        self.assertIn(self.temp.name, notice.call_args.args[1])
+
+    def test_drop_batches_wait_for_dialog_and_previous_import(self):
+        from guvstudio.desktop.dragdrop import FileDrop
+
+        batches = [("第一组.czi",), ("第二组 35T.czi",)]
+        consumed = []
+        drop = FileDrop.__new__(FileDrop)
+        drop._pending = deque(batches)
+        drop._callback = consumed.append
+        # Use a test-owned polling cycle. The window normally schedules its next
+        # timer after each pass, which is unnecessary in this synchronous check.
+        with patch.object(self.app, "drop", drop), patch.object(self.root, "after"):
+            with patch.object(self.root, "grab_current", return_value=self.root):
+                self.app.drain()
+                self.assertFalse(consumed)
+            self.app.drain()
+            self.assertEqual(consumed, batches[:1])
+            self.app.busy = True
+            self.app.drain()
+            self.assertEqual(consumed, batches[:1])
+            self.app.busy = False
+            self.app.drain()
+            self.assertEqual(consumed, batches)
+
+    def test_detection_preset_and_explicit_override_survive(self):
+        editor = self.open()
+        select(at(editor, 1, 0), 2)
+        button(editor, "应用到当前分析").invoke()
+        self.assertFalse(self.panel.clear_only.get())
+        self.assertEqual(self.panel.detection_box.current(), 2)
+        self.panel.clear_box.invoke()
+        editor = self.open()
+        select(at(editor, 1, 0), 0)
+        select(at(editor, 1, 0), 2)
+        button(editor, "应用到当前分析").invoke()
+        self.assertTrue(self.panel.clear_only.get())
+        self.assertEqual(self.panel.strategy.get("detection_policy"), "quantity")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,7 +7,7 @@
 
   window.GUVRoster=function(model,state,{go,select,setField,refresh,stop}){
     let field,view,frameIndex,selected,locked=false,saving=false,query="";
-    let activeTab="kept",listButtons=new Map(),plots=[];
+    let activeTab="kept",listButtons=new Map(),plots=[],explicitPick=false;
     const rowCache=new WeakMap();
     const tabs=["kept","candidates","removed"];
     const tabOf=track=>track.removed?"removed":track.candidate?"candidates":"kept";
@@ -109,11 +109,11 @@
     }
 
     const queryArgs=new URLSearchParams(location.search);
-    let zone=["mem","inner","both"].includes(queryArgs.get("zone"))?queryArgs.get("zone"):"core";
+    let zone=["mem","inner","whole","both"].includes(queryArgs.get("zone"))?queryArgs.get("zone"):"core";
     let lastZone=zone==="both"?"mem":zone;
     if(queryArgs.get("reading")==="net")el("reading").value="net";
     const buttons=[...el("zones").querySelectorAll("button")];
-    const regionName={core:"固定核心",mem:"膜区",inner:"内部",both:"膜区 − 内部"};
+    const regionName={core:"固定核心",whole:"全轮廓内",mem:"膜区",inner:"内部",both:"膜区 − 内部"};
     function currentSignal(o,key){
       const core=o?.signals[el("channel").value];
       return key==="core"?core:core?.[key];
@@ -130,10 +130,21 @@
       el("group").href="正式统计/入选组趋势.html?"+new URLSearchParams(p);
     }
     for(const button of buttons)button.onclick=()=>{
+      if(button.getAttribute("aria-disabled")==="true")return;
       zone=lastZone=button.dataset.zone;
       renderMeasurements();
     };
     el("pair").onclick=()=>{zone=zone==="both"?lastZone:"both";renderMeasurements();};
+    function showShape(tab){
+      if(locked||!view)return;
+      stop();
+      GUVShapes.open({field,view,frameIndex,tab,id:selected?.id,
+        reason:(t,o)=>model.excludedFrame(field,t,o.id)?"手动排除本帧":model.reason(field,t,o.id),
+        jump(t,key){go(t);if(key)select(key,true);}
+      });
+    }
+    el("shape-group").onclick=()=>showShape(0);
+    el("shape-single").onclick=()=>showShape(1);
     function reason(t) {
       const o = selected.rows.get(t);
       if (!o) return view.pick ? view.pick.reason(field.frames[t].lookup.get(selected.id)) : model.reason(field,t,selected.id);
@@ -283,21 +294,60 @@
       };
     }
 
+    function zoneTip(o,key,i){
+      const net=el("reading").value==="net",info=field.regionFluorescence||{};
+      const [a,b,gap]=GUVSignalColumns.widths(field);
+      const signal=currentSignal(o,key),core=currentSignal(o,"core");
+      const unit=field.signalUnit?" "+field.signalUnit:"";
+      const r=o?.raw?.[3];
+      const lines=[GUVSignalColumns.name(key,el("reading").value,field)+" · 第 "+view.frames[i].n+" 帧"];
+      if(key==="whole"&&!(info.version>=3))return lines[0]+"\n旧项目没有保存全轮廓读数。请用原图重新分析，无法从另外三个均值推算。";
+      if(key==="core"){
+        const radius=Number.isFinite(r)?"（"+format(r)+" "+field.spatialUnit+"）":"";
+        lines.push("取圆形中心区域，圆心跟随球移动。半径"+radius+"由"+(field.cohortMode==="all_frames"?"首次观测帧":"参考帧")+"确定，之后固定。");
+        lines.push("中心较暗时，读数可以低于膜区和内部。");
+      }else if(key==="whole"){
+        lines.push("取实测轮廓上及轮廓内的全部像素，包含内侧膜带、间隔和邻球重叠部分。");
+        lines.push("不含外侧膜带。调节膜宽不会改变此值。");
+      }else if(key==="mem"){
+        lines.push("沿实测边界向内取 "+a+" px、向外取 "+b+" px，两侧合成一条膜带。");
+        lines.push("剔除与邻球重叠的像素。外侧较暗时，增加外宽会拉低均值。");
+      }else{
+        lines.push("从边界向内跳过 "+a+" px 膜带和 "+gap+" px 间隔，只取距边界超过 "+(a+gap)+" px 的内部像素。");
+        lines.push("剔除与邻球重叠的像素。球越小，剩余像素可能越少。");
+      }
+      if(!o)return [...lines,"本帧没有可用观测，缺测留空。"].join("\n");
+      if(Number.isFinite(signal?.pixels))lines.push("本帧取样 "+signal.pixels+" 像素");
+      if(!Number.isFinite(signal?.mean)){
+        const why=signal?.status||"该通道缺测";
+        lines.push(why.startsWith("未保存")?"项目未保存此项，请用原图重新分析。":"读数留空 · "+why);
+      }else{
+        lines.push("原始均值 = 区内像素强度之和 ÷ 像素数");
+        if(!net)lines.push("本帧原始均值 "+format(signal.mean)+unit);
+        else if(Number.isFinite(signal.net)){
+          lines.push("减去球外采样强度的第 20 百分位数（背景 P20）");
+          lines.push(format(signal.mean)+" − "+format(core.bg)+" ≈ "+format(signal.net)+unit);
+        }else lines.push("球外背景样本不足，扣背景值留空。");
+      }
+      return lines.join("\n");
+    }
+
     function markMeasurements(i) {
       if (!selected) return;
       const o = selected.rows.get(i);
       el("signalValue").textContent = format(signalOf(o));
-      if(field.regionFluorescence)for(const b of buttons){
+      for(const b of buttons){
         const key=b.dataset.zone;
-        b.setAttribute("aria-pressed",String(key===zone||zone==="both"&&key!=="core"));
+        b.setAttribute("aria-pressed",String(key===zone||zone==="both"&&(key==="mem"||key==="inner")));
         b.querySelector("b").textContent=format(valueOf(o,key));
-        const signal=currentSignal(o,key),pixels=signal?.pixels;
-        b.dataset.tip=(key==="core"?"首次观测确定半径，随球心移动。":field.regionFluorescence.description)+
-          (Number.isFinite(pixels)?" 本帧取样 "+pixels+" 像素。":"")+(signal?.status&&signal.status!=="实测"?signal.status:"");
+        b.dataset.tip=zoneTip(o,key,i);
+        if(key===zone)el("regionHeading").dataset.tip=b.dataset.tip;
       }
+      if(zone==="both")el("regionHeading").dataset.tip=el("pair").dataset.tip;
       el("diameterValue").textContent = format(o?.d);
       const summary = ["第 "+view.frames[i].n+" 帧"];
       if (Number.isFinite(o?.area)) summary.push("面积 "+format(o.area)+" "+field.spatialUnit+"²");
+      if (Number.isFinite(o?.detectedDiameter)) summary.push("检测直径 "+format(o.detectedDiameter)+" "+field.spatialUnit);
       summary.push(reason(i));
       el("reason").textContent = summary.filter(Boolean).join(" · ");
       for (const plot of plots) plot.mark?.(i);
@@ -309,16 +359,16 @@
       const paired=zone==="both";
       el("pair").setAttribute("aria-pressed",String(paired));
       el("zones").classList.toggle("paired",paired);
-      el("regionHeading").textContent=paired?regionName[zone]:regionName[zone]+"荧光";
-      el("regionHeading").dataset.tip=field.regionFluorescence?.description||"此项目仅保存固定核心读数。请用原图重新分析以区分膜区与内部。";
+      el("regionHeading").textContent=paired?"膜区 − 内部":GUVSignalColumns.name(zone,null,field);
       plots = [
         {chart:el("signalChart"), unit:field.signalUnit || "", read:paired?o=>valueOf(o,"mem"):signalOf,
           other:paired?view.frames.map((_,i)=>valueOf(selected.rows.get(i),"inner")):null},
         {chart:el("diameterChart"), unit:field.spatialUnit, read:o=>o?.d}
       ];
       const valid=Array.from(selected.rows.values()).filter(o=>Number.isFinite(signalOf(o))).length;
-      el("signalCoverage").textContent=(paired?"配对 ":"有效 ")+valid+" / "+selected.rows.size+" 帧";
-      el("signalCoverage").dataset.tip="分母为当前编号在本名单中的观测帧数。配对要求同一帧两区都有有效读数。";
+      const span=view.frames.filter(fr=>fr.count!==null).length;
+      el("signalCoverage").textContent=(paired?"有效配对 ":"有效读数 ")+valid+" / "+selected.rows.size+" 次观测 · 时段 "+span+" 帧";
+      el("signalCoverage").dataset.tip="前两项为当前编号的有效读数和显示的观测次数。统计时段包含未检出或被筛掉的帧。配对要求同一帧两区都有有效读数。";
       let left = 36;
       for (const plot of plots) {
         plot.values = view.frames.map((_,i)=>plot.read(selected.rows.get(i)));
@@ -407,14 +457,14 @@
     }
 
 
-    function choose(track,jump){
+    function choose(track,jump,changed=false){
       stop();
       state.id=track?.id||null;
       if(jump&&track&&!track.rows.has(state.time)&&track.count){
         const closest=[...track.rows.keys()].reduce((a,b)=>Math.abs(a-state.time)<=Math.abs(b-state.time)?a:b);
         go(closest);
       }
-      if(track)select(track.id,true);
+      if(track&&!changed)select(track.id,true);
       else refresh();
     }
     function toggle(tab){
@@ -462,7 +512,9 @@
       if(undo.fieldKey!==field.key)setField(undo.fieldKey);
       scope.value="roster";
       query="";
-      choose(model.view(state.field).byId.get(undo.id),true);
+      // Undo changes the membership as well as the focused ID. Refresh the
+      // confirmation banner, charts and exports in one pass.
+      choose(model.view(state.field).byId.get(undo.id),true,true);
     };
     el("channel").onchange=()=>{
       el("trace-channel").value=el("channel").value;
@@ -475,6 +527,20 @@
       const rect=event.currentTarget.getBoundingClientRect();
       go(Math.round((event.clientX-rect.left-7)/Math.max(1,rect.width-14)*(view.frames.length-1)));
     };
+    const custom=el("custom-export");
+    if(custom&&window.GUVMetricExport){
+      custom.hidden=false;
+      custom.onclick=()=>{
+        if(locked||model.pending)return;
+        stop();
+        model.sync();
+        const saved=model.confirmed&&!model.filtersEdited&&!model.dirty;
+        window.GUVMetricExport.open(model.sheetForExport(saved),{
+          field:field.key,id:selected?.id,study:window.GUV_STUDY.study,saved,
+          blocked:()=>locked||model.pending,
+        });
+      };
+    }
     el("download").onclick=model.download;
     el("primary").onclick=model.downloadGroup;
     el("download-single").onclick=()=>{if(!locked&&selected)model.downloadSingle(field,selected.id);};
@@ -491,8 +557,18 @@
       selected=view.byId.get(state.id);
       if(changedField){
         query="";
+        const gray=GUVSignalColumns.brightfieldOnly(field);
+        const kind=gray?"明场灰度":"荧光";
+        el("channel-label").textContent=gray?"明场通道":"荧光通道";
+        el("reading").setAttribute("aria-label",kind+"读数");
+        el("zones").setAttribute("aria-label","选择"+kind+"取样区");
+        el("signalChart").setAttribute("aria-label","各原始帧的单球"+kind+"，点击数据点跳帧");
+        for(const b of buttons)b.firstChild.textContent=GUVSignalColumns.name(b.dataset.zone,null,field);
         el("pairBar").hidden=el("zones").hidden=!field.regionFluorescence;
-        if(!field.regionFluorescence)zone=lastZone="core";
+        const hasWhole=field.regionFluorescence?.version>=3;
+        buttons.find(b=>b.dataset.zone==="whole").setAttribute("aria-disabled",String(!hasWhole));
+        if(!field.regionFluorescence||(!hasWhole&&zone==="whole"))zone=lastZone="core";
+        if(!hasWhole&&lastZone==="whole")lastZone="core";
         el("channel").replaceChildren(...field.channels.map(c=>new Option(c.name,c.id)));
         el("signalUnit").textContent=field.signalUnit||"";
         el("diameterUnit").textContent=field.spatialUnit;
@@ -500,8 +576,20 @@
       }
       const changedChannel=el("channel").value!==el("trace-channel").value;
       el("channel").value=el("trace-channel").value;
+      // If a filter drops the inspected ID, keep its explanation on screen
+      // without silently changing the roster from remove to add.
+      const retainKept=activeTab==="kept"&&!changedField&&selected?.candidate&&previous?.id===selected.id&&
+        !explicitPick&&!query&&model.filtersEdited&&inList();
+      if(retainKept&&view.scope!==oldView?.scope&&!locked){
+        const next=view.frames[frameIndex].objects[0]??view.tracks.find(tr=>!tr.candidate&&!tr.removed&&tr.count);
+        if(next){
+          state.id=next.id;
+          selected=view.byId.get(next.id);
+        }
+      }
       if(scope.value==="selected")activeTab="kept";
-      else if(selected)activeTab=tabOf(selected);
+      else if(selected&&!retainKept)activeTab=tabOf(selected);
+      explicitPick=false;
       const clearQuery=query&&el("lookup").value===state.id;
       if(clearQuery)query="";
       if(previous!==selected&&document.activeElement!==el("lookup")&&!query)el("lookup").value=state.id||"";
@@ -530,29 +618,39 @@
       el("undo").disabled=locked||!model.canUndo;
       el("download").disabled=el("primary").disabled=locked;
       el("download-single").disabled=locked||!selected;
+      el("shape-group").disabled=locked;
+      el("shape-single").disabled=locked||!selected;
+      if(custom)custom.disabled=locked;
       el("primary").hidden=false;
       el("group").hidden=!model.hasGroup||!model.confirmed||model.dirty||model.filtersEdited||locked;
       linkGroup();
       el("selected").textContent=selected?.id||"请选择编号";
       el("measurement").hidden=!selected;
+      el("shape-group").hidden=false;
+      el("shape-single").hidden=!selected;
+      const shape=selected?.all.get(frameIndex)?.raw[27];
+      el("shape-single").textContent=shape?"圆度 "+format(shape[4],3)+" · 长宽比 "+format(shape[3],2)+"　单球形状 ↗":"单球形状 ↗ · 本帧无有效轮廓";
       const masked=selected&&model.excludedFrame(field,frameIndex,selected.id);
       el("mask-frame").hidden=!selected;
       el("mask-frame").disabled=locked||!selected?.all.has(frameIndex)||!masked&&(selected.candidate||selected.removed||!selected.rows.has(frameIndex));
       el("mask-frame").textContent=masked?"恢复本帧":"排除本帧";
       el("trackInfo").textContent=!selected?"":selected.removed?"已移除 · 原入选帧":
-        selected.candidate?"未入选":(selected.added?"手动加入":"入选")+" · "+selected.count+" / "+view.frames.length+" 帧";
+        selected.candidate?"未入选 · 当前显示候选轨迹":(selected.added?"手动加入":"入选")+" · "+selected.count+" / "+view.frames.filter(fr=>fr.count!==null).length+" 帧";
       el("trackInfo").dataset.tip=selected?.candidate?(selected.addBlock||selected.explanation):"图中的点是单球实测值。悬停读数，点击跳到对应原始帧，缺测处断开。";
       el("count").textContent=pick.pending?"—":(view.frames[frameIndex].count??"未入组");
       if(previous!==selected||view!==oldView||changedChannel)renderMeasurements();
       else markMeasurements(frameIndex);
       drawCounts();
     }
-    return {update,focusParams,lock(value){
+    return {update,focusParams,followPick(){explicitPick=true;},lock(value){
       saving=value;
       locked=value||model.pending;
       el("undo").disabled=locked||!model.canUndo;
       el("download").disabled=el("primary").disabled=locked;
       el("download-single").disabled=locked||!selected;
+      el("shape-group").disabled=locked;
+      el("shape-single").disabled=locked||!selected;
+      if(custom)custom.disabled=locked;
       if(view&&inList())renderList();
     }};
   };

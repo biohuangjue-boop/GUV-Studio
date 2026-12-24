@@ -1,0 +1,85 @@
+.mx-page{margin:0;padding:18px;background:#eef4f4;color:#29464a;font:14px/1.5 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif}
+.mx-page footer{margin:12px auto 0;max-width:1240px;font-size:13px;color:#4a6366}
+.mx-page a{color:#06655f}
+.guv-mx,.guv-mx *{box-sizing:border-box}
+.guv-mx [hidden]{display:none!important}
+.guv-mx{
+  --mx-teal:#086c67;--mx-line:#d8e6e5;--mx-muted:#4c676c;
+  background:white;color:#17383f;margin:auto;padding:0;
+  width:min(1160px,96vw);max-width:96vw;height:min(790px,94dvh);max-height:94dvh;
+  border:1px solid var(--mx-line);border-radius:15px;overflow:hidden;
+  box-shadow:0 18px 64px #122f3f29;font:14px/1.52 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif
+}
+.guv-mx[open],.guv-mx#mx-confirmed{display:flex;flex-direction:column}
+.guv-mx::backdrop{background:#072b398a}
+.guv-mx#mx-confirmed{width:100%;max-width:1240px;min-height:min(650px,86dvh);height:calc(100dvh - 82px);box-shadow:0 4px 22px #243f4610}
+.guv-mx h2,.guv-mx h3,.guv-mx p,.guv-mx dl,.guv-mx dd{padding:0;margin:0;line-height:1.5;letter-spacing:0}
+.guv-mx h2{font-size:20px;font-weight:720;color:#153942}
+.guv-mx h3{font-size:16px;font-weight:700;color:#153942}
+.guv-mx button,.guv-mx select{font:inherit;width:auto;font-size:13px;color:#1e4248;background:white;border:1px solid #b6cecb;box-shadow:none;border-radius:7px;padding:6px 11px;min-height:33px;line-height:1.4;cursor:pointer;white-space:normal}
+.guv-mx button:disabled{opacity:.5;cursor:default}
+.guv-mx button:hover:not(:disabled){color:#075853;background:#eaf7f5;border-color:#4b938f}
+.guv-mx button.mx-primary,.guv-mx button.mx-primary:hover:not(:disabled){background:var(--mx-teal);border-color:var(--mx-teal);color:white;font-weight:650}
+.guv-mx button.mx-primary:hover:not(:disabled){background:#055a54}
+.guv-mx :is(input,button,select,summary):focus-visible{outline:3px solid #2e9893;outline-offset:2px}
+.guv-mx .mx-head,.guv-mx .mx-spread,.guv-mx .mx-tabs,.guv-mx .mx-footer{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-shrink:0}
+.guv-mx .mx-head{padding:15px 20px 10px;background:#fff}
+.guv-mx .mx-head>div{min-width:0}
+.guv-mx .mx-head button{flex-shrink:0}
+.guv-mx .mx-sub,.guv-mx #mx-status{color:var(--mx-muted);font-size:13px;overflow-wrap:anywhere}
+.guv-mx .mx-tabs{padding:4px 20px 13px;flex-wrap:wrap;justify-content:flex-start;border-bottom:1px solid var(--mx-line)}
+.guv-mx .mx-tabs button[aria-pressed=true]{color:#005e56;border-color:#77b9af;background:#e4f5ef;font-weight:700}
+.guv-mx .mx-grid{display:grid;grid-template-columns:318px minmax(0,1fr);min-height:0;flex:1}
+.guv-mx .mx-left,.guv-mx .mx-right{padding:15px 20px;min-width:0;overflow:auto;scrollbar-width:thin}
+.guv-mx .mx-left{border-right:1px solid var(--mx-line);background:#f7faf9}
+.guv-mx .mx-left label{display:flex;align-items:center;margin:0;gap:6px;line-height:1.4;color:#20464b;font-weight:430;min-height:28px;font-size:13px;cursor:pointer}
+.guv-mx .mx-left input[type=checkbox]{width:15px;height:15px;min-height:0;margin:0;padding:0;accent-color:var(--mx-teal);cursor:pointer;flex-shrink:0}
+.guv-mx .mx-line label{display:grid;grid-template-columns:62px minmax(0,1fr);margin-bottom:8px}
+.guv-mx .mx-line select{min-width:0;width:100%;padding:6px}
+.guv-mx .mx-range{display:grid;grid-template-columns:62px minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:5px;color:#20464b;font-size:13px}
+.guv-mx .mx-range input{width:100%;min-width:0;min-height:31px;margin:0;padding:4px 5px;font:inherit;border:1px solid #b6cecb;border-radius:6px;color:inherit;background:white}
+.guv-mx .mx-range input:invalid{border-color:#bf482a}
+.guv-mx .mx-range button{min-height:31px;padding:5px}
+.guv-mx .mx-tools{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 4px}
+.guv-mx .mx-help p{margin:8px 0 4px}
+.guv-mx fieldset,.guv-mx .mx-extra{border:none;border-top:1px solid var(--mx-line);padding:4px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px 5px;margin:12px 0 2px;min-width:0}
+.guv-mx label.mx-signal{grid-column:1/-1}
+.guv-mx th.mx-signal{min-width:142px}
+.guv-mx legend{padding:0 8px 0 0;font-size:13px;font-weight:700;color:#215457}
+.guv-mx .mx-extra{padding-top:9px}
+.guv-mx .mx-view{overflow:auto;border-radius:8px;border:1px solid var(--mx-line);margin:12px 0;max-height:45vh}
+.guv-mx table{display:table;width:100%;white-space:nowrap;border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums;font-size:13px}
+.guv-mx th,.guv-mx td{border:0;border-bottom:1px solid #e3ebea;color:#25464c;text-align:right;padding:9px 11px;white-space:nowrap}
+.guv-mx th{background:#e8f3f1;position:sticky;top:0;font-size:12.5px;font-weight:670;white-space:normal;min-width:68px;line-height:1.4;vertical-align:middle;text-wrap:balance}
+.guv-mx th,.guv-mx td{padding-inline:9px}
+.guv-mx td{font-variant-numeric:tabular-nums}
+.guv-mx .mx-help a{color:#03655e;font-weight:600}
+.guv-mx th:first-child,.guv-mx td:first-child{text-align:left}
+.guv-mx tr:last-child td{border-bottom:none}
+.guv-mx tr:hover td{background:#f1f9f5}
+.guv-mx .mx-help{font-size:13px;margin-top:12px;background:#f4f8f8;border-radius:8px;padding:10px 13px}
+.guv-mx .mx-help summary{color:#165d5d;font-weight:670;cursor:pointer}
+.guv-mx .mx-help dl{display:grid;grid-template-columns:auto 1fr;gap:5px 20px;margin:10px 0}
+.guv-mx .mx-help dt{font-weight:600}
+.guv-mx .mx-help dd{min-width:0}
+.guv-mx #mx-table tr th:first-child,.guv-mx #mx-table tr td:first-child{position:sticky;left:0}
+.guv-mx #mx-table tr td:first-child{background:#f9fbfb}
+.guv-mx #mx-table tr th:first-child{z-index:2}
+.guv-mx #mx-table tr th:first-child{min-width:74px}
+.guv-mx .mx-footer{padding:11px 20px;border-top:1px solid var(--mx-line);flex-wrap:wrap;justify-content:flex-end}
+.guv-mx .mx-footer span{margin-right:auto}
+@media(max-width:760px){
+ .mx-page{padding:7px}
+ .guv-mx .mx-head,.guv-mx .mx-tabs,.guv-mx .mx-footer,.guv-mx .mx-left,.guv-mx .mx-right{padding:9px 12px}
+ .guv-mx .mx-head{padding-bottom:0}
+ .guv-mx .mx-grid{display:block;overflow:auto}
+ .guv-mx .mx-left,.guv-mx .mx-right{overflow:visible;border:none}
+ .guv-mx .mx-tabs{gap:5px}
+ .guv-mx .mx-tabs button{padding:5px 7px;min-height:28px}
+ .guv-mx #mx-status{width:100%;font-size:12px}
+}
+@media(max-height:650px){
+ .guv-mx .mx-head{padding-top:8px;padding-bottom:4px}
+ .guv-mx .mx-tabs{padding-bottom:7px}
+ .guv-mx .mx-footer{padding-top:7px;padding-bottom:7px}
+}

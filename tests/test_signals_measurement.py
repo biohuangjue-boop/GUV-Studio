@@ -2,11 +2,13 @@
 
 import csv
 import io
+import json
 import math
 import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -53,21 +55,48 @@ class SignalRegions(unittest.TestCase):
         for widths in (self.widths, (2, 0, 0), (0, 2, 3), (1.5, 1.5, 1.5), (1, 3, 4)):
             with self.subTest(widths=widths):
                 bounds, zones = self.aperture(widths)
-                for expected, (mask, n, status) in zip(self.expected_masks(*widths), zones, strict=True):
+                expected_masks = [*self.expected_masks(*widths), self.depth >= 0]
+                for expected, (mask, n, status) in zip(expected_masks, zones, strict=True):
                     actual = np.zeros(self.raw.shape, bool)
                     actual[bounds] = mask
                     np.testing.assert_array_equal(actual, expected)
                     self.assertEqual((n, status), (expected.sum(), ""))
 
+    def test_core_and_contour_means_have_different_denominators(self):
+        from guvstudio.measurement.quantification import circle_pixels, read_intensity
+
+        y, x = np.mgrid[:64, :64]
+        core = (x - 32) ** 2 + (y - 32) ** 2 <= 6**2
+        self.raw[core] = 100
+        aperture = (*circle_pixels(self.raw.shape, 32, 32, 6), "实测")
+        signal = read_intensity(self.raw, aperture, 140, None, None)
+        regions = region_signal.measure(self.raw, self.aperture(), 140, None)
+        rim, interior = self.expected_masks(*self.widths)
+        self.assertFalse(np.any(rim & interior))
+        self.assertTrue(np.all(interior[core]))
+        self.assertEqual((signal[0], signal[3], signal[6]), (100, -40, 113))
+        self.assertEqual((regions[2], regions[7]), (628, 441))
+        self.assertGreater(min(regions[0], regions[5]), signal[0])
+        for offset, background in ((0, 0), (1, 140)):
+            weighted = (regions[offset] * regions[2] + regions[5 + offset] * regions[7]) / (
+                regions[2] + regions[7]
+            )
+            self.assertAlmostEqual(weighted, self.raw[rim | interior].mean() - background)
+            self.assertAlmostEqual(regions[10 + offset], self.raw[self.depth >= 0].mean() - background)
+            self.assertNotAlmostEqual(weighted, regions[10 + offset])
+
     def test_native_values_are_neither_normalized_nor_mixed_with_gap(self):
         read = region_signal.measure(self.raw, self.aperture(), 140, None)
-        self.assertEqual(read, [2000, 1860, 628, 0, "实测", 600, 460, 441, 0, "实测"])
+        self.assertEqual(read[:10], [2000, 1860, 628, 0, "实测", 600, 460, 441, 0, "实测"])
+        mean = self.raw[self.depth >= 0].mean()
+        self.assertEqual(read[10:], [mean, mean - 140, 1089, 0, "实测"])
         self.assertEqual(region_signal.paired_difference(read), 1400)
         no_gap = region_signal.measure(self.raw, self.aperture((2, 2, 0)), None, None)
         self.assertEqual(no_gap[0], 2000)
         self.assertGreater(no_gap[5], 600)
         self.assertIsNone(no_gap[1])
         self.assertIsNone(no_gap[6])
+        self.assertEqual(no_gap[10:], [mean, None, 1089, 0, "实测"])
 
     def test_encoding_limit_invalidates_only_affected_region(self):
         for dtype in (np.uint8, np.uint16):
@@ -80,7 +109,57 @@ class SignalRegions(unittest.TestCase):
                     self.assertEqual(read[bad : bad + 2], [None, None])
                     self.assertEqual(read[bad + 4], "达到编码上限")
                     self.assertAlmostEqual(read[bad + 3], 100 / read[bad + 2], places=5)
+                    self.assertEqual(read[10:13], [None, None, 1089])
+                    self.assertEqual(read[14], "达到编码上限")
                     self.assertIsNone(region_signal.paired_difference(read))
+
+    def test_whole_includes_inner_membrane_and_gap_but_no_exterior_band(self):
+        raw = np.full(self.raw.shape, 75, np.uint16)
+        raw[32, 15] = 65535
+        read = region_signal.measure(raw, self.aperture(), 100, None)
+        self.assertEqual(read[4], "达到编码上限")
+        self.assertEqual(read[10:], [75, -25, 1089, 0, "实测"])
+        raw[32, 15], raw[32, 20] = 75, 65535
+        read = region_signal.measure(raw, self.aperture(), 75, None)
+        self.assertEqual((read[4], read[9], read[14]), ("实测", "实测", "达到编码上限"))
+
+    def test_whole_is_independent_of_width_neighbours_and_half_pixel_rounding(self):
+        obj = dict(edge_status="原图", poly=self.square() + 0.25)
+        expected = None
+        for outward in (0, 0.5, 2, 3, 4, 20):
+            widths = (1, outward, outward)
+            neighbours = [self.square(6)] if outward else ()
+            aperture = region_signal.apertures(
+                [("A", obj, 0, None)], self.plan, self.side, widths, neighbours
+            )["A"]
+            read = region_signal.measure(self.raw, aperture, 140, None)
+            self.assertEqual(read[14], "实测")
+            if expected is None:
+                expected = read[10:]
+            self.assertEqual(read[10:], expected)
+
+    def test_large_mask_is_unchanged_when_membrane_padding_crosses_the_memory_guard(self):
+        plan = dict(width=1100, height=1100, size=1100)
+        poly = [[51.4, 51.4], [1046.6, 51.4], [1046.6, 1046.6], [51.4, 1046.6]]
+        active = [("A", dict(edge_status="原图", poly=poly), 0, None)]
+        raw = np.full((1100, 1100), 500, np.uint16)
+        raw[51] = 100
+        for out in (0, 20):
+            aperture = region_signal.apertures(active, plan, 1100, (1, out, 0))["A"]
+            read = region_signal.measure(raw, aperture, 400, None)
+            self.assertEqual(read[10:], [500, 100, 995**2, 0, "实测"])
+
+    def test_concave_outline_uses_actual_contour_instead_of_a_fitted_circle(self):
+        shape = [[10, 10], [40, 10], [40, 20], [20, 20], [20, 40], [10, 40]]
+        obj = dict(edge_status="仅拟合", poly=self.square(), measured_outline=shape)
+        aperture = region_signal.apertures([("A", obj, 0, None)], self.plan, 64)["A"]
+        expected = np.zeros_like(self.raw, bool)
+        expected[10:41, 10:21] = True
+        expected[10:21, 10:41] = True
+        self.raw[~expected] = 65535
+        read = region_signal.measure(self.raw, aperture, 100, None)
+        self.assertEqual(read[12:], [561, 0, "实测"])
+        self.assertEqual(read[10], self.raw[expected].mean())
 
     def test_neighbours_are_excluded_in_preview_and_batch(self):
         # An unselected nearby GUV contaminates the right edge. Its pixels must
@@ -95,6 +174,8 @@ class SignalRegions(unittest.TestCase):
         read = region_signal.measure(raw, batch, 140, None)
         self.assertEqual(read, region_signal.measure(raw, preview.aperture("A", self.widths), 140, None))
         self.assertEqual((read[0], read[5]), (2000, 600))
+        self.assertEqual(read[12], 1089)
+        self.assertEqual(read[14], "达到编码上限")
         self.assertLess(read[2], 628)
         overlapping = self.aperture(neighbours=[self.square(9)])
         invalid = region_signal.measure(raw, overlapping, 140, None)
@@ -105,10 +186,60 @@ class SignalRegions(unittest.TestCase):
         active = [("A", None, 0, None), ("B", dict(edge_status="仅拟合"), 0, None)]
         zones = region_signal.apertures(active, self.plan, self.side)
         self.assertEqual(zones, {"A": "追踪缺测", "B": "缺少实测轮廓"})
-        self.assertEqual(self.aperture(shift=-15), "膜区超出原图")
+        self.assertEqual(region_signal.measure(self.raw, zones["B"], 140, None)[14], "缺少实测轮廓")
+        edge = region_signal.measure(self.raw, self.aperture(shift=-15), 140, None)
+        self.assertEqual((edge[4], edge[9]), ("膜区超出原图", "实测"))
+        self.assertEqual(edge[7], 441)
+        self.assertEqual(edge[12:], [1089, 0, "实测"])
+        outside = region_signal.measure(self.raw, self.aperture(shift=-17), 140, None)
+        self.assertEqual(outside[5:10], [None, None, 0, None, "轮廓超出原图"])
+        self.assertEqual(outside[10:], [None, None, 0, None, "轮廓超出原图"])
         read = region_signal.measure(self.raw, self.aperture((2, 2, 14)), 140, None)
-        self.assertEqual(read[5:], [None, None, 0, None, "有效像素不足"])
+        self.assertEqual(read[5:10], [None, None, 0, None, "有效像素不足"])
         self.assertEqual(read[0], 2000)
+        obj = dict(edge_status="原图", poly=self.square() / 32 + 5)
+        tiny = region_signal.apertures([("A", obj, 0, None)], self.plan, self.side)["A"]
+        self.assertEqual(region_signal.measure(self.raw, tiny, 140, None)[14], "有效像素不足")
+
+    def test_outward_padding_crosses_border_without_losing_complete_interior(self):
+        plan = dict(width=64, height=64, size=64)
+        raw = np.full((64, 64), 100, np.uint16)
+        poly = [[2, 8], [26, 8], [26, 32], [2, 32]]
+        obj = dict(edge_status="原图", poly=poly)
+        active = [("A", obj, 0, None)]
+        row = ["A"] + [None] * 25
+        row[10], row[19] = np.asarray(poly).ravel().tolist(), 576
+        preview = region_signal.PreviewContours([row], [], plan, 64)
+        for out, expected in ((1.5, "实测"), (3, "膜区超出原图")):
+            widths = (1.5, out, 1.5)
+            aperture = region_signal.apertures(active, plan, 64, widths)["A"]
+            result = region_signal.measure(raw, aperture, 120, None)
+            self.assertEqual(result, region_signal.measure(raw, preview.aperture("A", widths), 120, None))
+            self.assertEqual(result[4], expected)
+            self.assertEqual(result[5:10], [100, -20, 289, 0, "实测"])
+            self.assertEqual(result[10:], [100, -20, 625, 0, "实测"])
+            if out == 3:
+                self.assertIsNone(region_signal.paired_difference(result))
+                old = [None, None, 0, None, expected] * 2
+                self.assertEqual(result, region_signal.measure(raw, aperture, 120, None, saved_pair=old))
+
+    def test_legacy_readings_keep_their_original_values_and_cannot_invent_whole(self):
+        old = [11, 9, 100, 0, "实测", 22, 20, 300, 0, "实测"]
+        row = ["A"] + [None] * 24 + [{"0": old}]
+        padded = region_signal.from_observation(row, 0)
+        self.assertEqual(padded[:10], old)
+        self.assertEqual(padded[10:], [None, None, None, None, "未保存全轮廓读数"])
+        self.assertEqual(len(row[25]["0"]), 10)
+        measured = region_signal.measure(self.raw, self.aperture(), 140, None, saved_pair=old)
+        self.assertEqual(measured[:10], old)
+        self.assertEqual(measured[10:], region_signal.measure(self.raw, self.aperture(), 140, None)[10:])
+        row[25] = {"0": measured}
+        frame = {"objects": [row], "sourceFrame": 1}
+        field = {"key": "F", "channels": [{"id": 0}]}
+        for saved in (old, measured):
+            cache = io.StringIO(json.dumps(["F", 1, [["A", {"0": saved}]]]))
+            region_signal._restore(cache, field, frame)
+            self.assertEqual(row[25]["0"], measured)
 
     def test_width_validation_and_legacy_inset(self):
         for invalid in ((0, 0, 3), (1, -0.5, 1), (1.1, 2, 1), (1, 2, 20.5), (True, 1, 0)):
@@ -116,6 +247,62 @@ class SignalRegions(unittest.TestCase):
                 region_signal.normalize(invalid)
         old = {"regionFluorescence": {"membraneHalfWidthPx": 2, "interiorInsetPx": 5}}
         self.assertEqual(region_signal.saved_widths(old), [2, 2, 3])
+
+    def test_remeasure_and_undo_a_legacy_project_add_whole_without_rewriting_the_source(self):
+        from guvstudio.reporting.tables import CHANNEL_HEADERS
+
+        old = [11, 9, 100, 0, "实测", 22, 20, 300, 0, "实测"]
+        row = ["A"] + [None] * 24 + [{"0": old}]
+        row[10] = ((self.square() + 0.5) * analysis.SIDE / self.side - 0.5).ravel().tolist()
+        row[13], row[19] = {"0": [11, 10, 140]}, 1024
+        field = dict(
+            key="F",
+            file="F",
+            label="F",
+            channels=[{"id": 0}],
+            frames=[dict(sourceFrame=1, objects=[row])],
+            regionFluorescence={"version": 2},
+        )
+        source = SimpleNamespace(z=0)
+        plan = dict(self.plan, source=source, channels=[0], availability=[{0: None}], times=[0], scene=0)
+        data = SimpleNamespace(plane=lambda *args: self.raw)
+        with TemporaryDirectory(dir=Path(__file__).parent) as tmp:
+            original, stage, undo = (Path(tmp) / name for name in ("old", "new", "undo"))
+            for root in (original, stage, undo):
+                (root / "results").mkdir(parents=True)
+                (root / "data").mkdir()
+            name = "results/多通道荧光实测.csv"
+            with (original / name).open("w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow([*CHANNEL_HEADERS[:4], "原始帧", *CHANNEL_HEADERS[5:9], *["旧表头"] * 19])
+                writer.writerow(["F", "a", "F", 1, 1, 0, "A", 1, "GFP", *([0] * 9), *old])
+            before = (original / name).read_bytes()
+            settings = {"regionWidths": list(region_signal.DEFAULT)}
+            project = SimpleNamespace(root=original, fields=[field], study={"simpleAnalysis": settings})
+            with (
+                patch("guvstudio.project.originals._attach", return_value=[source]),
+                patch("guvstudio.project.originals._restore_plan", return_value=plan),
+                patch("guvstudio.imaging.sources.source_data", return_value=data),
+            ):
+                region_signal.remeasure(project, stage, self.widths, lambda *args: None, lambda: None)
+            new = row[25]["0"]
+            self.assertEqual(new[10], self.raw[self.depth >= 0].mean())
+            self.assertEqual(field["regionFluorescence"]["version"], 3)
+            project.root = stage
+            settings["regionWidths"] = list(self.widths)
+            with patch("guvstudio.project.originals._attach", side_effect=AssertionError):
+                region_signal.remeasure(
+                    project, undo, region_signal.DEFAULT, lambda *args: None, lambda: None
+                )
+            self.assertEqual(row[25]["0"], [*old, *new[10:]])
+            self.assertEqual((original / name).read_bytes(), before)
+            for folder in (stage, undo):
+                with (folder / name).open(encoding="utf-8-sig", newline="") as f:
+                    head, record = list(csv.reader(f))
+                self.assertEqual(head[4], "原始帧")
+                self.assertEqual(head[9:], CHANNEL_HEADERS[9:])
+                self.assertEqual(len(record), len(head))
+                self.assertEqual(float(record[28]), new[10])
 
 
 class KnownMovie:
@@ -201,7 +388,8 @@ class QuantitativeMovie(unittest.TestCase):
             for c in channels:
                 self.assertEqual(c[8], movie.channel_names[c[7] - 1])
                 self.assertEqual(c[9:17], p[13][str(c[7] - 1)])
-                self.assertEqual(c[-10:], p[25][str(c[7] - 1)])
+                self.assertEqual(c[18:], p[25][str(c[7] - 1)])
+                self.assertEqual(len(c[18:]), len(region_signal.HEADERS))
             rows.append(p)
         return rows, list(csv.reader(io.StringIO(reference.getvalue())))
 
@@ -235,11 +423,14 @@ class QuantitativeMovie(unittest.TestCase):
         self.assertEqual(rows[0][13]["1"][-1], "达到编码上限")
         self.assertTrue(all(p[7] is None for p in rows))  # no silent re-baselining
         observation = SimpleNamespace(signals=rows[0][13], roi_radius=rows[0][3])
-        self.assertEqual(confirmed_stats._signal(observation, 1)[:4], [None] * 4)
+        # Saturation invalidates the core and whole but not the shared background or membrane.
+        self.assertEqual(confirmed_stats._signal(observation, 1)[:4], [None, None, 100, None])
+        self.assertEqual(rows[0][25]["1"][14], "达到编码上限")
+        self.assertEqual(rows[0][25]["1"][4], "实测")
         self.assertEqual(confirmed_stats._signal(observation, 2)[:4], [2100, 2100, 600, 1500])
         self.assertNotIn((1, 2), movie.calls)
         self.assertEqual(rows[1][13]["2"], [None] * 6 + [0, "通道缺帧"])
-        self.assertEqual(rows[1][25]["2"], [None, None, 0, None, "通道缺帧"] * 2)
+        self.assertEqual(rows[1][25]["2"], [None, None, 0, None, "通道缺帧"] * 3)
         self.assertEqual(rows[2][13]["2"][4], 1)
         self.assertEqual(rows[3][5:7], [700, None])
         self.assertEqual(rows[3][25]["1"][5:7], [700, None])

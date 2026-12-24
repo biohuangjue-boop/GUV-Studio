@@ -23,7 +23,7 @@ from guvstudio.review.calibration import DETECTION_KEYS, adjusted_calibration, s
 from guvstudio.segmentation import detection
 from guvstudio.selection.postselection import load_project
 from guvstudio.selection.relink_settings import normalize as relink_settings
-from guvstudio.selection.track_control import relink_level
+from guvstudio.selection.track_control import bracket_enabled
 
 
 def window_indices(times, frame, start):
@@ -286,7 +286,7 @@ class WindowPreview:
                         relink_version=saved_relink_version(project.study),
                         local_recovery=bool(f.get("localRecovery"))
                         or strategy != saved
-                        or relink_level(links) == 10
+                        or bracket_enabled(links)
                         or project.study.get("previewOnly", False),
                     )
                     result = runner.run([source], options, tmp, stopped=event.is_set, request=request)

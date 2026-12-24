@@ -1,0 +1,56 @@
+<div class="practice-live" id="lesson">
+  <div class="lesson-head">
+    <span class="chip">离线模拟 · 不读取文件</span>
+    <span id="lesson-progress"></span>
+    <button id="lesson-reset" class="plain" type="button">重新练习</button>
+  </div>
+  <div class="lesson-progress" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <div role="status"><b id="lesson-task"></b><div id="lesson-note"></div></div>
+  <div class="lesson-split">
+    <div>
+      <div class="sample-field">
+        <div class="sample-caption"><b id="lesson-current">模拟视野</b><span id="lesson-count"></span></div>
+        <svg viewBox="0 0 360 183" id="lesson-cells" role="group" aria-label="模拟显微图，可选择编号">
+          <defs>
+            <radialGradient id="cell-light"><stop offset="0%" stop-color="#267966"/><stop offset="78%" stop-color="#195346"/><stop offset="94%" stop-color="#5dedad"/><stop offset="100%" stop-color="#a1fcd5"/></radialGradient>
+          </defs>
+        </svg>
+        <div class="lesson-legend"><span>● 入选</span><span>○ 未入选</span><span>◎ 当前查看</span></div>
+      </div>
+      <div id="lesson-frames" aria-label="选择当前帧"></div>
+    </div>
+    <div class="lesson-controls">
+      <div id="lesson-import"><b>练习样本 · 3 帧</b><p>定位通道为膜染料，测量通道为 GFP。已标定尺寸。</p>
+        <button id="lesson-load" type="button">添加文件 · 使用模拟图</button>
+      </div>
+      <div id="lesson-filter" hidden>
+        <label for="lesson-low">最小检测直径 <output id="lesson-size"></output></label>
+        <input id="lesson-low" type="range" min="0" max="20" step="2" value="0">
+        <label for="lesson-scope">统计范围</label>
+        <select id="lesson-scope">
+          <option value="all">逐帧选球</option>
+          <option value="since">从本帧起逐帧统计</option>
+          <option value="anchor">以本帧入组，只向后统计</option>
+          <option value="reference">以本帧入组，查看全段</option>
+        </select>
+        <div id="lesson-limits"></div>
+      </div>
+      <div id="lesson-reading" hidden>
+        <label for="lesson-zone">单球数据 · <span id="lesson-id"></span> · GFP</label>
+        <select id="lesson-zone">
+          <option value="core">固定核心平均荧光</option><option value="whole">全轮廓内平均荧光</option>
+          <option value="mem">膜区平均荧光</option><option value="inner">内部平均荧光</option>
+        </select>
+        <select id="lesson-net" aria-label="荧光读数"><option value="raw">原始均值</option><option value="net">扣背景均值</option></select>
+        <output id="lesson-value"></output>
+      </div>
+      <button id="lesson-next" type="button" hidden>运行全段并复核</button>
+    </div>
+  </div>
+  <div id="lesson-result" hidden>
+    <b>练习结果 · 全轮廓内平均荧光（扣背景）</b>
+    <div class="sheet"><table><thead><tr><th>原始帧</th><th>入选数</th><th>G01</th><th>G02</th><th>入选组均值</th></tr></thead><tbody id="lesson-rows"></tbody></table></div>
+    <button id="lesson-save" type="button">下载练习 CSV</button>
+    <a href="#sheets">真实项目如何导出？</a>
+  </div>
+</div>

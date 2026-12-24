@@ -1,12 +1,14 @@
 """One schema registry for the JSON CLI, MCP and the background process."""
 
+import csv
 import math
 import re
 from dataclasses import dataclass
 
 from guvstudio import __version__
-from guvstudio.agent import API_VERSION, jobs, results
+from guvstudio.agent import API_VERSION, diagnostics, jobs, results
 from guvstudio.agent.access import RequestError, require
+from guvstudio.agent.guide import guidance
 
 
 def number(low=0, high=1_000_000, kind="integer", **more):
@@ -53,6 +55,7 @@ def definitions(scope):
     field = dict(**project, field=string(description="Field key from guv_project. Example 01_00"))
     job = dict(job=string(pattern="^[0-9a-f]{32}$"))
     source = string(description="A file or series folder relative to --inputs. Use . for that folder.")
+    plane = dict(frame=number(1, 10**8), channel=number(1, 65536))
     tools = [
         Tool(
             "guv_projects",
@@ -94,6 +97,20 @@ def definitions(scope):
             ("project", "field", "track"),
         ),
         Tool(
+            "guv_acquisition",
+            "Saved acquisition settings by field, original frame and channel (1-based). "
+            "Never opens inputs. Null exposure is unknown, not zero. Scan and dwell times are separate.",
+            dict(**field, **plane, **pagination),
+            ("project",),
+        ),
+        Tool(
+            "guv_diagnose",
+            "Explain a saved frame and optionally one track, including gaps and screening evidence. "
+            "Compare clarity levels without changing the project. Channel requires track.",
+            dict(**field, **plane, track=string()),
+            ("project", "field", "frame"),
+        ),
+        Tool(
             "guv_job",
             "Read job state, current step, progress, elapsed time and output project.",
             job,
@@ -106,8 +123,15 @@ def definitions(scope):
         tools.append(
             Tool(
                 "guv_inspect",
-                "Inspect file or image-series metadata. Channel and Z numbers start at one.",
-                dict(source=source),
+                "Inspect an authorized input. Set acquisition=true or specify a 1-based scene, "
+                "z_plane, frame or channel to include acquisition settings for one original frame.",
+                dict(
+                    source=source,
+                    acquisition=dict(type="boolean"),
+                    scene=number(1, 10**8),
+                    z_plane=number(1, 65536),
+                    **plane,
+                ),
                 ("source",),
             )
         )
@@ -125,6 +149,7 @@ def definitions(scope):
             trial_frames=number(3, 10),
             primary_channel=number(1, 65536),
             locator_channel=number(1, 65536),
+            brightfield_channel=number(1, 65536),
             z_plane=number(1, 65536),
             pixel_um=number(1e-9, 1000000, "number"),
             min_diameter=number(kind="number"),
@@ -135,16 +160,28 @@ def definitions(scope):
             ),
             tracking=string("recommended", "legacy", "adaptive", "conservative"),
             relink_level=number(
-                0, 10, default=5, description="0 disables gap closing. Does not change stability screening."
+                0,
+                12,
+                default=5,
+                description="0 disables gap closing. 11 and 12 permit gaps up to 6 and 12 frames. Stability screening is independent.",
             ),
             area_boundary=string("follow", "inner_rim", "rim", "disk"),
             membrane_in_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             membrane_out_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             interior_gap_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             top_n=number(1, 500),
+            quality_tracking=number(0, 100, default=60, description="Relative weight for continuity."),
+            quality_edge=number(
+                0, 100, default=32, description="Relative weight for boundary coverage and gaps."
+            ),
+            quality_measurement=number(0, 100, default=8, description="Relative weight for measured sizes."),
+            quality_min_coverage=number(
+                0, 100, default=50, description="Min eligible % of window, with top_n."
+            ),
+            quality_min_measured=number(0, 100, default=0, description="Min measured % of eligible frames."),
             clear_only={"type": "boolean"},
             clarity=string("relaxed", "standard", "strict"),
-            stability=string("balanced", "cautious", "flexible", "off"),
+            stability=string("balanced", "cautious", "flexible", "off", "trajectory"),
             **scheduling,
         )
         tools.extend(
@@ -203,6 +240,14 @@ def validate(scope, name, args):
             require(spec["minimum"] <= x <= spec["maximum"], msg)
             if "multipleOf" in spec:
                 require(x % spec["multipleOf"] == 0, msg)
+    if name == "guv_diagnose":
+        require("channel" not in args or "track" in args, "请同时指定单球编号再查询其通道。")
+    if name == "guv_inspect":
+        require(
+            args.get("acquisition", True)
+            or not any(k in args for k in ("scene", "z_plane", "frame", "channel")),
+            "按视野、帧、通道或 Z 层查询时请开启成像参数。",
+        )
     if name == "guv_analyze":
         require(
             args.get("membrane_in_px", 1.5) + args.get("membrane_out_px", 1.5) > 0,
@@ -221,6 +266,7 @@ def catalog(scope):
         api_version=API_VERSION,
         app_version=__version__,
         allow_run=scope.allow_run,
+        instructions=guidance(scope),
         tools=[t.schema() for t in definitions(scope).values()],
     )
 
@@ -244,6 +290,8 @@ def call(scope, name, args):
                 "guv_frame": results.observations,
                 "guv_frames": results.observations,
                 "guv_tracks": results.tracks,
+                "guv_acquisition": diagnostics.acquisition,
+                "guv_diagnose": diagnostics.diagnose,
                 "guv_job": jobs.status,
             }[name]
             data = function(scope, **args)
@@ -262,6 +310,7 @@ def call(scope, name, args):
     except RequestError as exc:
         return dict(ok=False, api_version=API_VERSION, error={"code": "invalid_request", "message": str(exc)})
     except (
+        csv.Error,
         OSError,
         KeyError,
         TypeError,

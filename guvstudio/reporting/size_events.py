@@ -9,7 +9,9 @@ FILE = "GUV大小事件.csv"
 RULE = (
     "仅用连续原始帧中入选、身份明确且尺寸有效的实测。按起点直径计算变化率，"
     "同向变化合并至极值，跳过单帧突变后立即回落的疑点和大幅位置跳跃。"
-    "协同候选要求连续邻近期间两球均达阈值，按设定的最短帧数与变化重合比例判定。"
+    "连续邻近时两球均须达直径变化与持续帧数阈值。每球至少要有两个沿其变化方向的帧间变化，"
+    "否则仅列为邻近变化待核，重合留空，不计为协同候选。可评估时分别将沿变化方向的各步变化量"
+    "除以各自总量，逐步取两球较小的比例后相加为重合度，达到重合阈值才列为协同候选。"
     "间距按二维圆心距减两球半径和估算，允许最多小球直径20%的投影重叠。"
     "邻近和同步变化不能单独证明物质交换或因果关系。"
 )
@@ -138,8 +140,15 @@ def pair_event(a, b, start, end, gaps, tracks, limit, min_frames=2, min_overlap=
         if direction * delta < limit * rows[start].d - 1e-10:
             return None
         steps = [max(0, direction * (rows[t].d - rows[t - 1].d)) for t in range(start + 1, end + 1)]
+        progress.append(steps)
+    # Normalising a single step forces 100% when both tracks change once.
+    # Keep the neighbouring pair for review, but never score or count it as synchrony.
+    if any(sum(step > 1e-10 for step in steps) < 2 for steps in progress):
+        direction = "一大一小" if a[1] != b[1] else "变大" if a[1] > 0 else "变小"
+        return (start, end, f"邻近{direction}（待核）", a[0], b[0], min(gaps), max(gaps), None)
+    for index, steps in enumerate(progress):
         total = sum(steps)
-        progress.append([step / total for step in steps])
+        progress[index] = [step / total for step in steps]
     overlap = sum(min(x, y) for x, y in zip(*progress))
     if overlap < min_overlap - 1e-10:
         return None

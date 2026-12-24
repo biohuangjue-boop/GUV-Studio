@@ -17,10 +17,12 @@ from guvstudio.desktop.help_text import heading, hint
 from guvstudio.desktop.jobs import RunSettings, resolved_cohort, run_snapshot, saved_settings
 from guvstudio.desktop.layout import ScrollCard, logo, styles
 from guvstudio.desktop.preview import FrameOverlay
+from guvstudio.desktop.smart_settings_ui import calibration_label, edit_source
 from guvstudio.desktop.update_ui import check_updates, open_link
 from guvstudio.imaging.sources import spatial_unit
 from guvstudio.selection.diameter_preview import validate_range
 from guvstudio.selection.postselection import FieldSelection, SelectionSpec, load_project
+from guvstudio.selection.quality import normalize as quality_profile
 from guvstudio.selection.relink_settings import normalize as normalize_relink
 from guvstudio.selection.track_control import relink_level, relink_settings, saved_stability
 
@@ -36,17 +38,27 @@ STABILITY_HINTS = {
     "cautious": "同号连续 3 帧可信才计入",
     "balanced": "同号连续 2 帧可信才计入",
     "flexible": "两次可信观测可空 1 帧",
+    "trajectory": "同号两侧支持时保留弱边缘实测",
     "off": "基础追踪照常，单帧观测也可入选",
 }
 
 
 class SimplePanel(ttk.Frame):
+    scope_modes = {
+        "all": "全段逐帧统计",
+        "forward": "从指定帧重新追踪",
+        "reference": "固定对照帧编号，查看全段",
+        "since": "从指定帧起逐帧统计",
+        "anchor": "固定对照帧编号，只向后统计",
+    }
+
     def __init__(self, app):
-        super().__init__(app.root)
+        super().__init__(app.host)
         self.app = app
         self.clear_only = tk.BooleanVar(self, True)
         self.limit_enabled = tk.BooleanVar(self, False)
         self.limit_value = tk.StringVar(self, "70")
+        self.quality = quality_profile()
         self.ranking_cache = None
         self.stability_cache = None
         self.use_trial = tk.BooleanVar(self, False)
@@ -54,7 +66,7 @@ class SimplePanel(ttk.Frame):
         self.relink = normalize_relink()
         self.stability = "balanced"
         self.strength_value = tk.IntVar(self, 5)
-        self.strength_label = tk.StringVar(self, "5 / 10 · 均衡")
+        self.strength_label = tk.StringVar(self, "5 / 12 · 均衡")
         self.strength_hint = tk.StringVar(self, "同号连续 2 帧可信才计入 · 接回可空 2 帧")
         self.reference_frame = None
         self.reference_frames = {}
@@ -73,6 +85,7 @@ class SimplePanel(ttk.Frame):
         self.finished = None
         self.saved_run = None
         self.saved_trial = None
+        self.synced_trial = None
         self.page = "input"
         self.render_job = None
         self.photo = None
@@ -85,6 +98,7 @@ class SimplePanel(ttk.Frame):
         self.photo_key = None
         self.elapsed_job = None
         self.source_detail = tk.StringVar(self)
+        self.source_calibration = tk.StringVar(self)
         self.source_help = ""
         self.elapsed_text = tk.StringVar(self)
         self.run_note = tk.StringVar(self)
@@ -96,37 +110,54 @@ class SimplePanel(ttk.Frame):
         styles(self)
         head = tk.Frame(self, bg="#112D34", padx=18, pady=11)
         head.pack(fill="x")
-        logo(head)
-        tk.Label(head, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
+        brand = tk.Frame(head, bg="#112D34")
+        actions = tk.Frame(head, bg="#112D34")
+        brand.grid(row=0, column=0, sticky="w")
+        head.columnconfigure(1, weight=1)
+        actions.grid(row=0, column=1, sticky="e")
+        logo(brand)
+        tk.Label(brand, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
             side="left"
         )
-        tk.Label(head, text="智能分析", bg="#112D34", fg="#A4CED1", font=("Microsoft YaHei UI", 12)).pack(
-            side="left", padx=14
-        )
-        self.advanced_button = ttk.Button(
-            head, text="高级分析", style="Header.TButton", width=0, command=app.show_advanced
-        )
-        self.advanced_button.pack(side="right")
-        hint(
-            self.advanced_button,
-            "打开独立的高级分析流程，可指定抽样、逐帧检测和追踪方案。智能分析的参数可在右侧调整。",
-        )
         self.saved_button = ttk.Button(
-            head, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
+            actions, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
         )
         self.saved_button.pack(side="right", padx=(0, 7))
         hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
         if sys.platform == "win32":
             self.update_button = ttk.Button(
-                head, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
+                actions, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
             )
             self.update_button.pack(side="right", padx=(0, 7))
-            hint(self.update_button, "查询 GitHub 最新正式版。安装前可查看说明，分析时不会自动更新。")
+            if app.desk.notice:
+                app.desk.notice.register(self.update_button)
+            hint(self.update_button, "可开启启动时检查。只提示版本，下载与安装须手动确认。")
+        self.manual_button = ttk.Button(
+            actions, text="使用说明", style="Header.TButton", width=0, command=app.show_manual
+        )
+        self.manual_button.pack(side="right", padx=(0, 7))
+        hint(self.manual_button, "离线查阅操作、参数、统计与 AI 接入方法（F1）。")
         self.feedback_button = ttk.Button(
-            head, text="反馈", style="Header.TButton", width=0, command=lambda: open_link(app, updates.FEEDBACK)
+            actions,
+            text="反馈",
+            style="Header.TButton",
+            width=0,
+            command=lambda: open_link(app, updates.FEEDBACK),
         )
         self.feedback_button.pack(side="right", padx=(0, 7))
         hint(self.feedback_button, "到 GitHub 报告问题或提建议。内容公开，请先移除原图、样本名和本机路径。")
+
+        def layout_header(event):
+            wrap = event.width < brand.winfo_reqwidth() + actions.winfo_reqwidth() + 48
+            actions.grid_configure(
+                row=1 if wrap else 0,
+                column=0 if wrap else 1,
+                columnspan=2 if wrap else 1,
+                sticky="w" if wrap else "e",
+                pady=(7 if wrap else 0, 0),
+            )
+
+        head.bind("<Configure>", layout_header)
 
         footer = ttk.Frame(self, style="Card.TFrame", padding=(16, 10))
         footer.pack(side="bottom", fill="x")
@@ -156,7 +187,8 @@ class SimplePanel(ttk.Frame):
         hint(self.run_button, self.run_note.get)
         hint(self.retry_button, self.retry_explanation)
         hint(self.review_button, "打开已完成的结果，预览当前筛选条件。")
-        hint(self.share_button, "生成包含复核页面、测量数据和已保存统计的项目 ZIP。")
+        hint(self.share_button, "在项目旁生成 ZIP，包含复核页面、测量数据和已保存统计。分享前请核对接收人。")
+        hint(self.folder_result_button, lambda: f"本版实际保存位置\n{self.finished}" if self.finished else "")
         self.build_body()
         self.settings_card.protect_values()
         self.data_card.protect_values()
@@ -193,6 +225,20 @@ class SimplePanel(ttk.Frame):
         container.bind("<Configure>", layout)
         self.input = ttk.Frame(left, style="Card.TFrame")
         self.input.pack(fill="both", expand=True)
+        self.saved_view = ttk.Frame(left, style="Card.TFrame", padding=(12, 14))
+        self.saved_stage = ttk.Label(self.saved_view, style="Badge.TLabel")
+        self.saved_stage.pack(anchor="w")
+        self.saved_name = ttk.Label(self.saved_view, style="Title.TLabel", wraplength=540)
+        self.saved_name.pack(anchor="w", pady=(14, 4))
+        self.saved_summary = ttk.Label(self.saved_view, style="Line.TLabel")
+        self.saved_summary.pack(anchor="w", pady=(0, 6))
+        self.saved_path = ttk.Label(self.saved_view, style="Hint.TLabel", wraplength=540)
+        self.saved_path.pack(anchor="w")
+        self.saved_options = ttk.Button(
+            self.saved_view, text="在复核页调整参数", style="Action.TButton", command=app.show_advanced
+        )
+        self.saved_options.pack(anchor="w", pady=(18, 10))
+        hint(self.saved_options, "从已保存的项目继续复核。调整筛选与追踪参数后，在复核页确认或更新结果。")
         title = ttk.Frame(self.input, style="Card.TFrame")
         title.pack(fill="x")
         ttk.Label(title, text="输入数据", style="Title.TLabel").pack(side="left")
@@ -213,13 +259,20 @@ class SimplePanel(ttk.Frame):
         self.drop_target.pack(fill="both", expand=True, pady=(12, 10))
         for event in ("<Button-1>", "<Return>", "<space>"):
             self.drop_target.bind(event, lambda _: None if app.busy else app.browse())
-        hint(self.drop_target, "点击或拖入文件。多张单帧图片按文件名中的数字排序，组成一段连续序列。")
+        hint(self.drop_target, "同一目录内的同名序列按帧号连续读取。不同文件夹、序列和通道分别载入。")
         self.drop_target.bind("<Enter>", lambda _: self.drop_target.configure(bg="#DCF1EF"), add="+")
         self.drop_target.bind("<Leave>", lambda _: self.drop_target.configure(bg="#EBF7F6"), add="+")
         actions = ttk.Frame(self.input, style="Card.TFrame")
         actions.pack(fill="x")
-        self.add_button = ttk.Button(actions, text="添加文件", command=app.browse, style="Action.TButton")
+        self.add_button = ttk.Button(actions, text="添加文件", command=app.browse, style="Action.TButton", width=0)
         self.add_button.pack(side="left")
+        self.group_button = ttk.Menubutton(actions, text="分组", width=4)
+        self.group_menu = tk.Menu(self.group_button, tearoff=False)
+        self.group_menu.add_command(label="指定为同一序列…", command=app.browse_sequence)
+        self.group_menu.add_command(label="每张独立分析…", command=lambda: app.browse(series=False))
+        self.group_button.configure(menu=self.group_menu)
+        self.group_button.pack(side="left", padx=(3, 0))
+        hint(self.group_button, "自动分组与预期不符时，移除相应条目，再从这里选择文件。不同目录始终分开。")
         self.folder_button = ttk.Button(actions, text="图片文件夹", width=0, command=app.browse_folder)
         self.folder_button.pack(side="left", padx=5)
         self.remove_button = ttk.Button(actions, text="移除", width=0, command=self.remove_source)
@@ -227,7 +280,7 @@ class SimplePanel(ttk.Frame):
         hint(self.remove_button, "从当前列表移除，原始文件保留。")
         self.empty_hint = ttk.Label(
             self.input,
-            text="多张单帧图片会按文件名顺序组成一个时间序列。",
+            text="同一序列按帧号连续读取，跨文件夹自动分开。",
             style="Hint.TLabel",
             wraplength=330,
         )
@@ -257,11 +310,17 @@ class SimplePanel(ttk.Frame):
         ttk.Label(locator_row, text="定位通道", style="Card.TLabel").pack(side="left")
         self.input_button = ttk.Button(locator_row, text="通道与标定", width=0, command=self.input_options)
         self.input_button.pack(side="right", padx=(6, 0))
+        hint(self.input_button, "核对文件标定，或手动填写每个原图像素对应的微米数。可同时设置通道和 Z 层。")
         self.locator_box = ttk.Combobox(locator_row, state="disabled", width=9)
         self.locator_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
         hint(self.locator_box, "只用于找球和追踪。定量通道仍分别测量。每份数据可单独指定。")
         self.locator_box.bind("<<ComboboxSelected>>", self.set_locator_channel)
         self.source_tree.bind("<<TreeviewSelect>>", self.show_locator_channel)
+        calibration = ttk.Label(
+            self.sources_frame, textvariable=self.source_calibration, style="Line.TLabel", wraplength=315
+        )
+        calibration.pack(anchor="w", pady=(4, 0))
+        hint(calibration, "有标定时，直径用 µm，面积用 µm²。点「通道与标定」可手动填写、恢复自动标定或改用 px。")
         detail = ttk.Label(
             self.sources_frame, textvariable=self.source_detail, style="Hint.TLabel", wraplength=315
         )
@@ -271,7 +330,15 @@ class SimplePanel(ttk.Frame):
         self.preview = ttk.Frame(left, style="Card.TFrame")
         self.build_preview()
 
-        ttk.Label(settings, text="分析设置", style="Title.TLabel").pack(anchor="w", pady=(0, 12))
+        section = ttk.Frame(settings, style="Card.TFrame")
+        section.pack(fill="x", pady=(0, 12))
+        self.analysis_title = ttk.Label(section, text="开始前", style="Title.TLabel")
+        self.analysis_title.pack(side="left")
+        self.advanced_button = ttk.Button(
+            section, text="更多设置…", style="Action.TButton", width=0, command=app.show_advanced
+        )
+        self.advanced_button.pack(side="right")
+        hint(self.advanced_button, "在本项目编辑检测方法、测量边界等。保存后沿用同一套设置与复核。")
         from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES
 
         row = ttk.Frame(settings, style="Card.TFrame")
@@ -301,20 +368,14 @@ class SimplePanel(ttk.Frame):
             "沿定位通道的膜带或梯度分割。均衡和尽可能多会补找弱边缘、核对短缺口。高质量只保留通过严格初检的轮廓。",
         )
         self.more_button = ttk.Button(
-            settings, text="筛选与追踪  ▸", style="Action.TButton", command=self.toggle_more
+            settings, text="预设复核条件  ▸", style="Action.TButton", command=self.toggle_more
         )
         self.more = ttk.Frame(settings, style="Card.TFrame")
         ttk.Label(self.more, text="统计范围", style="Caption.TLabel").pack(anchor="w", pady=(8, 2))
         self.scope_box = ttk.Combobox(
             self.more,
             state="readonly",
-            values=(
-                "全段逐帧统计",
-                "从指定帧重新追踪",
-                "固定对照帧编号，查看全段",
-                "从指定帧起逐帧统计",
-                "固定对照帧编号，只向后统计",
-            ),
+            values=tuple(self.scope_modes.values()),
         )
         self.scope_box.current(0)
         self.scope_box.pack(fill="x")
@@ -336,7 +397,7 @@ class SimplePanel(ttk.Frame):
         self.strength_box = tk.Scale(
             row,
             from_=0,
-            to=10,
+            to=12,
             resolution=1,
             orient="horizontal",
             showvalue=False,
@@ -352,7 +413,7 @@ class SimplePanel(ttk.Frame):
             sliderlength=19,
         )
         self.strength_box.pack(side="left", fill="x", expand=True)
-        ttk.Label(row, textvariable=self.strength_label, style="Card.TLabel", width=13, anchor="e").pack(
+        ttk.Label(row, textvariable=self.strength_label, style="Card.TLabel", width=16, anchor="e").pack(
             side="right"
         )
         self.strength_value.trace_add("write", self.change_strength)
@@ -361,19 +422,19 @@ class SimplePanel(ttk.Frame):
         row = ttk.Frame(self.more, style="Card.TFrame")
         row.pack(fill="x")
         ttk.Label(row, text="轨迹入选", style="Card.TLabel").pack(side="left")
-        self.admission_modes = ("balanced", "cautious", "flexible", "off")
+        self.admission_modes = ("balanced", "cautious", "flexible", "off", "trajectory")
         self.admission_box = ttk.Combobox(
             row,
             state="readonly",
             width=17,
-            values=("连续 2 帧", "连续 3 帧", "2 次实测，可空 1 帧", "单帧合格即可"),
+            values=("连续 2 帧", "连续 3 帧", "2 次实测，可空 1 帧", "单帧合格即可", "按轨迹保留"),
         )
         self.admission_box.current(self.admission_modes.index(self.stability))
         self.admission_box.pack(side="right")
         self.admission_box.bind("<<ComboboxSelected>>", self.change_admission)
         hint(self.admission_box, "仅筛选已追踪的记录。调高断轨接回力度可改变关联，入选条件独立生效。")
         heading(
-            self.more, "GUV 等效直径", "留空或填 0 表示这一端不限。使用图像的空间标定单位，未标定时使用像素。"
+            self.more, "GUV 检测直径", "按检测直径筛选，曲线展示实测直径。留空或填 0 表示这一端不限。使用图像的空间标定单位，未标定时使用像素。"
         )
         self.range_panel = ttk.Frame(self.more, style="Card.TFrame")
         self.range_panel.pack(fill="x")
@@ -406,22 +467,7 @@ class SimplePanel(ttk.Frame):
                 widget,
                 "先看首视野的 3–10 帧。指定关键帧或对照帧后，优先预览相应位置。取消勾选可直接运行全段。",
             )
-        resources = ttk.Frame(settings, style="Card.TFrame")
-        resources.pack(fill="x", pady=(2, 3))
-        worker_label = ttk.Label(resources, text="并行进程上限", style="Card.TLabel")
-        worker_label.pack(side="left")
-        self.worker_box = ttk.Spinbox(
-            resources, from_=1, to=12, width=5, state="readonly", textvariable=app.params["workers"]
-        )
-        self.worker_box.pack(side="left", padx=(9, 6))
-        ttk.Label(resources, text="1–12", style="Hint.TLabel").pack(side="left")
-        for widget in (worker_label, self.worker_box):
-            hint(
-                widget,
-                "默认上限 10。运行时根据可用内存、原图尺寸、CPU 和任务数量分配进程。进度会显示本次进程池大小。",
-            )
-        from guvstudio.desktop.smart_settings_ui import edit
-
+        self.worker_box = app.desk.worker_box
         ttk.Separator(settings).pack(fill="x", pady=(12, 10))
         self.more_button.pack(fill="x")
         self.summary_label = ttk.Label(
@@ -450,9 +496,6 @@ class SimplePanel(ttk.Frame):
         )
         self.region_button.pack(anchor="w", pady=(5, 1))
         hint(self.region_button, "按原图像素设置膜区内宽、外宽和与内部的间隔。只改膜区时可沿用保存的轨迹。")
-        self.settings_button = ttk.Button(self.more, text="关键帧与检测参数…", command=lambda: edit(self))
-        self.settings_button.pack(anchor="w", pady=(3, 1))
-        hint(self.settings_button, "设置校准关键帧、入组对照帧、找球方法、测量边界和断轨接回阈值。")
         ttk.Label(self.more, textvariable=self.advanced_hint, style="Hint.TLabel", wraplength=260).pack(
             anchor="w"
         )
@@ -462,7 +505,7 @@ class SimplePanel(ttk.Frame):
         out.pack(fill="x", pady=(4, 0))
         self.output_entry = ttk.Entry(out, width=10, textvariable=app.directory)
         self.output_entry.pack(side="left", fill="x", expand=True)
-        hint(self.output_entry, app.directory.get)
+        hint(self.output_entry, lambda: app.directory.get() + "\n新项目会保存到这里。选择共享文件夹前，请核对可访问的成员。")
         self.choose_output = ttk.Button(out, text="选择", width=0, command=app.choose_dir)
         self.choose_output.pack(side="right", padx=(4, 0))
 
@@ -541,8 +584,6 @@ class SimplePanel(ttk.Frame):
         selected = self.source_tree.selection()
         if self.app.busy or not selected:
             return
-        from guvstudio.desktop.smart_settings_ui import edit_source
-
         edit_source(self, selected[0])
 
     def show_elapsed(self, started, busy):
@@ -563,14 +604,18 @@ class SimplePanel(ttk.Frame):
         source = self.app.sources.get(keys[0]) if keys else None
         if source is None:
             self.source_detail.set("")
+            self.source_calibration.set("")
             self.source_help = ""
             self.locator_box.set("自动选择")
             self.locator_box.configure(state="disabled", values=("自动选择",))
             return
         info = self.app.source_info.get(keys[0])
-        if info:
-            self.source_detail.set(info.detail(source))
-            self.source_help = info.tooltip(source)
+        self.source_detail.set(info.detail(source) if info else "")
+        self.source_help = info.tooltip(source) if info else ""
+        original = info.source.pixel_um if info else self.app.metadata(keys[0]).pixel_um
+        self.source_calibration.set(
+            calibration_label(source.pixel_um, original, getattr(info, "calibration_note", ""))
+        )
         labels = self.app.labels_for(keys[0])
         self.locator_box.configure(
             values=("自动选择", *labels.values()), state="disabled" if self.app.busy else "readonly"
@@ -607,11 +652,18 @@ class SimplePanel(ttk.Frame):
                 if physical(signature) == physical(self.source_signature)
                 else None
             )
+            if self.finished or self.trial or self.detached_trial:
+                # New inputs no longer own the previous results. The saved
+                # project on disk remains available via Open project.
+                app.output = app.full_project = None
+                app.has_formal = False
+                app.loaded_name = ""
             self.trial = None
             self.detached_trial = None
             self.finished = None
             self.saved_run = None
             self.saved_trial = None
+            self.synced_trial = None
             if self.reference_frames:
                 starts = set(self.reference_frames.values())
                 self.reference_frame = next(iter(starts)) if len(starts) == 1 else None
@@ -643,7 +695,7 @@ class SimplePanel(ttk.Frame):
                 "拖入图像、视频或图片文件夹" if self.drop_available else "点击选择显微图像、视频或连续图片"
             )
             self.drop_target.configure(pady=25, text=title + "\n\nCZI  ·  TIFF  ·  PNG  ·  MP4  ·  AVI")
-        self.data_card.after_idle(self.data_card._layout)
+        self.data_card.schedule_layout()
         old = set(self.source_tree.get_children())
         for key in app.sources:
             values = app.tree.item(key, "values")
@@ -686,7 +738,7 @@ class SimplePanel(ttk.Frame):
                     ttk.Label(row, text=label, style="Hint.TLabel").pack(side="left")
                     box = ttk.Entry(row, textvariable=var, width=6)
                     box.pack(side="left", padx=(3, 8))
-                    hint(box, "等效直径范围，留空或填 0 表示该端不限。")
+                    hint(box, "检测直径范围，留空或填 0 表示该端不限。")
                 ttk.Label(row, text=unit, style="Card.TLabel").pack(side="left")
         self.sync_controls()
 
@@ -701,7 +753,7 @@ class SimplePanel(ttk.Frame):
         self.preview.pack_forget()
         self.data_card.view.yview_moveto(0)
         self.input.pack(fill="both", expand=True)
-        self.data_card.after_idle(self.data_card._layout)
+        self.data_card.schedule_layout()
         if self.trial:
             self.return_trial.pack(anchor="w")
         else:
@@ -712,7 +764,7 @@ class SimplePanel(ttk.Frame):
         self.input.pack_forget()
         self.preview.pack(fill="both", expand=True)
         self.data_card.view.yview_moveto(0)
-        self.data_card.after_idle(self.data_card._layout)
+        self.data_card.schedule_layout()
         self.queue_draw()
 
     @property
@@ -743,7 +795,7 @@ class SimplePanel(ttk.Frame):
     def show_scope(self):
         self.syncing_scope = True
         try:
-            self.scope_box.current(("all", "forward", "reference", "since", "anchor").index(self.scope_mode))
+            self.scope_box.current(tuple(self.scope_modes).index(self.scope_mode))
             saved = set(self.reference_frames.values())
             self.scope_number.set(
                 str(
@@ -761,7 +813,7 @@ class SimplePanel(ttk.Frame):
     def edit_scope(self, event=None, *_):
         if self.syncing_scope:
             return
-        mode = ("all", "forward", "reference", "since", "anchor")[self.scope_box.current()]
+        mode = tuple(self.scope_modes)[self.scope_box.current()]
         self.scope_mode = mode
         raw = self.scope_number.get().strip()
         if raw != "各视野" or mode == "all":
@@ -779,13 +831,13 @@ class SimplePanel(ttk.Frame):
     def toggle_more(self):
         if self.more.winfo_manager():
             self.more.pack_forget()
-            self.more_button.configure(text="筛选与追踪  ▸")
+            self.more_button.configure(text="预设复核条件  ▸")
             self.summary_label.pack(after=self.more_button, anchor="w", pady=(7, 0))
         else:
             self.more.pack(after=self.more_button, fill="x", pady=(2, 4))
-            self.more_button.configure(text="收起筛选与追踪  ▾")
+            self.more_button.configure(text="收起复核条件  ▾")
             self.summary_label.pack_forget()
-        self.settings_card.after_idle(self.settings_card._layout)
+        self.settings_card.schedule_layout()
 
     def change_admission(self, *_):
         self.stability = self.admission_modes[self.admission_box.current()]
@@ -828,6 +880,7 @@ class SimplePanel(ttk.Frame):
                 stability=self.stability,
                 ranges={unit: self.limits(unit) for unit in self.units},
                 top_n=self.quality_limit(),
+                quality=dict(self.quality),
                 regions=tuple(self.app.region_widths),
             )
         except (OSError, ValueError, RuntimeError) as exc:
@@ -892,9 +945,13 @@ class SimplePanel(ttk.Frame):
         else:
             self.strategy["detection_policy"] = policy
         if not self.manual_clarity:
-            self.clear_only.set(policy != "quantity")
-            self.strictness.set("strict" if policy == "quality" else "standard")
+            from guvstudio.pipeline.smart_overrides import clarity_preset
+
+            clear, level = clarity_preset(policy)
+            self.clear_only.set(clear)
+            self.strictness.set(level)
         self.update_advanced_hint()
+        self.setting_changed()
 
     def change_outline_mode(self, event=None):
         if self.outline_box.current() == 1:
@@ -903,20 +960,56 @@ class SimplePanel(ttk.Frame):
             self.strategy.pop("candidate_mode", None)
         self.update_advanced_hint()
 
+    def sync_saved_view(self):
+        """A reopened project has its own recipe. Never display the new-input defaults."""
+        root = self.detached_trial or self.finished
+        if self.app.sources or not root:
+            if self.saved_view.winfo_manager():
+                self.saved_view.pack_forget()
+                self.data_card.grid_configure(columnspan=1)
+                self.settings_card.grid()
+                self.show_input_card()
+            return
+        summary = getattr(self.app, "loaded_summary", None)
+        stage = "试跑待调整" if self.detached_trial else "全段待复核"
+        if summary and summary.has_report:
+            stage = "已有正式统计"
+        self.summary.set(stage)
+        self.saved_stage.configure(text=stage)
+        self.saved_name.configure(text=getattr(self.app, "loaded_name", "") or Path(root).name)
+        parts = []
+        if summary:
+            if summary.fields:
+                parts.append(f"{summary.fields} 个视野")
+            if summary.frames is not None:
+                parts.append(f"共 {summary.frames} 帧")
+            if summary.observations is not None:
+                parts.append(f"{summary.observations} 条逐球观测")
+        self.saved_summary.configure(text=" · ".join(parts))
+        self.saved_path.configure(text=str(root))
+        self.saved_options.configure(state="disabled" if self.app.busy else "normal")
+        self.settings_card.grid_remove()
+        self.data_card.grid_configure(columnspan=2)
+        self.input.pack_forget()
+        self.preview.pack_forget()
+        self.saved_view.pack(fill="both", expand=True)
+        self.data_card.schedule_layout()
+
     def sync_controls(self, reset_progress=False):
         app = self.app
         busy = app.busy
+        self.sync_saved_view()
+        self.analysis_title.configure(text="试跑参数" if self.trial and not self.finished else "开始前")
         self.show_locator_channel()
         for btn in (
             self.add_button,
             self.folder_button,
+            self.group_button,
             self.clear_box,
             self.top_box,
             self.trial_box,
             self.advanced_button,
             self.more_button,
-            self.settings_button,
-            self.saved_button,
             self.choose_output,
             self.output_entry,
         ):
@@ -942,7 +1035,7 @@ class SimplePanel(ttk.Frame):
         self.scope_entry.configure(state="disabled" if busy else "normal")
         self.profile_box.configure(state="disabled" if busy else "readonly")
         self.region_button.configure(state="disabled" if busy else "normal")
-        self.worker_box.configure(state="disabled" if busy else "readonly")
+        self.app.desk.schedule()
         self.admission_box.configure(state="disabled" if busy else "readonly")
         self.strength_box.configure(state="disabled" if busy else "normal")
         self.strictness.enable(self.clear_only.get() and not busy)
@@ -980,7 +1073,7 @@ class SimplePanel(ttk.Frame):
             title = "更新结果并复核"
             note = "已改动 · " + "、".join(changed)
         elif self.trial and self.finished is None:
-            note = "沿用当前设置全跑，复核后导出统计"
+            note = "全段沿用当前参数 · 详细预览可继续调整"
         if snapshot is None and app.sources:
             note = "请检查统计范围、筛选参数和保存位置"
         if busy:
@@ -1012,7 +1105,8 @@ class SimplePanel(ttk.Frame):
         if self.finished and not busy:
             if not resume or preview:
                 self.review_button.pack(side="left", before=self.note_label, padx=(0, 4))
-            if (Path(self.finished) / "正式统计/index.html").is_file():
+            app.has_formal = (Path(self.finished) / "正式统计/index.html").is_file()
+            if app.has_formal:
                 self.open_button.pack(side="left", before=self.note_label, padx=(0, 4))
             self.folder_result_button.pack(side="left", before=self.note_label, padx=(0, 4))
             self.share_button.pack(side="left", before=self.note_label, padx=(0, 6))
@@ -1024,7 +1118,7 @@ class SimplePanel(ttk.Frame):
             self.cancel_button.configure(state="disabled" if app.cancelling.is_set() else "normal")
         if reset_progress:
             self.progress.configure(value=0)
-        self.settings_card.after_idle(self.settings_card._layout)
+        self.settings_card.schedule_layout()
 
     def primary(self):
         if self.app.busy:
@@ -1032,16 +1126,21 @@ class SimplePanel(ttk.Frame):
         if not self.app.sources and self.detached_trial:
             self.app.open_simple_page(self.detached_trial, review=True)
             return
-        if self.use_trial.get() and self.app.sources and (not self.trial or self.finished):
-            self.start(trial=True)
-        elif self.can_continue_review():
+        self.launch(bool(self.use_trial.get() and self.app.sources and (not self.trial or self.finished)))
+
+    def launch(self, trial):
+        if self.app.busy:
+            return
+        if not trial and self.can_continue_review():
             self.open_review()
         else:
-            self.start(trial=False)
+            self.start(trial=trial)
 
     def start(self, trial):
         app = self.app
         if app.busy or not app.sources:
+            return
+        if not self.check_trial_draft():
             return
         try:
             snapshot = self.run_settings(validate=True)
@@ -1085,7 +1184,6 @@ class SimplePanel(ttk.Frame):
         )
 
     def show_trial(self, path, *, loaded=None, open_browser=True):
-        first = self.trial is None
         try:
             self.trial = loaded or load_project(path)
         except (OSError, ValueError) as exc:
@@ -1103,6 +1201,7 @@ class SimplePanel(ttk.Frame):
             config.get("trialFrames") or self.selected_count(),
         )
         self.saved_trial = (self.trial.root, self.run_settings())
+        self.synced_trial = self.saved_trial[1]
         self.image_key = self.photo_key = None
         self.overlay.clear()
         self.stability_cache = self.ranking_cache = None
@@ -1112,10 +1211,7 @@ class SimplePanel(ttk.Frame):
         self.field_box.current(0)
         self.change_field()
         self.show_preview_card()
-        if first and not self.more.winfo_manager():
-            self.toggle_more()
-            self.settings_card.after_idle(lambda: self.settings_card.reveal(self.range_panel))
-        self.app.status.set("试跑完成 · 右侧可调整筛选条件")
+        self.app.status.set("试跑完成 · 试跑页调整的分析参数会同步到本项目")
         self.sync_controls()
         if open_browser:
             self.open_preview()
@@ -1127,16 +1223,17 @@ class SimplePanel(ttk.Frame):
         else:
             if self.strength_value.get() != level:
                 self.strength_value.set(level)
-            anchor = {0: " · 基础追踪", 1: " · 谨慎", 5: " · 均衡", 10: " · 积极"}.get(level, "")
-            self.strength_label.set(f"{level} / 10{anchor}")
+            anchor = {0: " · 基础追踪", 1: " · 谨慎", 5: " · 均衡", 10: " · 积极", 11: " · 加强", 12: " · 长缺口"}.get(level, "")
+            self.strength_label.set(f"{level} / 12{anchor}")
         link = f"接回可空 {self.relink['max_gap']} 帧" if self.relink["enabled"] else "额外接回已关闭"
-        bracket = (
-            " · 双端原图补测单帧缺口"
-            if level == 10 and self.strategy.get("candidate_mode") != "free_outline"
-            else ""
-        )
+        bracket = ""
+        if self.relink["enabled"] and self.strategy.get("candidate_mode") != "free_outline":
+            gap = min(2, self.relink["max_gap"])
+            bracket = f" · 原图环边补测最多 {gap} 帧"
+            if level in (10, 11, 12):
+                bracket += "，另查单帧缺口"
         self.admission_box.current(self.admission_modes.index(self.stability))
-        self.strength_hint.set(f"{link}{bracket}。调高会放宽同一编号的接回阈值。")
+        self.strength_hint.set(f"{link}{bracket}。11、12 级容许更长缺口，接回后请核对邻球。")
         scope_label = (
             "统计起点"
             if self.scope_mode == "since"
@@ -1157,7 +1254,7 @@ class SimplePanel(ttk.Frame):
         if not self.app.sources:
             return
         from guvstudio.measurement.region_signal import normalize as normalize_regions
-        from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES, normalize
+        from guvstudio.pipeline.smart_overrides import normalize
         from guvstudio.project.registry import _local_record
         from guvstudio.selection.clear_rules import saved as saved_clarity
         from guvstudio.selection.cohort import normalize as normalize_cohort
@@ -1165,16 +1262,21 @@ class SimplePanel(ttk.Frame):
         try:
             data = loaded.study if loaded else saved_settings(path)
             registered = json.loads(_local_record(data["study"]).read_text("utf8"))
+            for src in registered:
+                src.setdefault("brightfield", None)
             current = [dict(asdict(s), channels=None) for s in self.app.sources.values()]
             if json.loads(json.dumps(current)) != registered:
                 return
             config = data["simpleAnalysis"]
             settings = data["smartAnalysis"]
             strategy = normalize(config.get("strategy"))
+            quality = quality_profile(config.get("quality"))
             scope = normalize_cohort(config.get("cohort"))
             relink = normalize_relink(config.get("relink"), legacy="relink" not in config)
             stability = saved_stability(data)
-            profile = tuple(PROFILES).index(config.get("trackingFit", "recommended"))
+            fit = config.get("trackingFit", "recommended")
+            if fit not in PROFILES:
+                return
             widths = normalize_regions(config.get("regionWidths"))
             strictness = saved_clarity(data)
             if trial and (loaded is None or not config.get("trialFrames")):
@@ -1185,29 +1287,14 @@ class SimplePanel(ttk.Frame):
             return
         self.restoring = True
         try:
-            if "workers" in config:
+            if "workers" in config and len(self.app.desk.cards) == 1:
                 self.app.params["workers"].set(str(config["workers"]))
-            self.app.set_regions(widths)
-            self.strategy = strategy
-            self.detection_box.current(
-                tuple(DETECTION_POLICIES).index(strategy.get("detection_policy", "balanced"))
-            )
-            self.relink = relink
-            self.stability = stability
-            self.scope_mode = scope["mode"]
-            self.reference_frames = dict(scope["frames"])
-            self.reference_frame = None
-            self.show_scope()
-            self.update_advanced_hint()
-            self.profile_box.current(profile)
-            self.strictness.set(strictness)
-            self.clear_only.set(clear)
-            self.manual_clarity = True
-            self.limit_enabled.set(config.get("topN") is not None)
-            self.limit_value.set(str(config.get("topN") or 70))
-            for unit, limits in ranges.items():
-                for var, value in zip(self.ranges[unit], limits):
-                    var.set(str(value) if value else "")
+            self.restore_analysis(RunSettings(
+                inputs=self.source_signature, destination=Path(path).parent, strategy=strategy,
+                fit=fit, cohort=scope, relink=relink, clear=clear, strictness=strictness,
+                stability=stability, ranges=ranges, top_n=config.get("topN"), regions=widths,
+                quality=quality,
+            ))
             if trial:
                 self.trial_count.set(str(config["trialFrames"]))
                 self.use_trial.set(True)
@@ -1217,6 +1304,89 @@ class SimplePanel(ttk.Frame):
         finally:
             self.restoring = False
             self.sync_controls()
+
+    def restore_analysis(self, snapshot):
+        """Restore exactly the controls that participate in an analysis recipe."""
+        from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES
+
+        self.app.set_regions(snapshot.regions)
+        self.strategy = dict(snapshot.strategy)
+        policy = self.strategy.get("detection_policy", "balanced")
+        self.detection_box.current(tuple(DETECTION_POLICIES).index(policy))
+        self.relink = dict(snapshot.relink)
+        self.stability = snapshot.stability
+        self.scope_mode = snapshot.cohort["mode"]
+        self.reference_frames = dict(snapshot.cohort["frames"])
+        self.reference_frame = None
+        self.show_scope()
+        self.update_advanced_hint()
+        self.profile_box.current(tuple(PROFILES).index(snapshot.fit))
+        self.strictness.set(snapshot.strictness)
+        self.clear_only.set(snapshot.clear)
+        self.manual_clarity = True
+        self.quality = dict(snapshot.quality)
+        self.limit_enabled.set(snapshot.top_n is not None)
+        self.limit_value.set(str(snapshot.top_n or 70))
+        for unit, limits in snapshot.ranges.items():
+            for var, value in zip(self.ranges[unit], limits):
+                var.set(str(value) if value else "")
+
+    def sync_trial_draft(self, root, value, *, launching=False):
+        """Apply a browser edit on the Tk thread, scoped to this exact trial."""
+        if (self.app.busy or self.finished or not self.saved_trial or not self.trial
+                or self.saved_trial[0] != root or self.trial.root != root or not self.synced_trial):
+            return True
+        web = self.saved_trial[1].with_web_draft(value.get("draft"))
+        if web == self.synced_trial:
+            return True
+        current = self.run_settings()
+        if not current or current.inputs != web.inputs:
+            if launching:
+                raise ValueError("请先核对桌面参数和保存位置，再与试跑页同步。")
+            return False
+        local = replace(current, destination=web.destination)
+        editor = getattr(self.app, "advanced_settings", None)
+        if local != web and (local != self.synced_trial or (editor and editor.winfo_exists())):
+            self.app.status.set("桌面与试跑页均有改动 · 开始前请选择沿用哪一套")
+            if not launching:
+                return False
+            changed = "、".join(web.changed(local)) or "分析设置"
+            decision = messagebox.askyesnocancel(
+                "选择本次分析参数",
+                f"桌面和试跑页都改过参数，差异项为 {changed}。\n\n"
+                "是：使用试跑网页的参数\n否：使用当前桌面参数\n取消：返回检查",
+                parent=self.app.root,
+            )
+            if decision is None:
+                return False
+            if not decision:
+                self.synced_trial = web
+                return True
+        if local != web:
+            self.restoring = True
+            try:
+                self.restore_analysis(web)
+            finally:
+                self.restoring = False
+            self.setting_changed()
+            self.app.status.set("已同步试跑页 · " + "、".join(web.changed(local) or ("分析设置",)))
+        self.synced_trial = web
+        return True
+
+    def check_trial_draft(self):
+        """Also check at launch: the most recent callback could still be in the UI queue."""
+        if self.finished or not self.trial or not self.synced_trial or not self.app.review_server:
+            return True
+        from guvstudio.review.drafts import read_draft
+
+        root = self.trial.root
+        try:
+            return self.sync_trial_draft(root, read_draft(root), launching=True)
+        except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
+            messagebox.showwarning(
+                "未能核对试跑参数", f"{exc}\n请在试跑网页核对后运行全段。", parent=self.app.root
+            )
+            return False
 
     def change_field(self, *_):
         self.frame_index = 0
@@ -1439,11 +1609,12 @@ class SimplePanel(ttk.Frame):
         if top_n is not None:
             from guvstudio.selection.best_tracks import rank
 
-            cache_key = (stable_key, top_n, lo, hi, target_ref)
+            cache_key = (stable_key, top_n, lo, hi, target_ref, tuple(self.quality.items()))
             if self.ranking_cache is None or self.ranking_cache[0] != cache_key:
                 ranking = rank(
                     work_field,
                     top_n=top_n,
+                    quality=self.quality,
                     clear_only=self.clear_only.get(),
                     clear_strictness=strictness,
                     size_range=(lo, hi),
@@ -1610,11 +1781,15 @@ class SimplePanel(ttk.Frame):
 
     def open_preview(self):
         if self.trial:
+            if not self.check_trial_draft():
+                return
             field = self.trial.fields[self.field_box.current()]
             try:
                 params = self.review_params(
                     self.trial, field, field["frames"][self.frame_index]["sourceFrame"]
                 )
+                if self.synced_trial and self.run_settings() == self.synced_trial:
+                    params = {k: v for k, v in params.items() if k in ("field", "frame", "workers", "trialFrames")}
             except ValueError as exc:
                 messagebox.showwarning("请检查分析设置", str(exc), parent=self.app.root)
                 return

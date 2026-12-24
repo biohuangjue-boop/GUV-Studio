@@ -315,6 +315,13 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     if(show)refresh();
   }
   byId("flow-tune").onclick=()=>open(host.hidden);
+  const close=byId("expert-close");
+  if(close){
+    close.onclick=()=>{open(false);byId("flow-tune").focus({preventScroll:true});};
+    document.addEventListener("keydown",e=>{
+      if(e.key==="Escape"&&!host.hidden&&!document.querySelector("dialog[open]")&&!e.defaultPrevented)close.click();
+    });
+  }
   for(const input of byId("strategyPanel").querySelectorAll("input,select")){
     input.addEventListener(input.tagName==="SELECT"?"change":"input",edit);
   }
@@ -323,7 +330,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
   byId("expert-preflight").hidden=!flow.online;
   const runtime=new URLSearchParams(location.search);
   byId("expert-frames").value=GUVWorkspace.parameter(runtime,"trialFrames",study.simpleAnalysis.trialFrames,3,10,3);
-  byId("expert-workers").value=GUVWorkspace.parameter(runtime,"workers",study.simpleAnalysis.workers,1,12,10);
+  byId("expert-workers").value=GUVWorkspace.parameter(runtime,"workers",study.simpleAnalysis.workers,1,32,10);
   byId("expert-frames").oninput=byId("expert-workers").oninput=()=>byId("expert-result").hidden=true;
   let lastSettings;
   function sync(s,unfinished,force=false){

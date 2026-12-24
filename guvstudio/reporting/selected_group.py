@@ -4,6 +4,10 @@ import csv
 import json
 import math
 from dataclasses import dataclass
+from html import escape
+
+from guvstudio.measurement import region_signal
+from guvstudio.reporting import fluorescence as fluor
 
 
 @dataclass
@@ -29,21 +33,21 @@ class Moments:
 
 
 def write_group(stage, check, fields):
-    from guvstudio.measurement.region_signal import DELTA, WIDTH_HEADERS, saved_widths
     from guvstudio.reporting.statistics import FILES
 
     # One size observation per ball, independently of how many channels were measured.
-    metrics = [("raw", "原始均值", "原始荧光"), ("net", "扣背景均值", "扣背景荧光")]
+    # The last item is the old CSV header, retained for reading prior exports.
+    metrics = [("raw", fluor.CORE_RAW, "原始均值"), ("net", fluor.CORE_NET, "扣背景均值")]
     regions = any(f.get("regionFluorescence") for f in fields)
     if regions:
-        for prefix, zone in [("mem", "膜区"), ("inner", "内部")]:
+        for offset, prefix, zone in ((0, "mem", "膜区"), (5, "inner", "内部"), (10, "whole", None)):
             metrics.extend(
                 [
-                    (prefix + "Raw", zone + "原始均值", zone + "原始荧光"),
-                    (prefix + "Net", zone + "扣背景均值", zone + "扣背景荧光"),
+                    (prefix + "Raw", region_signal.HEADERS[offset], zone and zone + "原始均值"),
+                    (prefix + "Net", region_signal.HEADERS[offset + 1], zone and zone + "扣背景均值"),
                 ]
             )
-        metrics.append(("delta", DELTA, DELTA))
+        metrics.append(("delta", region_signal.DELTA, "膜区减内部"))
     counts, sizes, signals = {}, {}, {}
     for field in fields:
         for frame in field["frames"]:
@@ -64,10 +68,13 @@ def write_group(stage, check, fields):
                     diameter.add(row["实测等效直径"])
                     area.add(row["实测截面积"])
                 else:
-                    for moment, (_, column, _) in zip(
+                    for moment, (_, column, legacy) in zip(
                         signals[key, int(row["通道编号"])], metrics, strict=True
                     ):
-                        moment.add(row[column])
+                        if column in row:
+                            moment.add(row[column])
+                        elif legacy:
+                            moment.add(row[legacy])
 
     headers = [
         "视野编号",
@@ -81,17 +88,17 @@ def write_group(stage, check, fields):
         "面积单位",
         "强度单位",
     ]
-    for name in ("等效直径", "截面积", *(metric[2] for metric in metrics)):
+    for name in ("等效直径", "截面积", *(metric[1] for metric in metrics)):
         headers.extend([name + "有效数", name + "均值", name + "样本标准差"])
     if regions:
-        headers.extend(WIDTH_HEADERS)
+        headers.extend(region_signal.WIDTH_HEADERS)
     series = []
     with (stage / "入选组逐帧汇总.csv").open("x", encoding="utf-8-sig", newline="") as output:
         writer = csv.writer(output)
         writer.writerow(headers)
         for field in fields:
             unit = field["spatialUnit"]
-            widths = saved_widths(field) if regions else []
+            widths = region_signal.saved_widths(field) if regions else []
             data = dict(
                 key=field["key"],
                 label=field["label"],
@@ -100,6 +107,7 @@ def write_group(stage, check, fields):
                 channels=[dict(name=c["name"], id=c["id"] + 1) for c in field["channels"]],
                 widths=widths,
                 regions=bool(field.get("regionFluorescence")),
+                whole=(field.get("regionFluorescence") or {}).get("version", 0) >= 3,
                 primary=field["primary"] + 1,
                 frames=[],
             )
@@ -142,7 +150,9 @@ def write_group(stage, check, fields):
     payload = json.dumps(series, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace(
         "<", r"\u003c"
     )
-    (stage / "入选组趋势.html").write_text(PAGE.replace("__DATA__", payload), encoding="utf8")
+    options = "".join(f'<option value="{key}">{escape(name)}</option>' for key, name, _ in metrics)
+    page = PAGE.replace("__METRICS__", options).replace("__DATA__", payload)
+    (stage / "入选组趋势.html").write_text(page, encoding="utf8")
 
 
 PAGE = r"""<!doctype html>
@@ -163,10 +173,11 @@ small{font-size:12px}#frame{min-width:105px;font-weight:bold}.caption{gap:4px}
 <header><h1>入选组趋势</h1><nav><a href="../单球原图与轨迹.html" id="review">返回复核</a>
 <a href="index.html">正式统计</a><a href="入选组逐帧汇总.csv" download>下载入选组逐帧汇总 CSV</a></nav></header>
 <div class="tools"><select id="field" aria-label="视野"></select><select id="channel" aria-label="荧光通道"></select>
-<select id="metric" aria-label="荧光读数"><option value="raw">固定核心 · 原始</option><option value="net">固定核心 · 扣背景</option><option value="memRaw">膜区 · 原始</option><option value="memNet">膜区 · 扣背景</option><option value="innerRaw">内部 · 原始</option><option value="innerNet">内部 · 扣背景</option><option value="delta">膜区 − 内部 · 配对差值</option></select><small id="widths"></small></div>
+<select id="metric" aria-label="荧光读数" aria-describedby="reading-help">__METRICS__</select><small id="widths"></small></div>
+<p id="reading-help" aria-live="polite"></p>
 <div class="axis"><span id="frame"></span><input id="rail" type="range" min="0" value="0" aria-label="查看各帧"><span id="time"></span></div>
 <section id="charts"></section>
-<p>每个点代表该视野在对应原始帧的入选组。每颗球权重相同，尺寸和各通道荧光分别按有效读数计算。缺测留空，饱和荧光不参与均值。样本标准差至少需要两颗球。膜区和内部按各自有效的球数计算。配对差值只使用两区都有有效读数的球，先对同球同帧同通道的原始均值相减，再按球取平均。两区共用同一背景。</p>
+<p>均值按球计算。每颗有有效读数的入选球权重相同，区域越大也不会占更多权重。各区单独计数，缺测或饱和的读数留空。至少有两颗有效球时才计算样本标准差。</p>
 <p>汇总表每个视野、每帧、每通道一行。同一帧的入选数和尺寸在各通道重复列出，按帧统计时只取一次。</p>
 </main><script>
 "use strict";
@@ -236,16 +247,27 @@ function draw(){
   el("time").textContent=Number.isFinite(fr.time)?fr.time.toFixed(2)+" min":"";
   const metric=el("metric").value;
   const q=new URLSearchParams({field:field.key,frame:fr.t,channel:el("channel").value,
-    zone:metric==="delta"?"both":metric.startsWith("mem")?"mem":metric.startsWith("inner")?"inner":"core",
+    zone:metric==="delta"?"both":metric.startsWith("mem")?"mem":metric.startsWith("inner")?"inner":metric.startsWith("whole")?"whole":"core",
     reading:/net$/i.test(metric)||metric==="delta"&&params.get("reading")==="net"?"net":"mean"});
   if(params.get("field")===field.key&&params.has("guv"))q.set("guv",params.get("guv"));
   el("review").href="../单球原图与轨迹.html?"+q;
   for(const p of plots)render(p,i);
 }
 function loadSeries(){
-  const delta=el("metric").value==="delta",light=plots.find(p=>p.key==="light");
-  light.heading.textContent=delta?"膜区 − 内部":"平均荧光强度";
-  el("widths").textContent=field.regions && el("metric").selectedIndex>=2?"内 "+field.widths[0]+" · 外 "+field.widths[1]+" · 间隔 "+field.widths[2]+" px":"";
+  const select=el("metric"),metric=select.value,light=plots.find(p=>p.key==="light");
+  const [inside,outside,gap]=field.widths;
+  const description=metric==="delta"?"对同一颗球，先用膜区原始平均荧光减去内部原始平均荧光，再对两区都有效的球取平均。":
+    metric.startsWith("whole")?"取每颗球的实测闭合轮廓上及以内的全部像素，包含膜内侧、间隔和与邻球重叠的部分。":
+    metric.startsWith("mem")?"沿实测轮廓向内取 "+inside+" 像素、向外取 "+outside+" 像素，合为一个膜区。剔除与邻球及其膜区重叠的像素。":
+    metric.startsWith("inner")?"从轮廓向内，跳过 "+inside+" 像素膜带和 "+gap+" 像素间隔。剔除与邻球及其膜区重叠的像素。":
+    "取随球心移动的中心圆，半径由首次观测确定。这里只看中心区域，读数可能低于膜区和内部。";
+  const how=metric==="delta"?"":/net$/i.test(metric)?
+    "各球先取区域内像素均值，再减去同帧同通道外部背景的第 20 百分位数（P20）。":
+    "各球的原始值等于取样区内像素强度之和除以取样像素数。";
+  el("reading-help").textContent=select.title=description+how;
+  light.heading.textContent=select.selectedOptions[0].textContent+" · 入选组均值";
+  light.canvas.setAttribute("aria-label",light.heading.textContent+"，点击跳帧");
+  el("widths").textContent=field.regions && metric==="delta"?"内 "+inside+" · 外 "+outside+" · 间隔 "+gap+" px":"";
   const units={count:"颗",light:field.signal,diameter:field.unit,area:field.unit+"²"};
   for(const p of plots){
     p.unit=units[p.key];
@@ -269,8 +291,10 @@ function loadSeries(){
 }
 function loadField(){
   field=data[el("field").selectedIndex];frames=field.frames;
-  for (const option of Array.from(el("metric").options).slice(2)) option.disabled=option.hidden=!field.regions;
-  if(!field.regions && el("metric").selectedIndex>1) el("metric").value="raw";
+  for(const option of Array.from(el("metric").options).slice(2)){
+    option.disabled=option.hidden=!field.regions||option.value.startsWith("whole")&&!field.whole;
+  }
+  if(el("metric").selectedOptions[0]?.disabled||!el("metric").value)el("metric").value="raw";
   el("channel").replaceChildren(...field.channels.map(c=>new Option(c.name,c.id,false,c.id===field.primary)));
   el("rail").max=frames.length-1;el("rail").value=0;
   loadSeries();

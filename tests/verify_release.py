@@ -73,9 +73,13 @@ def verify_agent(installed, portable, work, microscopy, formal):
         return value
 
     args = ["--projects", formal.parent, "--only-project", formal.name]
+    guide = run(installed, [*args, "guide"])
     tools = run(installed, [*args, "tools"])
+    check(guide["restricted_projects"] and not guide["allow_run"], "Unexpected Agent manual scope")
+    check(guide["available_tools"] == [t["name"] for t in tools["tools"]], "Tool guidance mismatch")
+    check(guide["instructions"] == tools["instructions"], "Inconsistent guide")
     check(
-        tools["app_version"] == release_version() and len(tools["tools"]) == 6 and not tools["allow_run"],
+        tools["app_version"] == release_version() and len(tools["tools"]) == 8 and not tools["allow_run"],
         "Agent scope",
     )
     check(all(t["annotations"]["readOnlyHint"] for t in tools["tools"]), "Unexpected compute access")
@@ -101,6 +105,7 @@ def verify_agent(installed, portable, work, microscopy, formal):
     reply = [json.loads(line) for line in process.stdout.splitlines()]
     check(process.returncode == 0 and [i["id"] for i in reply] == [1, 2, 3, 4], "MCP stdio")
     check(reply[1]["result"]["tools"] == tools["tools"], "CLI and MCP disagree")
+    check(guide["instructions"] == reply[0]["result"]["instructions"], "CLI and MCP guidance differ")
     projects = reply[2]["result"]["structuredContent"]["result"]
     check(
         projects["total"] == 1 and projects["items"][0]["project"] == formal.name,
@@ -110,6 +115,26 @@ def verify_agent(installed, portable, work, microscopy, formal):
     check(
         result["confirmed"] and result["total"] == 5 and result["items"][0]["selected_count"] is not None,
         "MCP counters",
+    )
+
+    # Follow the shipped read-only examples with actual IDs. Do not infer IDs from fixture names.
+    variables = {}
+    for example in guide["examples"]:
+        name = example["tool"]
+        params = {k: variables.get(v, v) for k, v in example["arguments"].items()}
+        result = run(installed, [*args, "call", name, "--stdin"], params)["result"]
+        if name == "guv_projects":
+            variables["<project>"] = result["items"][0]["project"]
+        elif name == "guv_project":
+            variables["<field>"] = result["field_page"]["items"][0]["field"]
+        elif name == "guv_tracks":
+            variables["<track>"] = result["items"][0]["track"]
+        elif name == "guv_track":
+            check(result["total"] == 5, "Guide missed track frames")
+            measurements = [x["measurement"] for x in result["items"] if x["observed"]]
+            check(measurements and len(measurements[0]["signals"]) == 2, "Missing signals")
+    print(
+        "Read-only manual examples resolved project, field, track and two-channel measurements.", flush=True
     )
 
     destination = work / "agent-results"
@@ -202,10 +227,20 @@ def verify_interrupted_install(setup, install, work):
     print("Running Agent guard and locked-marker rollback passed.", flush=True)
 
 
+def verify_guides(bundle, resources):
+    for name in ("使用说明.html", "给AI的说明.md"):
+        original = Path(__file__).resolve().parents[1] / "viewer" / name
+        check(digest(original) == digest(resources / "viewer" / name), "Stale in-app guide")
+        if bundle is not None:
+            check(digest(original) == digest(bundle / name), "Stale top-level guide")
+    print("Verified bundled offline manual and AI instructions.", flush=True)
+
+
 def verify(release, work, previous=None):
     if sys.platform == "darwin" and release.suffix == ".app":
         if previous:
             raise ValueError("--previous applies only to Windows installers")
+        verify_guides(None, release / "Contents" / "Resources")
         executables = release / "Contents" / "MacOS"
         desktop, agent = executables / "GUV Studio", executables / "GUV Agent"
         audit = verify_analysis(work, desktop, desktop, agent, agent)
@@ -234,6 +269,7 @@ def verify(release, work, previous=None):
             "Invalid portable archive",
         )
         archive.extractall(portable)
+    verify_guides(portable, portable / "_internal")
     check_distribution(portable)
     verify_installer(new, portable)
     # Verify both a new installation or upgrade and a rejection of unrelated directories.
@@ -296,6 +332,7 @@ def verify(release, work, previous=None):
     finally:
         marker.write_bytes(saved_marker)
     check(keep.read_bytes() == b"outside-the-application", "User files changed")
+    verify_guides(install / "app", install / "app/_internal")
     verify_interrupted_install(new, install, work)
     copies = members(install / "app")
     expected = members(portable)
@@ -386,6 +423,12 @@ def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
     audit = validate(formal)
     check(audit["totals"]["selected"] > 0 and not (full / "正式统计").exists(), "Unexpected confirmation")
     check((formal / "review_data.js").is_file(), "Missing review script")
+    for folder in (trial, full, formal):
+        for name in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+            original = Path(__file__).resolve().parents[1] / "viewer" / name
+            check(digest(original) == digest(folder / name), "Missing offline project help")
+    check("../数据简表.html" in (formal / "正式统计/index.html").read_text("utf8"), "Missing metrics link")
+    check("custom-export" in (full / "单球原图与轨迹.html").read_text("utf8"), "Missing custom export")
     verify_agent(agent, portable_agent, work, microscopy, formal)
     return audit
 

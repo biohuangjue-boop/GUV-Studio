@@ -101,7 +101,7 @@ def read_measurements(root, metadata, totals):
                     signal[:7] == row[:7] and int(signal[7]) == ch["id"] and signal[8] == ch["name"],
                     where + " · 多通道荧光编号、通道或帧不符",
                 )
-                for first, length, values in ((9, 8, obs[13][channel]), (18, 10, obs[25][channel])):
+                for first, length, values in ((9, 8, obs[13][channel]), (18, len(mh) - 18, obs[25][channel])):
                     check(len(values) == length, where + " · 荧光实测字段缺失")
                     for j, value in enumerate(values, first):
                         if not matches(signal[j], value):
@@ -118,7 +118,8 @@ def read_measurements(root, metadata, totals):
         file_in(root, "data/study.js").open(encoding="utf-8-sig") as source,
     ):
         detail, multi = csv.reader(d), csv.reader(m)
-        dh, mh = next_row(detail, 44, "逐帧实测表"), next_row(multi, 28, "多通道表")
+        dh, mh = next_row(detail, 44, "逐帧实测表"), next(multi)
+        check(len(mh) in (28, 33), "多通道表分区数量不符")
         check(dh[6] == mh[6] == "GUV 编号" and mh[7] == "通道编号", "实测表列名不符")
         data = StudyReader(source).read(frame)
         check(next(detail, None) is None and next(multi, None) is None, "实测表存在多余记录")

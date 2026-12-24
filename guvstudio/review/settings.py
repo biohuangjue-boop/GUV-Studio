@@ -9,7 +9,7 @@ LIVE_FILTERS = {"cohort", "clearOnly", "clearStrictness", "stability", "topN", "
 
 
 def review_filters(raw):
-    if not isinstance(raw, dict) or set(raw) - {"relink"} != LIVE_FILTERS:
+    if not isinstance(raw, dict) or set(raw) - {"relink", "quality"} != LIVE_FILTERS:
         raise ValueError("即时筛选参数不完整或包含需要重测的参数。")
     checked = validate_update(dict(raw, action="full", trialFrames=None, trackingFit="recommended"))
     return {k: checked[k] for k in raw}
@@ -20,10 +20,12 @@ def validate_update(raw):
     if (
         isinstance(raw, dict)
         and raw.get("action") == "confirm"
-        and not set(raw) - {"action", "eventDetection", "selection"} - lists
+        and not set(raw) - {"action", "eventDetection", "selection", "shapeMode"} - lists
     ):
         if "selection" in raw:
             review_filters(raw["selection"])
+        if "shapeMode" in raw and raw["shapeMode"] not in ("off", "basic", "cluster"):
+            raise ValueError("形状统计请选择关闭、基础或形态分类。")
         if "eventDetection" in raw:
             from guvstudio.reporting.size_events import settings
 
@@ -43,6 +45,7 @@ def validate_update(raw):
             "strategy",
             "relink",
             "topN",
+            "quality",
             "clearStrictness",
             "stability",
             "searchMissing",
@@ -102,6 +105,12 @@ def validate_update(raw):
         from guvstudio.selection.clear_rules import validate
 
         value["clearStrictness"] = validate(raw["clearStrictness"])
+    if "quality" in raw:
+        from guvstudio.selection.quality import normalize as normalize_quality
+
+        if not isinstance(raw["quality"], dict):
+            raise ValueError("质量优选参数无效")
+        value["quality"] = normalize_quality(raw["quality"])
     if "topN" in raw:
         from guvstudio.selection.best_tracks import validate_limit
 

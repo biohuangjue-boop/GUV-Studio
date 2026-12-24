@@ -287,7 +287,7 @@ class LivePreflightDialog:
         ttk.Label(pane, textvariable=self.detail, wraplength=675, justify="left").grid(
             row=5, column=0, sticky="w", pady=(4, 0)
         )
-        self.detail.set("滚轮缩放，拖动平移，点击球查看面积、直径和主通道原始均值。")
+        self.detail.set("滚轮缩放，拖动平移，点击球查看面积、直径和主通道固定核心平均荧光（原始）。")
 
     def _choice(self, key):
         value = self.vars[key].get()
@@ -684,7 +684,7 @@ class LivePreflightDialog:
 
             unit = result["unit"]
             self.detail.set(
-                f"{obj['id']}　面积 {fmt('area')} {unit}²　直径 {fmt('diameter')} {unit}　{label} 原始均值 {fmt('intensity')} {result['signal_unit']}"
+                f"{obj['id']}　面积 {fmt('area')} {unit}²　直径 {fmt('diameter')} {unit}　{label} 固定核心平均荧光（原始） {fmt('intensity')} {result['signal_unit']}"
             )
         elif self.picked:
             self.detail.set(f"{self.picked} 在原始第 {self.current_number} 帧未定位。")

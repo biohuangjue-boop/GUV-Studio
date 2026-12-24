@@ -14,6 +14,10 @@ from statistics import median
 
 import numpy as np
 
+from guvstudio.measurement import region_signal
+from guvstudio.measurement.validity import core_valid
+from guvstudio.reporting import fluorescence as fluor
+from guvstudio.reporting.plot_lock import serialize_plots
 from guvstudio.selection.clear_rules import evaluate
 from guvstudio.selection.clear_rules import saved as saved_clarity
 from guvstudio.selection.postselection import SelectionSpec, load_project
@@ -63,10 +67,10 @@ OBS_HEADER = COMMON + [
     "清晰且身份明确",
     "稳定单球",
     "排除或待核原因",
-    "ROI口径",
-    "ROI半径",
+    "核心取样口径",
+    "固定核心半径",
     "主通道",
-    "可定量主通道原始均值",
+    "主通道" + fluor.CORE_RAW,
     "强度单位",
 ]
 HEADERS = {
@@ -121,17 +125,13 @@ HEADERS = {
         "稳定单球",
         "通道编号",
         "通道名",
-        "原始均值",
-        "中位数",
-        "背景P20",
-        "扣背景均值",
-        "达到编码上限(%)",
-        "ROI像素数",
-        "定量状态",
+        *fluor.CORE_HEADERS,
+        *fluor.CORE_STATUS,
         "强度单位",
-        "ROI口径",
-        "ROI半径",
+        "核心取样口径",
+        "固定核心半径",
         "尺寸单位",
+        *region_signal.HEADERS,
     ],
     "distributions": COMMON
     + [
@@ -437,17 +437,14 @@ def _signal(o, channel):
     if not isinstance(a, list) or len(a) < 8:
         return [None] * 6 + ["未保存该观测的通道定量"]
     raw, med, bg, net, _, saturation, pixels, status = a[:8]
-    good = (
-        status == "实测"
-        and _num(raw) is not None
-        and _num(pixels, True) is not None
-        and _num(saturation) == 0
-        and o.roi_radius is not None
-    )
+    good = core_valid(a, o.roi_radius)
     if not good and status == "实测":
         status = "饱和或缺少可验证的ROI及量化信息"
     return [
-        *([_num(raw), _num(med), _num(bg), _num(net)] if good else [None] * 4),
+        _num(raw) if good else None,
+        _num(med) if good else None,
+        _num(bg),  # Shared exterior background remains valid when only the core is unavailable.
+        _num(net) if good else None,
         _num(saturation),
         _num(pixels),
         status,
@@ -543,7 +540,7 @@ def _write_field(field, variants, s, spec, writers, check, advance):
         held = set()
         sizes[t] = {"clear": [], "stable": []}
         minute = metadata[t].get("minute")
-        for o in objs:
+        for index, o in enumerate(objs):
             if reference is not None and o.id not in reference:
                 reasons["not_reference"] += 1
                 continue
@@ -641,6 +638,11 @@ def _write_field(field, variants, s, spec, writers, check, advance):
                         roi,
                         o.roi_radius,
                         unit,
+                        # Old variants have a different outline, never attach the parent's measurements.
+                        *region_signal.from_observation(
+                            metadata[t]["objects"][index] if o.roi_mode == "first_observation_core" else (),
+                            c["id"],
+                        ),
                     ]
                 )
         for code, n in sorted(reasons.items()):
@@ -708,6 +710,7 @@ def _write_field(field, variants, s, spec, writers, check, advance):
     ), counts
 
 
+@serialize_plots
 def _figures(stage, reports, plotted, check, *, selection_label=None):
     from matplotlib import rc_context
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -838,7 +841,7 @@ def _index(stage, reports, figures):
  font:16px/1.6 system-ui,sans-serif;color:#17342f}main{max-width:1120px;margin:auto;padding:24px}section{padding:18px;
  background:white;border:1px solid #d9e2df;border-radius:7px;margin:14px 0;overflow:auto}h1,h2{line-height:1.25}
  h2{font-size:21px}td,th{border-bottom:1px solid #dde5e2;text-align:left;padding:.35em .65em}table{border-collapse:collapse}
- a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><h1>已确认单球统计</h1>
+ a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><a href="../使用说明.html#files" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><h1>已确认单球统计</h1>
  <section><table><thead><tr><th>视野</th><th>来源</th><th>确认方案</th><th>入组</th><th>检测直径</th><th>帧数</th>
  <th>清晰确定球帧数</th><th>稳定球帧数</th><th>稳定编号数</th></tr></thead><tbody>"""
         + "".join(summary)
@@ -851,7 +854,7 @@ def _index(stage, reports, figures):
  支持帧允许尺寸变化。单帧可统计清晰单球，稳定性标为不可判定。球帧数逐帧累计，同一颗可贡献多次。</p>
  <p>对照模式只跟随对照帧入组编号，后续大小变化仍保留，对照编号本帧缺测另列。每个视野使用所选方案实际编号。
  尺寸分布使用实测轮廓；缺少实际尺寸的观测可计数，尺寸统计留空。分布表另给各稳定编号等权的中位数分布。
- 通道表逐行注明ROI口径，饱和、缺帧和其他无法准确定量的读数留空。</p></section></main></html>""",
+ 通道表逐行注明核心取样口径。母项目采用固定核心，其他方案按当帧轮廓取核心。旧方案没有对应分区实测值时留空。原始平均荧光取区域内像素均值，扣背景值再减去同帧同通道的外部背景 P20。</p></section></main></html>""",
         encoding="utf8",
     )
 
@@ -883,13 +886,18 @@ def finalize(
 
     with staged_directory(final, check) as stage:
         reports, graphs = [], []
+        # Variant packages may mix fixed circles with per-observation core apertures.
+        baseline_only = all(s["variantKey"] == "baseline" for _, _, s, _ in chosen)
         with ExitStack() as stack:
             writers = {}
             for key, file in FILES.items():
                 writer = csv.writer(
                     stack.enter_context((stage / file).open("x", encoding="utf-8-sig", newline=""))
                 )
-                writer.writerow(HEADERS[key])
+                labels = HEADERS[key]
+                if not baseline_only:
+                    labels = [h.replace("固定核心", "核心") for h in labels]
+                writer.writerow(labels)
                 writers[key] = writer
             for f, variants, s, spec in chosen:
 

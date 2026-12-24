@@ -165,8 +165,9 @@
       (cached?"":"此历史项目没有缓存精修前检测直径。");
     render();
   }
-  function validReference(v) {
-    return v?.[7]==="实测" && finite(v[0]) && v[0]>0 && v[6]>0 && v[5]===0;
+  function validReference(o,c) {
+    const v=o?.[13]?.[String(c)];
+    return window.GUVSignalColumns.coreValid(v,o?.[3]) && v[0]>0;
   }
   function baseline(row,c,p,t) {
     const validNow=row.status==="selected";
@@ -178,27 +179,30 @@
     } else {
       let channels=p.valid.get(row.id);
       if (!channels) {channels=new Map();p.valid.set(row.id,channels);}
-      if (!channels.has(c) && validReference(row.o?.[13]?.[String(c)])) channels.set(c,{a:row.o,at:frames[t].sourceFrame});
+      if (!channels.has(c) && validReference(row.o,c)) channels.set(c,{a:row.o,at:frames[t].sourceFrame});
       ({a,at}=channels.get(c)||{});
     }
     const v=a?.[13]?.[String(c)];
-    const f0=field.relative!==false && validReference(v)?v[0]:null;
+    const f0=field.relative!==false && validReference(a,c)?v[0]:null;
     return {a,at:p.s.clear && f0===null?null:at,f0};
   }
   function relative(row,c,p,b) {
     const v=row.o?.[13]?.[String(c)];
-    if (!v || field.relative===false) return null;
+    if (!window.GUVSignalColumns.coreValid(v,row.o?.[3]) || field.relative===false) return null;
     if (!p.s.fixed && !p.s.clear) return v[4]??null;
-    if (b.f0===null || v[7]!=="实测" || !finite(v[0]) || v[5]!==0 ||
-        !finite(b.a[3]) || !finite(row.o[3]) || Math.abs(b.a[3]-row.o[3])>1e-4) return null;
+    if (b.f0===null || Math.abs(b.a[3]-row.o[3])>1e-4) return null;
     const ratio=v[0]/b.f0;
     return p.s.clear?Math.floor(ratio*1e6+.5)/1e6:Number(ratio.toFixed(6));
   }
   function download(kind) {
-    const s=settings(),p=prepare(s);
+    const s=settings(),p=prepare(s),cols=window.GUVSignalColumns;
+    const hasRegions=!!field.regionFluorescence;
     const common=["母项目","视野编号","原始帧","筛选方式","原始对照帧","筛选直径口径","下限","上限","尺寸单位","包含身份待定"];
-    const h=kind==="shape"?["GUV编号","判定依据原始帧","严格统计状态","形态原因代码","形态原因","当帧筛选口径直径"]:kind==="summary"?["原全场实测数","选中样本数","当帧选中有定位数","当帧选中缺测数","主通道有原始均值数"]:
-      ["GUV编号","选择状态","身份状态","X(px)","Y(px)","检测直径","实测轮廓等效直径","实测轮廓面积","荧光通道","原始均值","背景","扣背景均值","F/F₀","F₀","F₀原始帧","ROI半径","ROI像素数","强度单位","荧光状态"];
+    const h=kind==="shape"?["GUV编号","判定依据原始帧","严格统计状态","形态原因代码","形态原因","当帧筛选口径直径"]:kind==="summary"?["原全场实测数","选中样本数","当帧选中有定位数","当帧选中缺测数","主通道固定核心有效数"]:
+      ["GUV编号","选择状态","身份状态","X(px)","Y(px)","检测直径","实测轮廓等效直径","实测轮廓面积","通道编号","通道名",
+        cols.name("core","mean"),"背景P20",cols.name("core","net"),"固定核心F/F₀","固定核心F₀","固定核心F₀原始帧",
+        "固定核心半径","固定核心像素数","强度单位","固定核心定量状态"];
+    if (hasRegions && kind==="values") h.push(...cols.regionHeaders,cols.delta,...cols.widthHeaders);
     if (s.clear && kind==="summary") h.push("大小入围数","严格合格数","形态排除数","入组当帧形态排除数","对照帧形态未入组当帧有定位数");
     if (s.clear && kind==="values") h.push("严格统计状态","形态原因代码","形态原因");
     const cell=v=>'"'+String(v??"").replaceAll('"','""')+'"';
@@ -214,13 +218,18 @@
       } else if (kind==="summary") {
         const extra=s.clear?[r.accepted+r.rejected,r.accepted,r.rejected,r.blocked,r.referenceShape]:[];
         append([r.observations.length,r.kept.length,r.located,r.missing,
-          r.kept.filter(row=>row.status==="selected" && finite(row.o?.[13]?.[String(field.primary)]?.[0])).length,...extra]);
+          r.kept.filter(row=>row.status==="selected" && cols.coreValid(row.o?.[13]?.[String(field.primary)],row.o?.[3])).length,...extra]);
       } else for (const row of r.kept) for (const channel of field.channels) {
         const original=row.o,o=row.status==="shape_blocked"?null:original;
         const v=o?.[13]?.[String(channel.id)],b=baseline(row,channel.id,p,t);
         const strictStatus=row.status==="selected"?"入选":row.status==="missing"?"追踪缺测":reason[row.status];
         const extra=s.clear?[strictStatus,row.codes.join("|"),shapeText(row.codes)]:[];
-        append([row.id,reason[row.status],(provisional.has(row.id)||original?.[8]==="身份待定")?"身份待定":"",original?.[1],original?.[2],diameter(o,23),diameter(o,20),o?.[19],channel.name,v?.[0],v?.[2],v?.[3],relative(row,channel.id,p,b),b.f0,b.at,o?.[3],v?.[6],field.signalUnit,v?.[7]||(row.status==="shape_blocked"?"形态排除":o?"通道缺测":s.clear?"当帧未检出":"追踪缺测"),...extra]);
+        const status=v?.[7]||(row.status==="shape_blocked"?"形态排除":o?"通道缺测":s.clear?"当帧未检出":"追踪缺测");
+        const saved=o?.[25]?.[String(channel.id)];
+        const regions=hasRegions?[...cols.regionValues(saved,o?undefined:status),cols.difference(saved),...cols.widths(field)]:[];
+        append([row.id,reason[row.status],(provisional.has(row.id)||original?.[8]==="身份待定")?"身份待定":"",original?.[1],original?.[2],
+          diameter(o,23),diameter(o,20),o?.[19],channel.id+1,channel.name,v?.[0],v?.[2],v?.[3],relative(row,channel.id,p,b),b.f0,b.at,
+          o?.[3],v?.[6],field.signalUnit,status,...regions,...extra]);
       }
     }
     const url=URL.createObjectURL(new Blob(parts,{type:"text/csv;charset=utf-8"})),a=document.createElement("a");

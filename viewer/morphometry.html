@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>形态分类与尺寸 · GUV Studio</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#153c40;--muted:#526e70;--line:#dbe7e5;--teal:#006f67;--wash:#e9f6f2;--paper:#f2f6f5}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,nav{width:min(1220px,95%);margin:auto}
+nav,.bar,.links,.controls,.steps{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap}
+nav{padding:16px 0}nav b{font-size:17px;margin-right:auto}
+nav b:before{content:"";display:inline-block;width:11px;height:11px;border:4px solid var(--teal);border-radius:50%;vertical-align:-2px;margin-right:9px}
+h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:-.4px}h2{font-size:17px}
+header{padding:13px 0 17px}header p{margin-top:4px}
+small,p,label{color:var(--muted)}small{font-size:13px}
+section,details{background:#fff;border:1px solid var(--line);border-radius:13px;padding:18px;margin-bottom:14px;min-width:0}
+a{color:var(--teal);text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+.bar{justify-content:space-between}.controls{gap:11px 20px;margin-bottom:16px}
+input,select,button{background:white;border:1px solid #bcd0ce;border-radius:7px;font:inherit;color:var(--ink);padding:6px 9px}
+button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:var(--teal);background:var(--wash)}
+button:disabled{cursor:default;opacity:.45}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #479add;outline-offset:2px}
+label{display:flex;align-items:center;gap:6px;min-width:0}select{max-width:min(270px,64vw)}input[type=range]{padding:0;accent-color:var(--teal);flex:1;min-width:60px}
+#parts{height:9px;background:#eef3f3;border-radius:8px;overflow:hidden;display:flex;margin:11px 0}
+#types{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}
+#types button{text-align:left;min-width:0;border-radius:9px;padding:11px 13px}
+#types b{display:block;font-size:22px;line-height:1.35}#types small{font-size:12px}
+#types button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--teal)}
+i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.steps{margin-top:8px;gap:8px;flex-wrap:nowrap}.steps label{white-space:nowrap}.steps select{max-width:112px}
+.sub{margin:6px 0 10px}.hint{background:#f4f8f7;padding:8px 12px;border-radius:8px}
+.summary{font-size:15px;color:var(--ink)}.summary b{font-size:19px;color:var(--teal)}
+.grid{display:grid;grid-template-columns:1fr 1.15fr;gap:14px}
+.chart{width:100%;display:block;margin:7px 0 3px;overflow:visible}
+.chart [data-t]{cursor:pointer}.chart rect[data-t]:hover{fill:#006f6715}
+.empty{padding:18px 10px;background:#fbf5e9;border-radius:7px;color:#75532a;margin:9px 0}
+.scroll{overflow:auto;max-height:530px;margin:9px 0}
+table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;white-space:nowrap}
+td,th{border-bottom:1px solid var(--line);padding:9px}td:first-child,th:first-child{text-align:left}
+th{position:sticky;top:0;background:#f3f7f6;font-weight:600;color:var(--muted)}
+tr.active td{background:var(--wash)}tbody tr[data-row]{cursor:pointer}tbody tr[data-row]:hover td{background:#f0f7f6}
+td button{border:0;background:transparent;color:var(--teal);padding:0;font-weight:600}
+#search{min-width:0;width:154px}#find{display:flex;gap:5px}
+#back{display:inline-block;padding:6px 10px;border-radius:7px;background:var(--teal);color:#fff}
+#back[hidden]{display:none}
+#trackFilter input{width:86px}#trackFilter .controls{margin:12px 0}
+#trackTable{max-height:244px}#trackRows tr{cursor:pointer}#trackRows tr:hover{background:var(--wash)}
+#crop:not([hidden]){display:grid;grid-template-columns:minmax(0,1.15fr) minmax(174px,1fr);align-items:center;gap:14px;margin:10px 0 15px}
+#crop canvas{display:block;width:100%;border-radius:9px;background:#10252c}
+#layers{display:grid;gap:12px}#layers label{cursor:pointer;color:var(--ink);font-size:13px}
+#layers input{margin:0;accent-color:var(--teal);width:16px;height:16px}
+#layers b{display:block;margin-left:22px;font-size:16px}
+#layers i{width:16px;height:5px;border-radius:3px;margin:0 1px;border:1px solid #18363840}
+#cropStatus:empty{display:none}
+#measurements{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:10px}
+#measurements button{display:flex;align-items:center;justify-content:space-between;gap:5px;border-color:var(--line);font-size:13px;flex-wrap:wrap}
+#measurements button[aria-pressed=true]{border-color:var(--teal)}
+.links{padding:11px 0 2px}.links a{border-bottom:1px solid #b6d9d6}summary{font-weight:600}
+details p{margin:8px 0}footer{padding:0 0 22px;color:var(--muted);font-size:13px}
+@media(max-width:880px){.grid{grid-template-columns:1fr;gap:0}#types{grid-template-columns:repeat(3,1fr)}.scroll{max-height:310px}section,details{padding:13px}nav{gap:12px;font-size:13px}}
+@media(max-width:520px){#types button{font-size:13px;padding:7px}#types b{font-size:18px}.steps{gap:4px}.steps button{padding:6px}.steps select{max-width:86px}#measurements button{font-size:12px}#measurements b{display:block;width:100%;text-align:left}nav b{width:100%}.chart{min-height:110px}label{gap:4px}}
+@media(max-width:520px){#crop:not([hidden]){grid-template-columns:1fr}#crop canvas{max-width:320px;margin:auto}#layers{grid-template-columns:1fr 1fr;gap:8px}#layers small{grid-column:1/-1}}
+</style>
+<nav><b>GUV Studio</b><a href="形状与变化.html">形状与变化</a><a href="index.html">返回正式统计</a></nav>
+<main>
+  <header><h1>形态分类与尺寸</h1><p>先选视野和帧，再点形态查看这一类的变化。点击编号可核对单球轮廓。</p></header>
+  <section id="overview">
+    <div class="controls">
+      <label>视野 <select id="field"></select></label>
+      <label>范围 <select id="scope"><option value="in">仅入选</option><option value="all">全部检测</option></select></label>
+      <label>指标 <select id="metric"></select></label>
+    </div>
+    <div class="bar"><h2 id="counts"></h2><small>点击类别筛选 · 占比按本帧当前范围计算，含未分类</small></div>
+    <div id="parts" aria-hidden="true"></div><div id="types"></div>
+    <div class="steps"><button id="prev" aria-label="上一帧">‹</button><input type="range" id="scrub" aria-label="原始帧序列" min="0"><button id="next" aria-label="下一帧">›</button><label>原始帧 <select id="frame"></select></label></div>
+  </section>
+  <section id="population">
+    <div class="bar"><h2 id="groupTitle"></h2><div class="summary" id="groupValue"></div></div>
+    <p class="sub" id="groupNote"></p><div id="groupCurve"></div>
+    <p class="hint" id="explain"></p>
+  </section>
+  <details id="trackFilter" hidden>
+    <summary>按整条轨迹筛选</summary>
+    <p>在当前视野和名单中，按同一编号的形态占比筛选。仅影响下表和本次导出。</p>
+    <div class="controls">
+      <label>目标形态 <select id="trackType"></select></label>
+      <label>占比至少 <input id="trackPercent" type="number" min="1" max="100" step="1" value="70"> %</label>
+      <label>有效帧至少 <input id="trackMin" type="number" min="2" step="1" value="3"> 帧</label>
+      <button id="trackCSV" disabled>导出筛选编号 CSV</button>
+    </div>
+    <p id="trackStatus" role="status" class="summary"></p>
+    <small>占比 = 目标形态帧数 ÷ 身份明确且已分类的帧数。过渡型计入分母，未分类、身份待定和缺帧不计。点击编号查看全段，包括形态改变的帧。</small>
+    <div class="scroll" id="trackTable" hidden>
+      <table><thead><tr><th>编号</th><th>目标帧 / 有效帧</th><th>目标占比</th><th>未分类</th><th>身份待定</th></tr></thead><tbody id="trackRows"></tbody></table>
+    </div>
+    <button id="trackMore" hidden>显示更多编号</button>
+  </details>
+  <div class="grid">
+    <section id="roster">
+      <div class="bar"><h2>本帧对象</h2><form id="find"><input id="search" placeholder="查编号，如 G173" aria-label="搜索编号" type="search" maxlength="120"><button>定位</button></form></div>
+      <p id="found" class="sub" role="status"></p>
+      <div class="scroll"><table><thead id="head"></thead><tbody id="list"></tbody></table></div>
+      <button id="more" hidden>显示更多</button>
+      <small>搜索筛选当前列表。点「定位」可跨帧查找本视野编号。</small>
+    </section>
+    <section id="object">
+      <div class="bar"><h2 id="id"></h2><a id="back" target="_blank" rel="noopener" hidden>原图与轨迹 ↗</a></div>
+      <p class="sub" id="identity"></p>
+      <p id="cropStatus" role="status"></p>
+      <div id="crop" hidden>
+        <canvas id="zoom" width="640" height="640" aria-label="定位通道局部图与轮廓、最大径、最小宽度"></canvas>
+        <div id="layers">
+          <div><label><input type="checkbox" id="longLine" checked><i style="background:#ffcb40"></i>最长径</label><b id="longValue"></b></div>
+          <div><label><input type="checkbox" id="shortLine" checked><i style="background:#ff81cc"></i>最小夹板宽</label><b id="shortValue"></b></div>
+          <label><input type="checkbox" id="outline" checked><i style="background:#44ffe2"></i>实测轮廓</label>
+          <small>黄线连接最远两点。粉线表示夹住整个轮廓的两条平行虚线间的最小距离，无法表示局部腰宽。青色轮廓为简化预览。</small>
+        </div>
+      </div>
+      <div id="singleCurve"></div><p id="trajectory"></p>
+      <div id="measurements"></div>
+    </section>
+  </div>
+  <details><summary>分类方法与限制</summary><p id="method"></p><p id="description"></p>
+    <p id="scopeNote"></p><ul id="rules"></ul>
+    <div id="centers" class="scroll"></div>
+    <p>类别描述二维实测轮廓。粘连、分割误差和离焦都可能改变分类。未分类不代表没有目标。相同目标跨帧可改变类别，聚类不能补回未检测的对象。</p>
+    <p>最大 Feret 径取最远两点的直线距离，最小 Feret 径取整体最窄的平行夹持宽度。弯杆的中心线长度或凹陷处的局部宽度需另行测量。</p>
+  </details>
+  <section><h2>导出与复核</h2><p>这些文件包含生成报告时的统计。页面筛选只改变显示。</p><div class="links">
+    <a href="形态逐球明细.csv">逐球明细</a><a href="形态逐帧汇总.csv">逐帧汇总</a><a href="形态按编号汇总.csv">按编号汇总</a><a href="形态聚类方法.json">方法与参数</a>
+  </div></section>
+  <footer>统计按视野独立显示。选择的长度单位随标定变化，空白测量以「—」显示。跨帧同号仍应回看实际图像。</footer>
+</main>
+<script type="application/json" id="morph-data">@@MORPHOMETRY@@</script>
+<script>
+"use strict";
+(()=>{
+  const $=id=>document.getElementById(id),data=JSON.parse($("morph-data").textContent);
+  const {names,units,labels,notes,fields,model}=data;
+  const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const fmt=(x,n=3)=>Number.isFinite(x)?String(+x.toFixed(n)):"—";
+  const palette=["#007e72","#406bb2","#b55d24","#8464a5","#869596"];
+  const color=s=>palette[labels.indexOf(s)]||"#537174";
+  const dot=s=>'<i style="background:'+color(s)+'"></i>'+esc(s);
+  const options=a=>a.map((x,i)=>'<option value="'+i+'">'+esc(x)+'</option>').join("");
+  const query=new URLSearchParams(location.search);
+  if(!fields.length||fields.every(f=>!f.frames.length)){
+    $("overview").textContent="当前项目没有可用的统计帧。";
+    $("population").hidden=true;document.querySelector(".grid").style.display="none";return;
+  }
+  const usable=fields.filter(f=>f.frames.length);
+  let f,t=0,kind=-1,k=Math.max(0,names.indexOf("长宽比")),id="",limit=80;
+  let series,trackMap,shown=[],raw=[],counts=[],curve=[],frame,all,angle;
+  const value=o=>o?.[4+k],match=o=>kind===-1||o[3]===labels[kind];
+  const normalize=s=>s.trim().toUpperCase();
+  const groupName=()=>kind===-1?"所有形态":labels[kind];
+  const unitOf=i=>({length:f.unit,area:f.unit+"²",degree:"°"})[units[i]]||"";
+  const title=i=>names[i]+(unitOf(i)?" ("+unitOf(i)+")":"");
+  const viewTime=fr=>"第 "+fr.n+" 帧"+(Number.isFinite(fr.minute)?" · "+fmt(fr.minute,2)+" min":"");
+  // The trajectory subset is local to this panel. It never relabels a
+  // frame, recomputes clusters or narrows the single-object history.
+  const classified=labels.slice(0,-1);
+  $("trackType").innerHTML=options(classified);
+  $("trackType").value=Math.max(0,classified.indexOf("杆状型"));
+  let summaries=[],matching=[],trackLimit=50;
+  function countTracks(){
+    summaries=[];
+    if(f.frames.length<2)return;
+    for(const [key,history] of trackMap){
+      const s={key,counts:classified.map(()=>0),valid:0,unknown:0,uncertain:0};
+      for(const o of history.values()){
+        if(!all&&!o[1])continue;
+        if(!o[2]){s.uncertain++;continue;}
+        const i=classified.indexOf(o[3]);
+        if(i<0){s.unknown++;continue;}
+        s.counts[i]++;s.valid++;
+      }
+      if(s.valid)summaries.push(s);
+    }
+  }
+  function filterTracks(){
+    const min=$("trackMin"),percent=$("trackPercent"),target=+$("trackType").value;
+    trackLimit=50;matching=[];
+    const ok=min.value!==""&&percent.value!==""&&min.validity.valid&&percent.validity.valid;
+    if(ok){
+      for(const s of summaries){
+        const n=s.counts[target];
+        if(s.valid>=+min.value&&n*100>=+percent.value*s.valid)matching.push({...s,n});
+      }
+      matching.sort((a,b)=>b.n/b.valid-a.n/a.valid||b.valid-a.valid||a.key.localeCompare(b.key));
+    }
+    $("trackStatus").textContent=ok
+      ?f.key+" · "+(all?"全部检测":"仅入选")+" · "+classified[target]+"符合条件 "+matching.length+" 条"
+      :"占比请填 1–100 的整数，有效帧请填 2–"+f.frames.length+" 的整数。";
+    $("trackCSV").disabled=!matching.length;
+    showTracks();
+  }
+  function showTracks(){
+    $("trackTable").hidden=!matching.length;
+    $("trackMore").hidden=matching.length<=trackLimit;
+    $("trackRows").innerHTML=matching.slice(0,trackLimit).map((s,i)=>
+      '<tr data-track="'+i+'"><td><button>'+esc(s.key)+'</button></td><td>'+s.n+' / '+s.valid+
+      '</td><td>'+fmt(100*s.n/s.valid,2)+'%</td><td>'+s.unknown+'</td><td>'+s.uncertain+'</td></tr>'
+    ).join("");
+  }
+  $("trackRows").onclick=e=>{
+    const el=e.target.closest("[data-track]");
+    if(!el)return;
+    id=matching[+el.dataset.track].key;
+    const history=trackMap.get(id),target=classified[+$("trackType").value];
+    const eligible=o=>o?.[2]&&(all||o[1])&&o[3]===target;
+    if(!eligible(history.get(t)))t=[...history].find(([,o])=>eligible(o))[0];
+    kind=-1;$("search").value="";update();
+    $("object").scrollIntoView?.({block:"nearest"});
+  };
+  $("trackMore").onclick=()=>{trackLimit+=50;showTracks();};
+  $("trackType").onchange=filterTracks;
+  for(const name of ["trackPercent","trackMin"])$(name).oninput=$(name).onchange=filterTracks;
+  $("trackCSV").onclick=()=>{
+    if(!matching.length)return;
+    const chosen=classified[+$("trackType").value];
+    const header=["视野编号","视野名称","名单","GUV编号","目标形态","最低占比(%)","最少有效帧",
+      "目标形态帧数","身份明确且已分类帧数","目标占比(%)","明确但未分类帧数","身份待定帧数",
+      ...classified.flatMap(name=>[name+"帧数",name+"占比(%)"])];
+    const records=matching.map(s=>[f.key,f.label,all?"全部检测":"仅入选",s.key,chosen,$("trackPercent").value,
+      $("trackMin").value,s.n,s.valid,fmt(100*s.n/s.valid,6),s.unknown,s.uncertain,
+      ...s.counts.flatMap(n=>[n,fmt(100*n/s.valid,6)])]);
+    const cell=v=>{
+      let s=String(v??"");
+      if(/^\s*[=+@-]/.test(s))s="'"+s;
+      return '"'+s.replaceAll('"','""')+'"';
+    };
+    const csv=[header,...records].map(row=>row.map(cell).join(",")).join("\r\n");
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"}));
+    link.download="形态轨迹筛选_"+f.key+"_"+chosen+".csv";
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  };
+  function chooseField(i,requested="",at=null){
+    f=usable[i];$("field").value=i;kind=-1;$("search").value="";
+    t=Math.max(0,f.frames.findIndex(fr=>String(fr.n)===at));
+    $("frame").innerHTML=options(f.frames.map(fr=>fr.n));
+    $("scrub").max=f.frames.length-1;
+    $("metric").innerHTML=options(names.map((n,i)=>title(i)));$("metric").value=k;
+    trackMap=new Map();
+    f.frames.forEach((fr,j)=>fr.rows.forEach(o=>{
+      if(!trackMap.has(o[0]))trackMap.set(o[0],new Map());
+      trackMap.get(o[0]).set(j,o);
+    }));
+    id=trackMap.has(requested)?requested:"";
+    if(id&&at===null)t=trackMap.get(id).keys().next().value;
+    if(id&&!trackMap.get(id).get(t)?.[1])$("scope").value="all";
+    if(!id&&!f.frames.some(fr=>fr.rows.some(o=>o[1])))$("scope").value="all";
+    $("trackFilter").hidden=f.frames.length<2;
+    $("trackMin").max=f.frames.length;
+    $("trackMin").value=Math.min(3,f.frames.length);
+    all=$("scope").value==="all";countTracks();filterTracks();
+    update();
+  }
+  function update(){
+    all=$("scope").value==="all";angle=units[k]==="degree";
+    series=f.frames.map(fr=>{
+      let n=0,sum=0,selected=0;
+      for(const o of fr.rows){
+        if(!(all||o[1])||!match(o))continue;
+        selected++;
+        if(Number.isFinite(value(o))){n++;if(!angle)sum+=value(o);}
+      }
+      return {selected,n,mean:n&&!angle?sum/n:null};
+    });
+    curve=series.map(v=>angle?v.n:v.mean);
+    draw();
+  }
+  function graph(vals,hue,dots=false){
+    let lo=Infinity,hi=-Infinity;
+    vals.forEach(v=>{if(Number.isFinite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}});
+    if(!Number.isFinite(lo))return '<p class="empty">没有有效读数。可切换指标或查看其他类别。</p>';
+    const w=vals===curve?1080:550,h=174,n=vals.length,x=i=>n===1?w/2:60+i*(w-78)/(n-1);
+    const gap=Math.max((hi-lo)*.09,Math.abs(hi)*.015,.001);
+    lo=Math.max(0,lo-gap);hi+=gap;
+    const y=v=>h-28-(h-42)*(v-lo)/(hi-lo);
+    let svg='<svg class="chart" viewBox="0 0 '+w+' '+h+'" role="img" aria-label="逐帧变化，横轴为原始帧号">';
+    for(let j=0;j<4;j++){
+      const v=lo+(hi-lo)*j/3,yy=y(v);
+      svg+='<path d="M60 '+yy+' H'+(w-18)+'" stroke="#dce8e6"/><text x="52" y="'+(yy+4)+'" font-size="12" text-anchor="end" fill="#51696b">'+fmt(v,hi-lo<1?3:hi-lo<20?2:1)+'</text>';
+    }
+    const nt=Math.min(w>600?9:6,n);
+    for(let j=0;j<nt;j++){
+      const i=Math.round((n-1)*j/Math.max(1,nt-1));
+      svg+='<text x="'+x(i)+'" y="'+(h-6)+'" text-anchor="middle" fill="#51696b" font-size="12">'+esc(f.frames[i].n)+'</text>';
+    }
+    let path="",points="",hits="";
+    vals.forEach((v,i)=>{
+      const a=x(i),b=y(v),ok=Number.isFinite(v);
+      if(ok){
+        path+=(i&&Number.isFinite(vals[i-1])&&f.frames[i].n===f.frames[i-1].n+1?"L":"M")+a+" "+b;
+        points+='<circle cx="'+a+'" cy="'+b+'" r="'+(i===t?4.6:n>80?1.8:3.1)+'"/>';
+      }
+      const l=i?(x(i-1)+a)/2:55,r=i<n-1?(a+x(i+1))/2:w-12;
+      hits+='<rect data-t="'+i+'" x="'+l+'" y="6" width="'+(r-l)+'" height="'+(h-24)+'" fill="transparent"><title>'+esc(viewTime(f.frames[i]))+' · '+fmt(v)+'</title></rect>';
+    });
+    return svg+'<path stroke="#5d7978" stroke-dasharray="3 3" d="M'+x(t)+' 7 V'+(h-23)+'"/>'+
+      (dots?"":'<path fill="none" stroke="'+hue+'" stroke-width="1.8" d="'+path+'"/>')+'<g fill="'+hue+'">'+points+'</g>'+hits+'</svg>';
+  }
+  function histogram(list){
+    const values=list.map(value).filter(Number.isFinite);
+    if(!values.length)return '<p class="empty">没有有效读数。可切换指标或查看其他类别。</p>';
+    const min=angle?0:values.reduce((a,b)=>Math.min(a,b)),max=angle?180:values.reduce((a,b)=>Math.max(a,b));
+    if(min===max)return '<p class="hint">所有有效读数均为 '+fmt(min)+' '+esc(unitOf(k))+'，共 '+values.length+' 个。</p>';
+    const n=angle?12:Math.max(3,Math.min(12,Math.ceil(Math.sqrt(values.length))));
+    const step=(max-min)/n,bins=Array(n).fill(0),w=952/n;
+    for(const v of values)bins[Math.max(0,Math.min(n-1,Math.floor((v-min)/step)))]++;
+    const peak=Math.max(...bins);
+    let svg='<svg class="chart" viewBox="0 0 1080 167" role="img" aria-label="当前指标分布直方图，柱顶为对象数"><path stroke="#a4bfbb" d="M64 133H1016"/>';
+    bins.forEach((count,i)=>{
+      const x=64+w*i,h=106*count/peak,edge=j=>fmt(min+step*j,step<.01?5:step<1?3:2);
+      svg+='<rect x="'+(x+2)+'" y="'+(133-h)+'" width="'+(w-4)+'" height="'+h+'" rx="3" fill="'+color(groupName())+'"><title>['+edge(i)+', '+edge(i+1)+(i===n-1?']':')')+' · '+count+' 个</title></rect>'+
+           '<text x="'+(x+w/2)+'" y="'+(127-h)+'" text-anchor="middle" font-size="14" fill="#153c40">'+count+'</text>'+
+           '<text x="'+x+'" y="154" text-anchor="middle" font-size="13" fill="#526e70">'+edge(i)+'</text>';
+    });
+    return svg+'<text x="1016" y="154" text-anchor="middle" font-size="13" fill="#526e70">'+fmt(max,step<.01?5:step<1?3:2)+'</text></svg>';
+  }
+  function draw(){
+    frame=f.frames[t];limit=80;raw=frame.rows.filter(o=>all||o[1]);
+    $("frame").value=t;$("scrub").value=t;$("prev").disabled=t===0;$("next").disabled=t===f.frames.length-1;
+    counts=labels.map(name=>raw.filter(o=>o[3]===name).length);
+    $("counts").textContent=viewTime(frame)+"　·　"+(all?"检出 ":"入选 ")+raw.length;
+    const pct=n=>raw.length?n*100/raw.length:0;
+    $("parts").innerHTML=counts.map((n,i)=>'<span style="background:'+color(labels[i])+';width:'+pct(n)+'%"></span>').join("");
+    $("types").innerHTML=["所有形态",...labels].map((s,j)=>{
+      const count=j?counts[j-1]:raw.length;
+      return '<button data-kind="'+(j-1)+'" aria-pressed="'+(kind===j-1)+'">'+dot(s)+'<b>'+count+'</b><small>'+(raw.length?fmt(pct(count),1)+'%':'—')+'</small></button>';
+    }).join("");
+    const pop=series[t];
+    const still=f.frames.length===1;
+    $("groupTitle").textContent=groupName()+" · "+(still?title(k)+" 分布":angle?"方向有效数":title(k)+" 逐帧均值");
+    $("groupValue").innerHTML=(angle?"":"本帧均值 <b>"+fmt(pop.mean)+"</b>　")+"有效 "+pop.n+" / "+pop.selected;
+    $("groupNote").textContent=still?"单帧视野 · 横轴为所选指标，柱顶为有效对象数。"+(angle?"方向沿 180° 周期变化，不做普通平均。":""):
+      (angle?"方向沿 180° 周期变化，不做普通平均。图中显示每帧方向有效的数量。":"各帧有效对象等权，含身份待定的观测。每帧可能换球。")+" 横轴为原始帧号，点击图表切换。";
+    shown=raw.filter(match);
+    $("groupCurve").innerHTML=still?histogram(shown):graph(curve,color(groupName()));
+    $("explain").textContent=names[k]+"　"+(notes[k]||"");
+    if(!id&&shown.length)id=shown[0][0];
+    renderList();single();
+  }
+  function renderList(){
+    const q=normalize($("search").value);
+    const rows=shown.filter(o=>normalize(o[0]).includes(q));
+    const top=rows.slice(0,limit);
+    const current=rows.find(o=>o[0]===id);
+    if(current&&!top.includes(current))top.unshift(current);
+    $("found").textContent=groupName()+" · "+rows.length+" 个匹配"+(rows.length>top.length?"，显示 "+top.length+" 个":"");
+    $("head").innerHTML="<tr><th>编号</th><th>类别</th><th>"+esc(title(k))+"</th><th>入选</th><th>身份</th></tr>";
+    $("list").innerHTML=top.map((o,i)=>'<tr data-row="'+i+'" class="'+(o[0]===id?'active':'')+'"><td><button>'+esc(o[0])+'</button></td><td>'+dot(o[3])+'</td><td>'+fmt(value(o))+'</td><td>'+(o[1]?"是":"否")+'</td><td>'+(o[2]?"明确":"待定")+'</td></tr>').join("");
+    $("list").onclick=e=>{const el=e.target.closest("[data-row]");if(el){id=top[+el.dataset.row][0];renderList();single();}};
+    $("more").hidden=rows.length<=top.length;
+  }
+  let picture=null,pictureKey="",revision=0;
+  function preview(row){
+    const rev=++revision,path=frame.pic,geometry=row?.[4+names.length];
+    $("crop").hidden=true;
+    $("cropStatus").textContent="";
+    if(typeof path!=="string"||!/^\.\.\/frames\/[A-Za-z0-9_-]+\/[0-9]+_c[0-9]+\.webp$/.test(path)||!Array.isArray(geometry))return;
+    const [poly,long,short]=geometry;
+    const valid=a=>Array.isArray(a)&&a.every(Number.isFinite);
+    const line=a=>valid(a)&&a.length===4&&Math.hypot(a[2]-a[0],a[3]-a[1])>0;
+    if(!line(long)||!line(short)||!valid(poly)||poly.length<6||poly.length%2)return;
+    const width=Math.hypot(long[2]-long[0],long[3]-long[1])*1.78;
+    const cx=(long[0]+long[2])/2,cy=(long[1]+long[3])/2;
+    const show=(name,el)=>{
+      const i=names.indexOf(name),x=i<0?null:row[4+i];
+      $(el).textContent=Number.isFinite(x)?fmt(x)+" "+unitOf(i):"—";
+    };
+    show("最大Feret径","longValue");show("最小Feret径","shortValue");
+    function paint(image){
+      if(rev!==revision)return;
+      const c=$("zoom"),ctx=c.getContext("2d");
+      if(!ctx)return;
+      const scale=c.width/width;
+      const x=u=>c.width/2+(u-cx)*scale,y=v=>c.height/2+(v-cy)*scale;
+      ctx.fillStyle="#10252c";ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(image,x(0),y(0),image.naturalWidth*scale,image.naturalHeight*scale);
+      ctx.lineJoin="round";ctx.lineCap="round";
+      function stroke(points,color,thickness,closed=false,dashed=false){
+        ctx.beginPath();ctx.moveTo(x(points[0]),y(points[1]));
+        for(let j=2;j<points.length;j+=2)ctx.lineTo(x(points[j]),y(points[j+1]));
+        if(closed)ctx.closePath();
+        ctx.setLineDash(dashed?[12,9]:[]);
+        ctx.lineWidth=thickness+3;ctx.strokeStyle="#071019aa";ctx.stroke();
+        ctx.lineWidth=thickness;ctx.strokeStyle=color;ctx.stroke();
+      }
+      if($("outline").checked)stroke(poly,"#44ffe2",3,true);
+      if($("longLine").checked)stroke(long,"#ffcb40",4.5);
+      if($("shortLine").checked){
+        const dx=short[2]-short[0],dy=short[3]-short[1],factor=2*width/Math.hypot(dx,dy);
+        for(const j of [0,2]){
+          const u=short[j],v=short[j+1];
+          stroke([u-dy*factor,v+dx*factor,u+dy*factor,v-dx*factor],"#ff81cc",3,false,true);
+        }
+        stroke(short,"#ff81cc",4.5);
+      }
+      $("cropStatus").textContent="";$("crop").hidden=false;
+    }
+    if(picture&&pictureKey===path){paint(picture);return;}
+    const image=new Image();
+    $("cropStatus").textContent="正在读取定位通道局部图…";
+    image.onload=()=>{if(rev===revision){picture=image;pictureKey=path;paint(image);}};
+    image.onerror=()=>{if(rev===revision)$("cropStatus").textContent="未找到对应预览图。请检查项目的 frames 文件夹。";};
+    image.src=path;
+  }
+  $("layers").onchange=()=>preview(trackMap.get(id)?.get(t));
+  function single(){
+    const track=trackMap.get(id),o=track?.get(t);
+    preview(o);
+    $("id").textContent=id||"单球实测";
+    $("back").hidden=!id;
+    if(id)$("back").href="../单球原图与轨迹.html?"+new URLSearchParams({field:f.key,frame:frame.n,guv:id});
+    $("identity").textContent=!id?"请从本帧列表选择编号。":!o?viewTime(frame)+" · 此编号缺帧":viewTime(frame)+" · "+o[3]+" · "+(o[1]?"入选":"未入选")+" · "+(o[2]?"身份明确":"身份待定")+(shown.includes(o)?"":" · 当前筛选范围外");
+    const seq=f.frames.map((fr,j)=>{const v=track?.get(j);return v?.[2]?value(v):null;});
+    const still=f.frames.length===1;
+    $("singleCurve").innerHTML=!track?"":still?'<p class="hint summary">'+esc(title(k))+'　<b>'+fmt(value(o))+'</b></p>':
+      '<b>'+esc(title(k))+'</b>　明确且有效 '+seq.filter(Number.isFinite).length+' / '+seq.length+graph(seq,"#3464a1",angle);
+    $("trajectory").textContent=!track?"":still?"点击单球指标查看它在本视野内的分布。":"单球保留全部明确同号的读数，不随上方筛选截断。点击下方指标切换曲线。";
+    $("measurements").innerHTML=!track?"":names.map((s,i)=>'<button data-k="'+i+'" aria-pressed="'+(k===i)+'" title="'+esc(notes[i])+'"><span>'+esc(s)+'</span><b>'+fmt(o?.[4+i])+' '+esc(unitOf(i))+'</b></button>').join("");
+  }
+  $("field").innerHTML=options(usable.map(v=>v.key+" · "+v.label));
+  $("field").onchange=e=>chooseField(+e.target.value);
+  $("scope").onchange=()=>{id="";$("search").value="";update();countTracks();filterTracks();};
+  $("metric").onchange=e=>{k=+e.target.value;update();};
+  $("types").onclick=e=>{const el=e.target.closest("[data-kind]");if(el){kind=+el.dataset.kind;id="";$("search").value="";update();}};
+  $("measurements").onclick=e=>{const el=e.target.closest("[data-k]");if(el){k=+el.dataset.k;$("metric").value=k;update();}};
+  $("search").oninput=()=>{limit=80;renderList();};
+  $("more").onclick=()=>{limit+=80;renderList();};
+  $("find").onsubmit=e=>{
+    e.preventDefault();
+    const q=normalize($("search").value);
+    if(!q)return;
+    const matches=[...trackMap.keys()].filter(x=>normalize(x)===q||normalize(x).endsWith("_"+q));
+    if(matches.length!==1){$("found").textContent="请填写本视野内的完整编号或 G 编号。";return;}
+    id=matches[0];kind=-1;
+    const track=trackMap.get(id);
+    if(!track.has(t))t=track.keys().next().value;
+    if(!track.get(t)[1]&&!all){$("scope").value="all";all=true;countTracks();filterTracks();}
+    update();
+  };
+  $("frame").onchange=$("scrub").oninput=e=>{t=+e.target.value;draw();};
+  $("prev").onclick=()=>{if(t>0){t--;draw();}};
+  $("next").onclick=()=>{if(t+1<f.frames.length){t++;draw();}};
+  $("groupCurve").onclick=$("singleCurve").onclick=e=>{const el=e.target.closest("[data-t]");if(el){t=+el.dataset.t;draw();}};
+  $("method").textContent=(model.method||"")+"　·　有效观测 "+fmt(model.valid_count,0)+(model.status==="insufficient"?" · 有效观测不足，保留测量值并列为未分类":"");
+  $("description").textContent=model.description||"";
+  $("scopeNote").textContent=[model.scope,model.missing].filter(Boolean).join(" ");
+  $("rules").innerHTML=(model.naming_rules||[]).map(s=>"<li>"+esc(s)+"</li>").join("");
+  if(model.clusters?.length)$("centers").innerHTML='<table><thead><tr><th>簇</th><th>簇标签</th><th>观测数</th><th>其中过渡型</th><th>中心长宽比</th><th>中心圆度</th><th>中心凸实度</th></tr></thead><tbody>'+
+    model.clusters.map(c=>'<tr><td>'+esc(c.id)+'</td><td>'+dot(c.label)+'</td><td>'+fmt(c.count,0)+'</td><td>'+fmt(c.transition_count,0)+'</td>'+(c.center||[null,null,null]).map(v=>'<td>'+fmt(v)+'</td>').join("")+'</tr>').join("")+'</tbody></table>';
+  chooseField(Math.max(0,usable.findIndex(v=>v.key===query.get("field"))),query.get("guv")||"",query.get("frame"));
+})();
+</script>
+</html>

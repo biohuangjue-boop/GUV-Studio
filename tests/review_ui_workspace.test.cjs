@@ -43,6 +43,8 @@ function mount(t,{online=true,query="",page="index.html",data=fixture()}={}){
   const w=dom.window,d=w.document,$=id=>d.getElementById(id);
   w.GUV_STUDY=data;
   w.Blob=Blob;
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event("close"));};
   w.URL.createObjectURL=file=>{downloads.push({file});return "blob:test";};
   w.URL.revokeObjectURL=()=>{};
   const clickLink=w.HTMLAnchorElement.prototype.click;
@@ -83,12 +85,266 @@ function mount(t,{online=true,query="",page="index.html",data=fixture()}={}){
   return {w,d,$,event,click,requests,downloads};
 }
 
+test("brightfield-only fields label intensities as gray levels, never change multi-channel quantification",t=>{
+  const data=fixture(),bf=data.fields[0];
+  bf.brightfield=0;
+  bf.channels[0].name="明场 · Brightfield";
+  const mixed=fixture().fields[0];
+  Object.assign(mixed,{key:"02_00",file:"02",brightfield:1,brightfieldLabel:"明场 · Brightfield"});
+  for(const fr of mixed.frames){
+    fr.images.push(1);
+    for(const o of fr.objects)o[0]=o[0].replace("01_00","02_00");
+  }
+  data.fields.push(mixed);
+  const {$,event,d}=mount(t,{data});
+  assert.equal($("brightfield-note").hidden,false);
+  assert.equal($("regionHeading").textContent,"固定核心平均灰度");
+  assert.equal($("channel-label").textContent,"明场通道");
+  assert.match($("metric").options[0].textContent,/平均灰度/);
+  $("profile").open=true;
+  event("profile","toggle");
+  assert.match($("trace-intensity-label").textContent,/平均灰度/);
+  const mem=d.querySelector('#zones [data-zone="mem"]');
+  mem.click();
+  assert.match(mem.dataset.tip,/膜区平均灰度/);
+  event("field","change",mixed.key);
+  assert.equal($("brightfield-note").hidden,true);
+  assert.equal($("channel-label").textContent,"荧光通道");
+  assert.equal($("regionHeading").textContent,"膜区平均荧光");
+  assert.equal($("trace-channel").options.length,1);
+  assert.deepEqual(Array.from($("image-channel").options,o=>o.value),["c0","c1","bright-mix"]);
+  event("image-channel","change","bright-mix");
+  assert.equal($("trace-channel").value,"0");
+  assert.match($("channel-key").textContent,/仅叠加显示/);
+  event("field","change",bf.key);
+  assert.equal($("brightfield-note").hidden,false);
+  assert.match(mem.textContent,/膜区平均灰度/);
+});
+
+test("a brightfield locator and a membrane dye read distinct image planes in both overlays",t=>{
+  const data=fixture(),f=data.fields[0];
+  Object.assign(f,{locator:1,brightfield:1,brightfieldLabel:"明场",membraneChannel:2,
+    hasMembrane:true,membraneLabel:"Cy5"});
+  f.channels.push({id:2,name:"Cy5"});
+  for(const fr of f.frames)fr.images.push(1,2);
+  const {w,$,event}=mount(t,{data});
+  assert.equal($("image-channel").value,"c1");
+  assert.deepEqual(Array.from($("trace-channel").options,o=>o.value),["0","2"]);
+  const loaded=[];
+  w.Image=class{set src(url){loaded.push(url);}};
+  // The first visible brightfield image is cached. Only the missing layer
+  // should load when changing between BF + primary and membrane + primary.
+  event("image-channel","change","bright-mix");
+  assert.deepEqual(loaded,["frames/01_00/01_c0.webp"]);
+  event("image-channel","change","mix");
+  assert.deepEqual(loaded,["frames/01_00/01_c0.webp","frames/01_00/01_c2.webp"]);
+  assert.match($("channel-key").textContent,/Cy5/);
+  assert.equal($("trace-channel").value,"0");
+  delete f.membraneChannel;
+  f.membraneLabel="未知";
+  event("field","change",f.key);
+  assert.equal($("image-channel").querySelector('[value="mix"]'),null);
+  assert.ok($("image-channel").querySelector('[value="bright-mix"]'));
+});
+
+test("image-only brightfield and membrane tabs never clear the quantitative channel",async t=>{
+  const data=fixture(),f=data.fields[0];
+  Object.assign(f,{locator:1,brightfield:1,membraneChannel:2,hasMembrane:true,membraneLabel:"Cy5",
+    acquisition:{version:1,scene:1,z:1},imageChannels:[...f.channels,{id:1,name:"明场"},{id:2,name:"Cy5"}]});
+  for(const fr of f.frames){
+    fr.images.push(1,2);
+    fr.acquisition={0:{exposure_ms:500},1:{exposure_ms:16},2:{exposure_ms:200}};
+  }
+  const {$,d}=mount(t,{data});
+  $("acquisition-panel").open=true;
+  await sleep(15);
+  for(const [channel,exposure] of [[2,200],[1,16],[0,500]]){
+    d.querySelector('#acquisition-content button[data-channel="'+channel+'"]').click();
+    assert.equal($("image-channel").value,"c"+channel);
+    assert.equal($("trace-channel").value,"0");
+    assert.match($("acquisition-current").textContent,new RegExp(exposure+" ms"));
+  }
+});
+
+test("trajectory filter keeps measured edges without using a weak seed",t=>{
+  const data=fixture(),f=data.fields[0];
+  data.smartAnalysis.clearOnly=true;
+  for(const fr of f.frames){
+    const o=fr.objects[0];
+    o[22]="原图实测";o[27]=[90,32,31,1.03,.97,.99];
+    if(fr.sourceFrame===2)Object.assign(o[24],{keep:false,reasons:["weak_edge"],edgeCoverage:.71});
+  }
+  const {w,$,event}=mount(t,{data});
+  const ids=w.GUVReliable.idsFrom(f),weak=f.frames[1].objects[0];
+  const select=(ref=null,limit=null,after=false)=>w.GUVStability.select(f,ids,[0,0],true,"standard","trajectory",ref,limit,[],[],after);
+  assert.equal(select().stable.code(weak),"track_support");
+  assert.equal(select().keep.has(weak),true);
+  assert.equal(select(2).keep.has(weak),false);
+  assert.equal(select(2,null,"since").keep.has(weak),false);
+  assert.equal(select(1,1).keep.has(weak),true);
+  assert.equal(select(2,1).keep.has(weak),false);
+  event("flow-admission","change","trajectory");
+  assert.match($("selection-count").textContent,/同号支持/);
+  assert.match($("stability-guide").textContent,/弱边缘/);
+  assert.equal(w.GUVStability.ringChange({...f,localRecovery:{ringGap:{maxGap:2}},candidateMode:"auto"},link),false);
+  assert.equal(w.GUVStability.ringChange({...f,localRecovery:{},candidateMode:"auto"},link),true);
+});
+
+test("the moving core has its own pixel count and can be dimmer than both contour regions",t=>{
+  const data=fixture();
+  data.fields[0].frames[0].objects[0][25][0].splice(5,2,83,78);
+  const second=data.fields[0].frames[1].objects[0];
+  second[13][0][6]=23;
+  const {d,event}=mount(t,{data});
+  const buttons=[...d.querySelectorAll("#zones [data-zone]:not([data-zone=whole])")];
+  const shown=()=>buttons.map(b=>Number(b.querySelector("b").textContent));
+  const counts=()=>buttons.map(b=>Number(b.dataset.tip.match(/本帧取样 (\d+) 像素/)?.[1]));
+  assert.deepEqual(shown(),[51,102,83]);
+  assert.deepEqual(counts(),[15,110,150]);
+  assert.match(buttons[0].dataset.tip,/中心区域/);
+  event("reading","change","net");
+  assert.deepEqual(shown(),[46,97,78]);
+  event("frame-number","change","2");
+  assert.deepEqual(counts(),[23,110,150]);
+  assert.deepEqual(shown(),[47,99,41]);
+});
+
+test("whole contour uses its own saved readings, dynamic help and independent curve",async t=>{
+  const data=fixture(),field=data.fields[0];
+  field.regionFluorescence.version=3;
+  for(const frame of field.frames)for(const o of frame.objects)o[25][0].push(80+frame.sourceFrame,75+frame.sourceFrame,500+frame.sourceFrame,0,"实测");
+  const {d,w,$,click,event,downloads}=mount(t,{data,query:"?zone=whole&reading=net"});
+  const btn=d.querySelector("[data-zone=whole]");
+  assert.equal($("regionHeading").textContent,"全轮廓内平均荧光");
+  assert.equal($("signalValue").textContent,"76.00");
+  assert.equal($("signalChart").querySelectorAll("circle").length,3);
+  assert.match($("group").href,/metric=wholeNet/);
+  btn.getBoundingClientRect=()=>({left:300,right:400,top:90,bottom:150});
+  btn.focus();
+  d.dispatchEvent(new w.Event("scroll"));
+  assert.equal($("control-tip").hidden,false);
+  assert.match($("control-tip").textContent,/501 像素/);
+  assert.match($("control-tip").textContent,/81\.00 − 5\.00/);
+  event("frame-number","change","2");
+  await Promise.resolve();
+  assert.match($("control-tip").textContent,/502 像素/);
+  assert.equal($("signalValue").textContent,"77.00");
+  click("pair");
+  assert.equal(btn.getAttribute("aria-pressed"),"false");
+  assert.equal(d.querySelectorAll("#zones [aria-pressed=true]").length,2);
+  click("pair");
+  assert.equal(btn.getAttribute("aria-pressed"),"true");
+  click("download-single");
+  const csv=await downloads.at(-1).file.text();
+  for(const key of ["core","mem","inner","whole"])for(const mode of ["mean","net"])
+    assert.ok(csv.includes(w.GUVSignalColumns.name(key,mode)));
+  assert.match(csv,/"82","77","502"/);
+});
+
+test("legacy records never infer a whole mean from the saved bands",t=>{
+  const {d,$}=mount(t,{query:"?zone=whole"});
+  const btn=d.querySelector("[data-zone=whole]");
+  assert.equal(btn.querySelector("b").textContent,"—");
+  assert.match(btn.dataset.tip,/旧项目/);
+  btn.click();
+  assert.equal($("regionHeading").textContent,"固定核心平均荧光");
+});
+
+test("explain the existing ranking without changing the roster, draft or weights",async t=>{
+  for(const trial of [false,true]){
+    const data=fixture({stage:trial?"trial":"review"});
+    const {w,d,$,click,requests,event}=mount(t,{page:trial?"GUV预览.html":"index.html",data});
+    w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+    w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event("close"));};
+    const draft=JSON.stringify(w.localStorage);
+    assert.equal($("top-enabled").checked,false);
+    click("score-help");
+    assert.match(d.querySelector(".score-guide").textContent,/60%.*40%/);
+    d.querySelector(".score-head button").click();
+    assert.equal($("top-enabled").checked,false);
+    assert.equal(JSON.stringify(w.localStorage),draft);
+    click("top-enabled");
+    event("top-limit","input","1");
+    const box=$("top-rank-content").closest("details");
+    box.open=true;
+    box.dispatchEvent(new w.Event("toggle"));
+    const s=d.querySelector("#top-rank-content button.score-link");
+    assert.ok(s);
+    assert.equal(s.textContent,"990");
+    const ranked=JSON.stringify(w.localStorage);
+    s.click();
+    const result=d.querySelector(".score-guide").textContent;
+    assert.match(result,/01_00_G01 · 990 分/);
+    assert.match(result,/1000 × 60% ＋ 974 × 40%/);
+    assert.match(result,/97.0%/);
+    assert.match(result,/96.0%/);
+    d.querySelector(".score-head button").click();
+    assert.equal(JSON.stringify(w.localStorage),ranked);
+    assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+    assert.equal($("top-limit").value,"1");
+  }
+});
+
+test("quality changes ranks and coverage in place, formulas and confirmation agree",async t=>{
+  const data=fixture();
+  for(const fr of data.fields[0].frames){
+    const a=fr.objects[0];a[24].edgeCoverage=.7;a[24].gapFraction=.18;
+    if(fr.sourceFrame>1)a[20]=a[19]=null;
+    if(fr.sourceFrame>1){const b=fr.objects[2];b[24].edgeCoverage=1;b[24].gapFraction=0;}
+  }
+  const {w,d,$,event,click,requests}=mount(t,{data});
+  event("top-limit","input","1");
+  $("top-review").open=true;event("top-review","toggle");
+  const row=()=>d.querySelector("#top-rank-content tbody tr")?.textContent;
+  assert.match(row(),/G01/);
+  assert.equal($("quality-controls").hidden,false);
+  event("quality-preset","change","edges");
+  assert.match(row(),/G03/);
+  assert.equal($("frame-in").textContent,"0");
+  d.querySelector("#top-rank-content .score-link").click();
+  assert.match(d.querySelector(".score-guide").textContent,/× 25% ＋ 1000 × 75%/);
+  d.querySelector(".score-head button").click();
+  event("quality-minimumCoverage","input","67");
+  assert.match(row(),/G01/);
+  event("quality-minimumMeasured","input","50");
+  assert.equal(row(),undefined);
+  assert.equal($("quality-preset").value,"custom");
+  click("quality-reset");
+  assert.match(row(),/G01/);
+  event("quality-preset","change","size");
+  assert.match(row(),/G03/);
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+  click("flow-confirm");await sleep(30);
+  const body=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(body.action,"confirm");
+  assert.equal(body.selection.quality.minimumMeasured,90);
+  assert.equal(body.selection.quality.measurement,50);
+  assert.equal(body.selection.topN,1);
+  await sleep(680);
+});
+
+test("extended recovery uses independent gates and quality in trial handoff",async t=>{
+  const {w,d,$,event,click,requests}=mount(t,{page:"GUV预览.html",data:fixture({stage:"trial"})});
+  click("top-enabled");event("quality-preset","change","continuous");
+  event("tracking-strength","input","12");event("tracking-strength","change");
+  assert.equal($("relink-extended").hidden,false);
+  assert.match($("tracking-strength-value").textContent,/12/);
+  assert.equal($("stability-mode").value,"balanced");
+  for(let i=0;i<=12;i++)assert.equal(w.GUVStability.strengthNumber(w.GUVStability.strengthSettings(i).relink),i);
+  click("applyTrial");await sleep(30);
+  const body=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(body.relink.max_gap,12);
+  assert.equal(body.quality.minimumCoverage,80);
+  await sleep(680);
+});
+
 test("current frame, selections, filters, anchor, undo, measurements",async t=>{
   const {$,d,event,click}=mount(t);
   assert.equal($("frame-found").textContent,"2");
   assert.equal($("frame-in").textContent,"2");
   assert.equal($("frame-clear").textContent,"1");
   assert.equal($("selected").textContent,"01_00_G01");
+  assert.match($("reason").textContent,/检测直径 31/);
   assert.equal($("signalChart").querySelectorAll("circle").length,3);
   assert.equal($("diameterChart").querySelectorAll("circle").length,3);
   event("open-filter","change","selected");
@@ -123,9 +379,10 @@ test("current frame, selections, filters, anchor, undo, measurements",async t=>{
   assert.equal($("observations").rows.length,3);
   const [first,,last]=[...$("observations").rows];
   assert.equal(first.cells.length,last.cells.length);
-  assert.equal(last.cells[2].textContent,"2.00");
-  assert.equal(last.cells[3].textContent,"3.00");
-  assert.equal(last.cells[4].textContent,"1.00");
+  assert.equal(last.cells[2].textContent,"—"); // Legacy project, no whole-contour estimate.
+  assert.equal(last.cells[3].textContent,"2.00");
+  assert.equal(last.cells[4].textContent,"3.00");
+  assert.equal(last.cells[5].textContent,"1.00");
 });
 
 test("current track CSV includes actual measurements and frame exclusion",async t=>{
@@ -138,6 +395,147 @@ test("current track CSV includes actual measurements and frame exclusion",async 
   assert.match(text,/"102"/);
   click("download");click("primary");
   assert.equal(downloads.length,3);
+});
+
+test("undo refreshes saved status and a size filter never turns the remove list into an add list",t=>{
+  const data=fixture({stage:"confirmed"});
+  data.simpleAnalysis.groupSummaryVersion=2;
+  const {$,d,event,click}=mount(t,{data});
+  assert.equal($("flow-results").hidden,false);
+  d.querySelector("#tracks .change").click();
+  assert.equal($("flow-results").hidden,true);
+  assert.match($("flow-title").textContent,/名单已调整/);
+  click("undo");
+  assert.equal($("flow-results").hidden,false);
+  assert.equal($("flow-confirm").hidden,true);
+  assert.match($("flow-title").textContent,/已确认/);
+  click("mask-frame");click("undo");
+  assert.equal($("flow-results").hidden,false);
+  event("flow-high","input","25");
+  assert.equal($("tracks").dataset.tab,"kept");
+  assert.equal(d.querySelector("#tracks .track").dataset.id,"01_00_G02");
+  assert.match($("selection-object").textContent,/未入选/);
+  click("next");assert.equal($("tracks").dataset.tab,"kept");
+  click("candidates");assert.equal($("tracks").dataset.tab,"candidates");
+});
+
+test("simple table shares live filters, masks and numeric precision without modifying full exports",async t=>{
+  const {w,$,d,click,event,downloads,requests}=mount(t,{online:false});
+  const preset=name=>d.querySelector('#mx-presets [data-metric="'+name+'"]').click();
+  click("download");click("custom-export");
+  assert.equal($("mx-dialog").open,true);
+  assert.equal($("mx-table").rows.length,4);
+  assert.equal($("mx-table").rows[0].cells.length,6);
+  assert.equal($("mx-table").rows[1].cells[2].textContent,"2");
+  assert.equal($("mx-table").rows[1].cells[3].textContent,"21.5");
+  preset("counts");assert.deepEqual([...$("mx-table").rows[1].cells].map(c=>c.textContent),["01_00","1","2","1","2"]);
+  preset("regions");click("mx-save");
+  const text=await downloads.at(-1).file.text();
+  assert.match(text,/膜区减内部平均荧光差（原始）均值 \(ADU\)/);
+  assert.match(text,/"59"/);
+  click("mx-empty");assert.equal($("mx-save").disabled,true);
+  click("mx-m-area");click("mx-remember");click("mx-close");
+  click("download");assert.equal(await downloads[0].file.text(),await downloads.at(-1).file.text());
+  assert.doesNotMatch(w.localStorage.getItem("guv.metric-export.columns.v1"),/G01|synthetic|01_00/);
+  click("mask-frame");click("custom-export");
+  assert.equal($("mx-m-area").checked,true);
+  assert.equal($("mx-m-diameter").checked,false);
+  preset("track");event("mx-id","change","01_00_G01");
+  assert.deepEqual([...$("mx-table").rows[1].cells].slice(2,7).map(c=>c.textContent),["2","3","2","32.5","2"]);
+  event("mx-mode","change","object");
+  assert.equal($("mx-table").rows.length,3);
+  click("mx-close");click("undo");event("flow-low","input","29");click("custom-export");preset("counts");
+  assert.equal($("mx-table").rows[1].cells[4].textContent,"1");
+  click("mx-close");
+  assert.equal(requests.filter(r=>r.body).length,0);
+});
+
+test("a portable layout contains no values and time cropping never reselects tracks",async t=>{
+  const {$,event,click,downloads,d}=mount(t,{online:false});
+  click("custom-export");
+  d.querySelector('[data-metric="track"]').click();
+  event("mx-first","input","2");event("mx-last","input","2");
+  assert.equal($("mx-table").rows.length,4);
+  assert.deepEqual([...$("mx-table").rows[1].cells].slice(2,6).map(c=>c.textContent),["2","2","1","32"]);
+  event("mx-last","input","1");assert.equal($("mx-save").disabled,true);
+  click("mx-range-reset");assert.equal($("mx-save").disabled,false);
+  assert.equal($("mx-table").rows[1].cells[4].textContent,"3");
+  click("mx-template");
+  const file=downloads.at(-1).file;
+  const recipe=JSON.parse(await file.text());
+  assert.equal(recipe.settings.mode,"track");
+  assert.deepEqual(Object.keys(recipe.settings).sort(),["columns","mode","sd","source","time","valid"]);
+  assert.deepEqual(recipe.settings.columns,["diameter","area"]);
+  click("mx-empty");assert.equal($("mx-save").disabled,true);
+  Object.defineProperty($("mx-open"),"files",{value:[file],configurable:true});
+  event("mx-open","change");await sleep(15);
+  assert.equal($("mx-save").disabled,false);
+  Object.defineProperty($("mx-open"),"files",{value:[new Blob(["{}"])]});
+  event("mx-open","change");await sleep(15);
+  assert.match($("mx-status").textContent,/有效/);
+  assert.equal($("mx-m-diameter").checked,true);
+  click("mx-close");assert.equal($("frame-in").textContent,"2");
+});
+
+test("a confirmed sheet never incorporates draft masks, selection settings or edits",async t=>{
+  const data=fixture({stage:"confirmed"});
+  data.simpleAnalysis.excludedObservations={"01_00":["1:01_00_G01"]};
+  const {w,$,event,click}=mount(t,{data});
+  click("mask-frame");event("flow-low","input","29");
+  const flow=w.GUVReviewFlow(data);
+  const sheet=w.GUVSelectionModel(data,flow,{savedOnly:true});
+  const view=w.GUVMetricExport.plan(sheet,{mode:"frame",columns:["count"]});
+  assert.deepEqual([...view.entries()].map(row=>row.at(-1)),[1,3,3]);
+  assert.equal(sheet.edit,undefined);
+  const report=mount(t,{data,page:"数据简表.html"});
+  assert.match(report.$("mx-source").textContent,/已确认/);
+  assert.equal(report.$("mx-table").rows[1].cells[2].textContent,"1");
+  assert.equal(report.$("mx-full").hidden,false);
+  const unsaved=mount(t,{data:fixture(),page:"数据简表.html"});
+  assert.match(unsaved.$("mx-confirmed").textContent,/请从完整复核/);
+});
+
+test("frozen exports follow the exact published indices and reject a mismatched timeline",t=>{
+  const data=fixture({stage:"confirmed"});
+  data.confirmedRoster={version:1,fields:{"01_00":[null,[2,3,2,[0,2]],[3,3,2,[]]]}};
+  const {w,$,click,event}=mount(t,{data,page:"数据简表.html"});
+  w.GUVStability.select=()=>{throw Error("unexpected ranking")};
+  click("mx-m-area");
+  const rows=$("mx-table").rows;
+  assert.equal(rows.length,3);
+  assert.deepEqual([...rows[1].cells].map(c=>c.textContent),["01_00","2","2","26","2"]);
+  assert.equal(rows[2].cells[2].textContent,"0");
+  event("mx-mode","change","object");
+  assert.deepEqual([...$("mx-id").options].map(c=>c.value),["","01_00_G01","01_00_G03"]);
+  const broken=structuredClone(data);broken.confirmedRoster.fields["01_00"][1][0]=3;
+  const bad=mount(t,{data:broken,page:"数据简表.html"});
+  assert.ok(bad.$("mx-save").disabled);assert.match(bad.$("mx-summary").textContent,/不匹配/);
+});
+
+test("mixed units, missing channels, empty measurements and anchor windows remain explicit",async t=>{
+  const data=fixture({scope:"anchor"});
+  const f=data.fields[0],next=structuredClone(f);
+  next.key="02_00";next.spatialUnit="µm";next.signalUnit="灰度";
+  next.channels[0].name="Cy5";delete next.regionFluorescence;
+  for(const fr of next.frames)fr.objects=[];
+  data.fields.push(next);data.smartAnalysis.ranges["µm"]=[0,35];
+  data.simpleAnalysis.cohort.frames={"01_00":2,"02_00":2};
+  const {w}=mount(t,{data});
+  const sheet=w.GUVSelectionModel(data,w.GUVReviewFlow(data),{savedOnly:true});
+  const plan=spec=>w.GUVMetricExport.plan(sheet,{mode:"frame",valid:true,...spec});
+  const both=plan({columns:["diameter","area","raw","count"]});
+  assert.equal(both.count(),4);
+  for(const u of ["长度单位","面积单位","强度单位"])assert.ok(both.headers.includes(u));
+  const rows=[...both.entries()];
+  assert.ok(rows.every(r=>r[1]>=2&&r.length===both.headers.length));
+  assert.ok(rows[2].includes("µm²"));
+  assert.deepEqual(Array.from(rows[2]).slice(-5),[null,0,null,null,0]);
+  const filtered=plan({columns:["raw"],channel:w.GUVMetricExport.identity(f.channels[0])});
+  assert.equal(filtered.skipped,1);
+  assert.equal(filtered.count(),2);
+  assert.ok(!filtered.headers.includes("强度单位"));
+  assert.equal(plan({columns:[]}).count(),0);
+  assert.equal(plan({mode:"object",columns:["diameter"],field:next.key}).count(),0);
 });
 
 test("switching away from a raw restart requires a rebuilt timeline", t=>{
@@ -172,13 +570,20 @@ test("advanced plans are debounced and separate from instantaneous filters",asyn
   event("flow-low","input","12");event("flow-high","input","50");
   event("tracking-strength","input","10");event("tracking-strength","change");
   assert.equal($("flow-apply").hidden,true);
+  assert.equal($("draft-changes").hidden,false);
+  assert.match($("draft-lines").textContent,/检测直径（px）.*12–50/);
+  assert.match($("flow-low").dataset.tip,/原图像素/);
   assert.equal($("raw-window").hidden,true);
   click("flow-tune");event("area_boundary","change","disk");event("area_boundary","change","rim");
   assert.equal($("flow-confirm").hidden,true);
   await sleep(480);
   const plans=requests.filter(r=>r.url==="review-api/plan");
   assert.equal(plans.length,1);assert.equal(plans[0].body.strategy.area_boundary,"rim");
+  assert.equal($("custom-export").disabled,true);
+  assert.match($("draft-lines").textContent,/面积边界.*自动 → 膜峰/);
   assert.match($("apply-impact").textContent,/更新实测/);click("flow-use-saved");
+  assert.equal($("draft-changes").hidden,true);
+  assert.equal($("custom-export").disabled,false);
   assert.equal($("apply-impact").hidden,true);assert.equal($("flow-confirm").hidden,false);
 });
 
@@ -230,6 +635,27 @@ test("zero detections, old data without rings, and mixed field units",t=>{
   click("flow-use-saved");assert.equal($("flow-low").value,"0");
 });
 
+test("optional morphology is confirmed without rerunning detection or changing selection",async t=>{
+  const data=fixture({stage:"confirmed"});
+  data.simpleAnalysis.shapeMode="off";data.simpleAnalysis.groupSummaryVersion=2;
+  const {$,click,event,requests}=mount(t,{data});
+  assert.equal($("shape-option").hidden,false);
+  assert.equal($("shape-mode").value,"off");
+  assert.equal($("flow-confirm").hidden,true);
+  const before=$("frame-in").textContent;
+  event("shape-mode","change","cluster");
+  assert.equal($("flow-confirm").hidden,false);
+  assert.equal($("flow-apply").hidden,true);
+  assert.equal($("frame-in").textContent,before);
+  event("shape-mode","change","off");
+  assert.equal($("flow-confirm").hidden,true);
+  event("shape-mode","change","cluster");
+  click("flow-confirm");await sleep(20);
+  const body=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(body.action,"confirm");assert.equal(body.shapeMode,"cluster");
+  assert.equal(body.selection,undefined);
+});
+
 test("event parameters validate before confirming and do not recompute tracks",async t=>{
   const {$,event,click,requests}=mount(t);
   click("event-enabled");
@@ -249,13 +675,16 @@ test("event parameters validate before confirming and do not recompute tracks",a
 });
 
 test("a change to detection policy survives navigation, invalid numbers block trial",async t=>{
-  const {$,w,event,click,requests}=mount(t,{page:"GUV预览.html",query:"?workers=15&trialFrames=-1",data:fixture({stage:"trial"})});
+  const {$,w,event,click,requests}=mount(t,{page:"GUV预览.html",query:"?workers=33&trialFrames=-1",data:fixture({stage:"trial"})});
   assert.equal($("trial-workers").value,"4");
   assert.equal($("n").value,"3");
   event("detection_policy","change","quality");
   const key=Object.keys(w.localStorage).find(k=>k.startsWith("guv-review-settings:"));
   assert.equal(JSON.parse(w.localStorage[key]).draft.strategy.detection_policy,"quality");
-  event("trial-workers","input","13");
+  event("trial-workers","input","32");
+  assert.equal($("trial-workers").checkValidity(),true);
+  event("trial-workers","input","33");
+  assert.equal($("trial-workers").checkValidity(),false);
   click("applyTrial");
   event("trial-workers","input","4");
   event("n","input","");
@@ -271,6 +700,26 @@ test("legacy analysis still starts and renders the original observation table",t
   assert.equal($("observations").rows.length,3);
   event("frame-number","change","3");
   assert.match($("main-frame-label").textContent,/3 帧/);
+});
+
+test("legacy review masks saturated core and rim readings without losing the interior",t=>{
+  const data=fixture();delete data.simpleAnalysis;
+  for(const frame of data.fields[0].frames){
+    const obj=frame.objects[0];
+    obj[13][0]=[754.35,100,110,644.35,null,1,100,"达到编码上限"];
+    obj[25][0][3]=1;
+  }
+  const {$,event}=mount(t,{data,online:false});
+  event("frame-number","change","2");
+  const rows=Array.from($("observations").rows);
+  assert.equal(rows.length,3);
+  for(const row of rows){
+    assert.equal(row.cells[1].textContent,"—");
+    assert.equal(row.cells[3].textContent,"—");
+    assert.notEqual(row.cells[4].textContent,"—");
+  }
+  assert.match(rows[1].textContent,/达到编码上限/);
+  assert.match($("coverage").textContent,/当前通道核心有效 2/);
 });
 
 test("old drafts receive missing options and corrupted drafts cannot break review",t=>{
@@ -358,4 +807,103 @@ if(process.env.GUV_REVIEW_BENCH==="1")test("synthetic benchmark, 100 frames × 5
   for(let k=0;k<5;k++)event("flow-low","input",String(15+k));
   const end=performance.now();
   t.diagnostic(JSON.stringify({mountMs:ready-start,perFrameMs:(scrub-ready)/20,perFilterMs:(end-scrub)/5}));
+});
+
+test("acquisition follows the measured channel and frame, keeps missing exposure blank and never renders vendor markup",async t=>{
+  const data=fixture(), field=data.fields[0];
+  field.acquisition={version:1,scene:1,z:2};
+  field.channels.push({id:1,name:"Cy5"});
+  field.frames.forEach((fr,i)=>{
+    fr.acquisition={0:{exposure_ms:i===1?null:40+i,pixel_um_x:.25,pixel_um_y:.25,detector:"<img src=x>"},
+      1:{exposure_ms:120+i,exposure_source:"OME Plane ExposureTime（s）"}};
+    fr.objects.forEach(o=>{o[13][1]=o[13][0];o[25][1]=o[25][0];});
+  });
+  field.frames[0].contactRegions=[[2,4,16,24]];
+  const {$,d,event,requests}=mount(t,{data});
+  assert.match($("frame-extra").dataset.tip,/细腰/);
+  assert.equal($("acquisition-panel").hidden,false);
+  assert.match($("acquisition-current").textContent,/Z2.*GFP.*40 ms/);
+  assert.equal($("acquisition-download").hidden,false);
+  assert.equal($("acquisition-csv").getAttribute("href"),"results/成像参数.csv");
+  $("acquisition-panel").open=true;
+  await sleep(15);
+  assert.match($("acquisition-scale").textContent,/px.*文件有标定.*未采用/);
+  assert.match($("acquisition-content").textContent,/<img src=x>/);
+  assert.equal($("acquisition-content").querySelector("img"),null);
+  const active=()=>d.querySelector("#acquisition-content tr[data-param=exposure_ms] .acq-active").textContent;
+  assert.equal(active(),"40 ms");
+  d.querySelector('#acquisition-content button[data-channel="1"]').click();
+  assert.equal($("channel").value,"1");
+  assert.equal(active(),"120 ms");
+  event("frame-number","change","2");
+  assert.equal($("frame-extra").dataset.tip,undefined);
+  assert.equal(active(),"121 ms");
+  event("channel","change","0");
+  assert.equal(active(),"未记录可用曝光");
+  assert.ok(!requests.some(req=>req.url==="review-api/apply"));
+});
+
+test("projects without a saved acquisition record have no broken link",t=>{
+  const {$}=mount(t);
+  assert.equal($("acquisition-panel").hidden,true);
+  assert.equal($("acquisition-download").hidden,true);
+});
+
+// Simulate the app's desktop-only src rewrite without fetching anything.
+async function startup(t,{offline=false,missing=false,brokenModule=false,body=fixture()}={}){
+  const {window:w}=new JSDOM(src("index.html"),{runScripts:"outside-only",url:"http://127.0.0.1/review/"});
+  t.after(()=>w.close());
+  const d=w.document,$=id=>d.getElementById(id),loaded=[],requests=[];
+  const scripts=Array.from(d.querySelectorAll("script[src]"),s=>s);
+  const dataIndex=scripts.findIndex(s=>s.getAttribute("src")==="data/study.js");
+  assert.ok(dataIndex>=0);
+  const expected=scripts.slice(dataIndex+1).map(s=>s.getAttribute("src"));
+  if(!offline)for(const s of scripts.slice(dataIndex)){
+    s.dataset.guvSrc=s.getAttribute("src");
+    s.removeAttribute("src");
+  }
+  d.head.append=script=>{
+    loaded.push(script.getAttribute("src"));
+    if(brokenModule)return script.onerror(new Error("mock unavailable"));
+    if(loaded.at(-1)==="viewer.js")w.GUVReviewReady();
+    script.onload();
+  };
+  w.fetch=async path=>{
+    requests.push(path);
+    return {ok:!missing,headers:{get:()=>"40000000"},json:async()=>body};
+  };
+  w.eval($("review-bootstrap").textContent);
+  assert.equal($("review-loading").hidden,false);
+  if(offline)w.GUVReviewReady();
+  d.dispatchEvent(new w.Event("DOMContentLoaded"));
+  await sleep(0);
+  return {w,$,loaded,requests,expected};
+}
+
+test("desktop starts once from JSON in dependency order, never compiling the study script",async t=>{
+  const body=fixture(),{w,$,loaded,requests,expected}=await startup(t,{body});
+  assert.equal(w.GUV_STUDY,body);
+  assert.equal($("review-loading").hidden,true);
+  assert.deepEqual(requests,["review-api/study"]);
+  assert.deepEqual(loaded,expected);
+  assert.equal(loaded.at(-1),"viewer.js");
+  assert.ok(!loaded.includes("data/study.js"));
+});
+
+test("an interrupted read, missing fields or missing UI script leaves a retry and recovery instructions",async t=>{
+  for(const opts of [{missing:true},{body:{fields:[]}},{brokenModule:true}]){
+    const {$,loaded,requests}=await startup(t,opts);
+    assert.equal($("review-loading").hidden,false);
+    assert.equal($("review-retry").hidden,false);
+    assert.match($("review-loading-message").textContent,/NAS/);
+    assert.deepEqual(requests,["review-api/study"]);
+    assert.ok(!loaded.includes("viewer.js")&&!loaded.includes("data/study.js"));
+  }
+});
+
+test("detached review retains deferred data, with no desktop API request",async t=>{
+  const {$,requests,loaded}=await startup(t,{offline:true});
+  assert.equal($("review-loading").hidden,true);
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(loaded,[]);
 });

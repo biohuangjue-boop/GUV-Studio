@@ -10,7 +10,10 @@ from datetime import datetime
 from pathlib import Path
 from statistics import median
 
+from guvstudio.measurement import region_signal
+from guvstudio.measurement.validity import core_clipped, core_valid
 from guvstudio.project.study import read_study
+from guvstudio.reporting import fluorescence as fluor
 from guvstudio.selection.clear_rules import evaluate
 from guvstudio.selection.clear_rules import validate as validate_clarity
 
@@ -302,19 +305,15 @@ _DETAIL = [
     "所选面积边界",
     "边缘状态",
     "定位来源",
-    "已保存ROI半径",
+    "固定核心半径",
     "主通道",
-    "原始均值",
-    "中位数",
-    "背景P20",
-    "扣背景均值",
-    "F/F₀",
-    "F₀",
-    "F₀原始帧",
-    "达到编码上限(%)",
-    "ROI像素数",
-    "定量状态",
+    *fluor.CORE_HEADERS,
+    fluor.CORE_RATIO,
+    "固定核心F₀",
+    "固定核心F₀原始帧",
+    *fluor.CORE_STATUS,
     "强度单位",
+    *region_signal.HEADERS,
 ]
 _SIGNALS = [
     "视野编号",
@@ -327,19 +326,15 @@ _SIGNALS = [
     "通道名",
     "身份待定",
     "当帧定位",
-    "原始均值",
-    "中位数",
-    "背景P20",
-    "扣背景均值",
-    "F/F₀",
-    "F₀",
-    "F₀原始帧",
-    "达到编码上限(%)",
-    "ROI像素数",
-    "定量状态",
+    *fluor.CORE_HEADERS,
+    fluor.CORE_RATIO,
+    "固定核心F₀",
+    "固定核心F₀原始帧",
+    *fluor.CORE_STATUS,
     "强度单位",
-    "已保存ROI半径",
+    "固定核心半径",
     "尺寸单位",
+    *region_signal.HEADERS,
 ]
 _TOTALS = [
     "视野编号",
@@ -357,13 +352,14 @@ _TOTALS = [
     "身份待定排除数",
     "对照帧未观测数",
     "入选身份待定实测数",
-    "入选主通道有读数",
-    "主通道原始均值的中位数",
-    "主通道F/F₀中位数",
+    "入选主通道固定核心有效数",
+    fluor.CORE_MAIN_MEDIAN,
+    "主通道" + fluor.CORE_RATIO + "中位数",
     "正式直径中位数",
     "正式面积中位数",
     "尺寸单位",
     "强度单位",
+    *("主通道" + col for col in fluor.REGION_MEDIAN_HEADERS),
 ]
 _CHANNEL_TOTALS = [
     "视野编号",
@@ -375,13 +371,14 @@ _CHANNEL_TOTALS = [
     "通道名",
     "本帧入选数",
     "入选有定位数",
-    "有原始读数",
-    "达到编码上限数",
-    "原始均值的中位数",
-    "扣背景均值的中位数",
-    "有F/F₀数",
-    "F/F₀中位数",
+    "固定核心有效数",
+    "固定核心达到编码上限数",
+    fluor.CORE_RAW + "的中位数",
+    fluor.CORE_NET + "的中位数",
+    "有固定核心F/F₀数",
+    fluor.CORE_RATIO + "中位数",
     "强度单位",
+    *fluor.REGION_MEDIAN_HEADERS,
 ]
 _MEMBERS = [
     "视野编号",
@@ -440,30 +437,23 @@ def _stats(obj, cid):
     return channels.get(str(cid)) if channels else None
 
 
-def _valid_baseline(stats):
-    return (
-        stats is not None
-        and stats[7] == "实测"
-        and _number(stats[0]) is not None
-        and stats[0] > 0
-        and stats[6] > 0
-        and stats[5] == 0
-    )
+def _valid_baseline(obj, cid):
+    stats = _stats(obj, cid)
+    return obj is not None and core_valid(stats, obj[3]) and stats[0] > 0
 
 
 def _channel_values(obj, cid, baseline, anchor_frame, reference_mode, relative, clear_only=False):
     anchor = _stats(baseline, cid)
-    f0 = anchor[0] if relative and _valid_baseline(anchor) else None
+    f0 = anchor[0] if relative and _valid_baseline(baseline, cid) else None
     stats = _stats(obj, cid)
     if stats is None:
         status = "当帧未检出" if obj is None else "通道未保存"
         return [None, None, None, None, None, f0, anchor_frame, None, None, status]
     ratio = None
-    if relative and not reference_mode:
+    good = core_valid(stats, obj[3])
+    if relative and good and not reference_mode:
         ratio = _number(stats[4])
-    elif (
-        relative and f0 is not None and stats[7] == "实测" and stats[5] == 0 and _number(stats[0]) is not None
-    ):
+    elif relative and good and f0 is not None:
         if (
             _number(obj[3]) is not None
             and _number(baseline[3]) is not None
@@ -503,7 +493,8 @@ def _write_field(selection, writers, cancel, progress):
         counts = preview["counts"]
         stamp = [key, source, name, t, frame.get("minute")]
         stats_by_channel = {
-            c["id"]: {"raw": [], "net": [], "ratio": [], "saturated": 0} for c in field["channels"]
+            c["id"]: {"raw": [], "net": [], "ratio": [], "saturated": 0, "regions": []}
+            for c in field["channels"]
         }
         sizes, areas = [], []
         uncertain = 0
@@ -564,10 +555,10 @@ def _write_field(selection, writers, cancel, progress):
                     channel_anchor, channel_frame = anchor, anchor_frame
                     if spec.clear_only:
                         if not reference_mode:
-                            if _valid_baseline(_stats(obj, cid)):
+                            if _valid_baseline(obj, cid):
                                 first_valid.setdefault((id_, cid), (obj, t))
                             channel_anchor, channel_frame = first_valid.get((id_, cid), (None, None))
-                        elif not _valid_baseline(_stats(anchor, cid)):
+                        elif not _valid_baseline(anchor, cid):
                             channel_anchor, channel_frame = None, None
                         if not relative:
                             channel_anchor, channel_frame = None, None
@@ -580,20 +571,41 @@ def _write_field(selection, writers, cancel, progress):
                         relative,
                         spec.clear_only,
                     )
-                raw, _, _, net, ratio, _, _, clipped, _, _ = measured
+                raw, _, _, net, ratio, *_ = measured
                 agg = stats_by_channel[cid]
-                if raw is not None:
+                core = _stats(measured_obj, cid)
+                if core_valid(core, roi):
                     agg["raw"].append(raw)
-                if net is not None:
-                    agg["net"].append(net)
-                if ratio is not None:
-                    agg["ratio"].append(ratio)
-                agg["saturated"] += int(clipped is not None and clipped > 0)
+                    if _number(net) is not None:
+                        agg["net"].append(net)
+                    if ratio is not None:
+                        agg["ratio"].append(ratio)
+                if core:
+                    agg["saturated"] += int(core_clipped(core))
+                regions = (
+                    region_signal.from_observation(measured_obj, cid)
+                    if measured_obj is not None
+                    else [None, None, None, None, measured[-1]] * 3
+                )
+                agg["regions"].append(regions)
                 writers["signals"].writerow(
-                    [*stamp, id_, cid + 1, c["name"], label, pos, *measured, signal_unit, roi, unit, *extra]
+                    [
+                        *stamp,
+                        id_,
+                        cid + 1,
+                        c["name"],
+                        label,
+                        pos,
+                        *measured,
+                        signal_unit,
+                        roi,
+                        unit,
+                        *regions,
+                        *extra,
+                    ]
                 )
                 if cid == primary:
-                    primary_name, main_values = c["name"], measured
+                    primary_name, main_values, main_regions = c["name"], measured, regions
             geometry = (
                 [
                     obj[1],
@@ -626,9 +638,12 @@ def _write_field(selection, writers, cancel, progress):
                     primary_name,
                     *main_values,
                     signal_unit,
+                    *main_regions,
                     *extra,
                 ]
             )
+        for agg in stats_by_channel.values():
+            agg["region_medians"] = fluor.region_medians(agg["regions"])
         agg = stats_by_channel[primary]
         audit_counts = (
             [
@@ -661,6 +676,7 @@ def _write_field(selection, writers, cancel, progress):
                 _median(areas),
                 unit,
                 signal_unit,
+                *agg["region_medians"],
                 *audit_counts,
             ]
         )
@@ -680,6 +696,7 @@ def _write_field(selection, writers, cancel, progress):
                     len(agg["ratio"]),
                     _median(agg["ratio"]),
                     signal_unit,
+                    *agg["region_medians"],
                     *audit_counts,
                 ]
             )
@@ -781,14 +798,14 @@ def export_selection(project, spec, destination, field_keys=None, progress=None,
             ],
             warnings=project.warnings,
             diameterDefinitions={"detected": "精修前原始检测直径", "measured": "正式实测轮廓的等效直径"},
-            baseline="各通道以所选原始对照帧的有效已保存ROI均值为F₀"
+            baseline="各通道以所选原始对照帧的有效固定核心平均荧光（原始）为F₀"
             if spec.mode == "reference"
             else "保留母项目每条轨迹首次观测时的各通道基线与比值",
-            roi="保留母项目每次观测的已保存ROI，筛选不重新测量原图。",
+            roi="沿用母项目已保存的固定核心及各分区读数，筛选时不重测原图。旧项目未保存的分区留空。",
         )
         if spec.clear_only:
             provenance["baseline"] = (
-                "各通道使用形态合格的原始对照帧有效ROI均值。该通道参考值无效时留空。"
+                "各通道使用形态合格的原始对照帧有效固定核心平均荧光（原始）。该通道参考值无效时留空。"
                 if spec.mode == "reference"
                 else "各编号各通道使用首次入选且形态、通道原始读数均合格的观测作为F₀。"
             )

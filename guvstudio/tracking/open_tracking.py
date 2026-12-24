@@ -260,7 +260,7 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
     from guvstudio.tracking.enrollment import enrolled_indices
 
     original_frames = frames
-    if "bracketed" in plan.get("localRecovery", {}):
+    if "bracketed" in plan.get("localRecovery", {}) or "ringGap" in plan.get("localRecovery", {}):
         # A prior recommended fit already finalized this physical pool.
         primary_recovery = False
     local_rows = [[(j, o) for j, o in enumerate(fr["objects"]) if "recovery_evidence" in o] for fr in frames]
@@ -497,6 +497,17 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
         from guvstudio.tracking.bracket_recovery import attach_bracketed
 
         attach_bracketed(bracket_rows, tracks, plan, channel, cancel)
+    if primary_recovery:
+        from guvstudio.tracking.ring_gap import add_ring_gaps, enabled
+
+        if enabled(plan, options):
+            progress = None
+            if on_frame:
+
+                def progress(frame):
+                    on_frame("短缺口环边补测", 0, 0, frame)
+
+            add_ring_gaps(original_frames, plan, tracks, channel, cancel, progress)
     plan["cohort_numbers"] = [tr.number for tr in tracks]
     plan["open_identity"] = [
         dict(
