@@ -228,7 +228,7 @@ def verify_interrupted_install(setup, install, work):
 
 
 def verify_guides(bundle, resources):
-    for name in ("使用说明.html", "给AI的说明.md"):
+    for name in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         original = Path(__file__).resolve().parents[1] / "viewer" / name
         check(digest(original) == digest(resources / "viewer" / name), "Stale in-app guide")
         if bundle is not None:

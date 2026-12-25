@@ -54,13 +54,22 @@
     // retain their original deferred scripts, including the offline data.
     const modules = Array.from(document.querySelectorAll("script[data-guv-src]"));
     const desktop = modules.length > 0;
+    // Only our own review dependencies can block startup. An unrelated
+    // window error (for example a ResizeObserver notification) must not
+    // prevent fetching the project or permanently cover a working viewer.
+    const sources = new Map();
+    for (const entry of desktop ? modules : document.head.querySelectorAll("script[defer][src]")) {
+      const name = entry.dataset.guvSrc || entry.getAttribute("src");
+      if (!name || name === "control_help.js" || (desktop && name === "data/study.js")) continue;
+      sources.set(new URL(name, document.baseURI).href, name);
+    }
     const panel = document.getElementById("review-loading");
     const message = document.getElementById("review-loading-message");
     const retry = document.getElementById("review-retry");
     document.body.dataset.reviewLoading = "1";
     panel.hidden = false;
     let finished = false;
-    function finish(error) {
+    function finish(error, hint) {
       if (finished) return;
       finished = true;
       window.removeEventListener("error", failedScript, true);
@@ -71,30 +80,53 @@
         return;
       }
       document.getElementById("review-loading-title").textContent = "复核没有载入";
-      message.textContent = error + (desktop
-        ? " 请保持 GUV Studio 运行，检查结果目录是否可访问。若使用 NAS，可把整个结果目录复制到本机，再从桌面程序打开项目。"
-        : " 请完整解压项目，保留 data 和 frames 目录。也可从 GUV Studio 打开整个结果目录。");
+      message.textContent = error + " " + (hint || (desktop
+        ? "请保持 GUV Studio 运行，从「打开项目」重新进入。若项目在 NAS 上，请确认结果目录可访问。"
+        : "请完整解压项目，保留 data 和 frames 目录。也可从 GUV Studio 打开整个结果目录。"));
       retry.hidden = false;
       retry.onclick = () => location.reload();
     }
     function failedScript(event) {
-      if (event.target === window || event.target instanceof HTMLScriptElement) {
-        finish("复核页面或项目数据未能完整加载。");
-      }
+      const runtime = event.target === window;
+      const name = sources.get(runtime ? event.filename : event.target?.src);
+      if (!name || (!runtime && !(event.target instanceof HTMLScriptElement))) return;
+      if (name === "data/study.js") return finish("离线项目数据 data/study.js 无法载入。");
+      const line = runtime && event.lineno ? " 第 " + event.lineno + " 行" : "";
+      finish("复核组件 " + name + line + (runtime ? " 运行出错。" : " 未能载入。"),
+        desktop ? "请保持 GUV Studio 运行并重新载入。若仍失败，请将这条提示和软件版本发给开发者。" : null);
     }
     window.addEventListener("error", failedScript, true);
     window.GUVReviewReady = () => finish();
     document.addEventListener("DOMContentLoaded", async () => {
       if (finished) return;
       if (!desktop) return finish("未能打开离线复核。");
+      let component, received = 0, total = 0;
       try {
         // Parse the saved payload as JSON rather than compiling the whole
         // study as one script. Never retry a failed read as executable JS.
         const response = await fetch("review-api/study", {cache: "no-store"});
-        if (!response.ok) return finish("无法读取项目数据。");
-        const mb = Number(response.headers.get("Content-Length")) / 1048576;
-        if (mb >= 1) message.textContent = "正在载入 " + Math.ceil(mb) + " MB 的项目数据，请稍候。";
-        window.GUV_STUDY = await response.json();
+        if (response.status === 422) return finish("项目数据 data/study.js 不完整或格式无法识别。请等待写入或同步完成。");
+        if (response.status === 503) return finish("暂时无法读取项目的 data/study.js，请检查文件是否存在。");
+        if (!response.ok) return finish("无法读取项目数据" + (response.status ? "（HTTP " + response.status + "）" : "") + "。");
+        total = Number(response.headers.get("Content-Length"));
+        const mib = 1048576;
+        if (total >= mib) message.textContent = "正在载入 " + Math.ceil(total / mib) + " MiB 的项目数据，请稍候。";
+        if (total >= 32 * mib && response.body?.getReader) {
+          component = "study_stream.js";
+          const {readStudy} = await import("./study_stream.js");
+          component = null;
+          let last = -1;
+          window.GUV_STUDY = await readStudy(response, bytes => {
+            received = bytes;
+            const percent = Math.floor(100 * bytes / total);
+            if (percent === last) return;
+            last = percent;
+            message.textContent = "正在读取项目 " + percent + "%（" + Math.ceil(bytes / mib) +
+              " / " + Math.ceil(total / mib) + " MiB）";
+          });
+        } else {
+          window.GUV_STUDY = await response.json();
+        }
         const fields = window.GUV_STUDY?.fields;
         if (!Array.isArray(fields) || !fields.length) return finish("项目中没有可读取的视野。");
         message.textContent = "正在准备 " + fields.length + " 个视野的轨迹与读数。";
@@ -102,6 +134,7 @@
           const src = entry.dataset.guvSrc;
           if (src === "data/study.js") continue;
           if (finished) return;
+          component = src;
           await new Promise((resolve, reject) => {
             const script = document.createElement("script");
             script.onload = resolve;
@@ -111,8 +144,12 @@
           });
         }
         if (!finished) finish("未能初始化复核界面。");
-      } catch {
-        finish("项目数据不完整，或与桌面程序的连接已中断。");
+      } catch (error) {
+        if (component) return finish("无法载入复核组件 " + component + "。");
+        if (error instanceof SyntaxError) return finish("项目数据无法解析。请检查 data/study.js 是否已完整写入或同步。");
+        if (error instanceof RangeError) return finish("浏览器无法容纳此项目。请关闭其他大型项目后重试。");
+        const at = received && total ? "（已读取 " + Math.floor(100 * received / total) + "%）" : "";
+        finish("项目读取中断" + at + "。请检查网络或共享文件夹的连接后重新载入。");
       }
     }, {once: true});
   })();

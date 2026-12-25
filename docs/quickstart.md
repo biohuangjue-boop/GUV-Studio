@@ -1,6 +1,6 @@
 # 用 GUV Studio 跑通第一次分析
 
-适用 Windows 1.57.0。[下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · [参数与按钮速查](controls.md) · [完整说明](../viewer/阅读说明.md) · [测量方法](../viewer/分析方法.md)
+适用 Windows 1.57.1。[下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · [参数与按钮速查](controls.md) · [完整说明](../viewer/阅读说明.md) · [测量方法](../viewer/分析方法.md)
 
 **从 1.54.0 或 1.54.1 升级**　在首页点「检查更新 → 下载并更新」。这两个版本不会主动提示。升级后可在同一窗口勾选「启动时检查 GitHub 更新」，默认关闭。开启后每天最多检查一次，发现新版会改变首页按钮文字，是否安装由你决定。
 

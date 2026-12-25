@@ -850,7 +850,7 @@ test("projects without a saved acquisition record have no broken link",t=>{
 });
 
 // Simulate the app's desktop-only src rewrite without fetching anything.
-async function startup(t,{offline=false,missing=false,brokenModule=false,body=fixture()}={}){
+async function startup(t,{offline=false,missing=false,brokenModule=false,inject=null,body=fixture()}={}){
   const {window:w}=new JSDOM(src("index.html"),{runScripts:"outside-only",url:"http://127.0.0.1/review/"});
   t.after(()=>w.close());
   const d=w.document,$=id=>d.getElementById(id),loaded=[],requests=[];
@@ -874,6 +874,7 @@ async function startup(t,{offline=false,missing=false,brokenModule=false,body=fi
   };
   w.eval($("review-bootstrap").textContent);
   assert.equal($("review-loading").hidden,false);
+  if(inject)inject(w);
   if(offline)w.GUVReviewReady();
   d.dispatchEvent(new w.Event("DOMContentLoaded"));
   await sleep(0);
@@ -899,6 +900,26 @@ test("an interrupted read, missing fields or missing UI script leaves a retry an
     assert.deepEqual(requests,["review-api/study"]);
     assert.ok(!loaded.includes("viewer.js")&&!loaded.includes("data/study.js"));
   }
+});
+
+test("unrelated browser errors during startup cannot put a working review behind the error screen",async t=>{
+  for(const offline of [false,true]){
+    const {$,requests}=await startup(t,{offline,inject:w=>{
+      w.dispatchEvent(new w.ErrorEvent("error",{message:"ResizeObserver loop completed"}));
+      w.dispatchEvent(new w.ErrorEvent("error",{filename:"https://example.invalid/unrelated.js"}));
+    }});
+    assert.equal($("review-loading").hidden,true);
+    assert.deepEqual(requests,offline?[]:["review-api/study"]);
+  }
+});
+
+test("an error from our own viewer reports its module and stops initialization",async t=>{
+  const {$,loaded}=await startup(t,{inject:w=>w.dispatchEvent(new w.ErrorEvent("error",{
+    filename:"http://127.0.0.1/review/viewer.js",lineno:24
+  }))});
+  assert.equal($("review-retry").hidden,false);
+  assert.match($("review-loading-message").textContent,/viewer\.js.*24/);
+  assert.deepEqual(loaded,[]);
 });
 
 test("detached review retains deferred data, with no desktop API request",async t=>{

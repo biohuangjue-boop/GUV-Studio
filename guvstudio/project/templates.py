@@ -26,6 +26,7 @@ TEMPLATES = {
         "metric_export.js",
         "数据简表.html",
         "review_data.js",
+        "study_stream.js",
         "viewer.css",
         "postfilter.js",
         "review_marks.js",
@@ -41,6 +42,7 @@ TEMPLATES = {
         "阅读说明.md",
         "使用说明.html",
         "给AI的说明.md",
+        "GUV-Agent-Quickstart.md",
         "追踪与尺寸测量方法.html",
     )
 }

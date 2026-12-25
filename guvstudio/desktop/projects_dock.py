@@ -136,6 +136,15 @@ class ProjectCard:
                 stage += " · " + app.stage_count
             return stage, "取消" if app.cancel_available() else "", ACCENT
         if app.status.get().startswith(("任务未完成", "未能载入", "复核页任务失败")):
+            # A failed rerun can leave a usable full result for the same inputs.
+            # Check ownership in memory; open_review validates the files on click.
+            saved = panel.saved_run
+            if (
+                app.sources and panel.finished and panel.finished == app.output
+                and saved and saved[0] == panel.finished and saved[1]
+                and saved[1].inputs == tuple(app.sources.items())
+            ):
+                return "需检查", "复核", "#A44918"
             return "需检查", "查看", "#A44918"
         if app.status.get().startswith(("任务已取消", "载入已取消")):
             return "已取消", "重试" if app.sources else "添加", MUTED

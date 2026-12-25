@@ -78,6 +78,8 @@ def check_environment():
         PROJECT / "viewer/阅读说明.md",
         PROJECT / "viewer/使用说明.html",
         PROJECT / "viewer/给AI的说明.md",
+        PROJECT / "viewer/GUV-Agent-Quickstart.md",
+        PROJECT / "viewer/study_stream.js",
         PROJECT / "docs/Agent接口.md",
     ]:
         if not file.is_file():
@@ -183,7 +185,7 @@ def check_distribution(distribution):
     from PyInstaller.archive.readers import CArchiveReader
 
     check_runtime(members(distribution))
-    for guide in ("使用说明.html", "给AI的说明.md"):
+    for guide in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         if digest(distribution / guide) != digest(PROJECT / "viewer" / guide):
             raise ValueError(f"Missing or stale top-level documentation: {guide}")
     runtime = distribution / "_internal"
@@ -329,7 +331,7 @@ def build(distribution, stub, target, *, alias=None, release=False):
     if alias and (alias.resolve().parent != target.resolve().parent or alias.resolve() == target.resolve()):
         raise ValueError("Use a distinct installer alias in the same output folder.")
     version = release_version()
-    for guide in ("使用说明.html", "给AI的说明.md"):
+    for guide in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         shutil.copy2(PROJECT / "viewer" / guide, distribution / guide)
     check_distribution(distribution)
     notices(distribution / "third-party-notices")

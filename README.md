@@ -1,4 +1,4 @@
-# GUV Studio 1.57.0
+# GUV Studio 1.57.1
 
 Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
@@ -6,13 +6,15 @@ Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 [下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · **[五步入门](docs/quickstart.md)** · [参数、按钮和结果表速查](docs/controls.md) · [报告问题](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)
 
-## Windows 更新到 1.57.0
+## Windows 更新到 1.57.1
 
 - **正在用 1.54.0 或 1.54.1**　这两个版本不会主动提醒。保存复核修改，等任务结束，在首页点 **检查更新 → 下载并更新**。若无法联网，请用[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)覆盖安装。
 - **升级后想收到提醒**　在「检查更新」里勾选「启动时检查 GitHub 更新」。默认关闭。开启后启动时每 24 小时最多查询一次。首页按钮变成 **发现新版** 时，点击查看说明并决定是否下载。软件不会自行安装。
 - **使用更早版本或便携版**　请先关闭软件，再下载安装版。程序自带运行环境，项目保存在安装目录外。
 
-本版可用明场定位、单独测荧光，按通道核对成像参数，按需生成形态分类和简表。共享目录中的复核数据改由桌面程序读取。[查看版本记录](CHANGELOG.md) · [排查网络和更新问题](docs/反馈与更新.md)
+**复核大项目**　请从新版「打开项目」进入已有结果，保留原编号，无需重跑。大项目分段读取并显示进度。若共享目录连接中断，恢复连接后点「重新载入」。原结果里的离线 HTML 仍使用生成时的页面。
+
+[AI 调用速查表](viewer/GUV-Agent-Quickstart.md) · [查看版本记录](CHANGELOG.md) · [排查网络和更新问题](docs/反馈与更新.md)
 
 ## 快速入门
 
