@@ -10,17 +10,15 @@ from contextlib import contextmanager
 
 from guvstudio.agent.access import require
 from guvstudio.agent.storage import atomic_write
+from guvstudio.measurement.size import final_size, in_range
 from guvstudio.project.reader import StudyReader
 from guvstudio.project.registry import local_folder
 from guvstudio.selection.clear_rules import evaluate
 
 
-def clear_in_range(o, bounds, level):
-    low, high = bounds or (0, 0)
-    d = o[23] if len(o) > 23 else None
-    eligible = (not low and not high) or (
-        d is not None and d > 0 and (not low or d >= low) and (not high or d <= high)
-    )
+def clear_in_range(o, bounds, level, circle=False):
+    d, _ = final_size(o, circle)
+    eligible = in_range(d, *(bounds or (0, 0)))
     return bool(eligible and evaluate(o[24] if len(o) > 24 else None, level)["keep"])
 
 
@@ -68,7 +66,8 @@ def _build(file, fields, level):
     def visit(i, ordinal, packed):
         frame, spans = packed
         observations = frame["objects"]
-        sizes = [o[4] for o in observations if o[4] is not None]
+        circle = fields[i].get("circle_size") is True
+        sizes = [d for o in observations if (d := final_size(o, circle)[0]) is not None]
         rows.append(
             dict(
                 i=i,
@@ -80,7 +79,7 @@ def _build(file, fields, level):
                     suspected_contact_regions=len(frame.get("contactRegions") or []),
                     uncertain=sum(o[8] == "身份待定" for o in observations),
                     clear_in_range=sum(
-                        clear_in_range(o, fields[i]["size_range"], level) for o in observations
+                        clear_in_range(o, fields[i]["size_range"], level, circle) for o in observations
                     ),
                     measured_sizes=len(sizes),
                     mean_diameter=sum(sizes) / len(sizes) if sizes else None,
@@ -103,14 +102,14 @@ def _key(stat, fields, level):
     # Windows can report creation time for path.stat().st_ctime and change time for fstat().
     created = getattr(stat, "st_birthtime_ns", stat.st_ctime_ns)
     return [
-        2,  # now includes unresolved contact region counts
+        3,  # measured equivalent diameters replace detector sizes
         stat.st_size,
         stat.st_mtime_ns,
         created,
         stat.st_dev,
         stat.st_ino,
         level,
-        [[f["field"], f["size_range"]] for f in fields],
+        [[f["field"], f["size_range"], f.get("circle_size")] for f in fields],
     ]
 
 

@@ -6,8 +6,21 @@ window.GUVReliable=(()=>{
   const fraction=v=>Number.isFinite(v)&&v>=0&&v<=1;
   const rounded=(num,den)=>den>0?Math.floor((2*num+den)/(2*den)):0;
   const perMille=(n,d)=>rounded(1000*n,d);
-  const sizeOK=(o,[lo,hi])=>positive(o[23])&&(!lo||o[23]>=lo)&&(!hi||o[23]<=hi);
-  const measured=(o,circle)=>circle?o[14]?.startsWith("原图")&&positive(o[4])&&positive(o[11]):positive(o[20])&&positive(o[19]);
+  // Use the same pair of calibrated measurements as the final statistics.
+  // Slot 23 is the detector's scale for identity/geometry checks, never a size fallback.
+  function measurement(o,circle,area){
+    if(!o)return null;
+    // Legacy contours predate slots 19–20. Only an original-image measurement counts.
+    if(circle||o.length<=20)return typeof o[14]==="string"&&o[14].startsWith("原图")&&positive(o[4])&&positive(o[11])?o[area?11:4]:null;
+    return positive(o[20])&&positive(o[19])?o[area?19:20]:null;
+  }
+  const diameter=(o,circle)=>measurement(o,circle,false);
+  const area=(o,circle)=>measurement(o,circle,true);
+  function inRange(o,circle,[lo,hi]){
+    if(!lo&&!hi)return true;
+    const d=diameter(o,circle);
+    return d!==null&&(!lo||d>=lo)&&(!hi||d<=hi);
+  }
   const qualityNames={overlap:"重叠",weak_edge:"弱边界",open_arc:"边界开口",nonround:"非圆形",irregular_outline:"轮廓不规则"};
   function evidence(o,id,onlyClear,level="standard"){
     if(id<=0)return "跨帧身份待定";
@@ -56,16 +69,17 @@ window.GUVReliable=(()=>{
   function rank(field,ids,range,clear,reference,n,level="standard",screen=null,profile=null){
     if(!valid(n))return null;
     const quality=GUVQuality.normalize(profile);
+    const sizeOK=o=>inRange(o,field.circleSize,range);
     const frames=field.frames,totalFrames=frames.length,minimumFrames=Math.max(2,Math.ceil(totalFrames*quality.minimumCoverage/100));
     const rt=reference===null?-1:frames.findIndex(f=>f.sourceFrame===reference);
     const pending=reference!==null&&rt<0,anchor=reference===null?null:new Set(),referenceIds=rt<0?null:new Set(ids[rt].map(Math.abs));
     const suspect=motion(field,ids),why=(o,id)=>screen?.reason(o)||(screen?.code?.(o)==="track_support"?"":evidence(o,id,clear,level))||(suspect.has(o)?"漂移校正后出现急剧折返":"");
-    if(rt>=0)frames[rt].objects.forEach((o,i)=>{const id=ids[rt][i];if(screen?.code?.(o)!=="track_support"&&!why(o,id)&&sizeOK(o,range))anchor.add(id);});
+    if(rt>=0)frames[rt].objects.forEach((o,i)=>{const id=ids[rt][i];if(screen?.code?.(o)!=="track_support"&&!why(o,id)&&sizeOK(o))anchor.add(id);});
     const records=new Map(),signedIds=new WeakMap(),good=frames.map(()=>[]),kept=frames.map(()=>new Set());
     function rowReason(o,id){
       if(pending)return "对照帧未载入";
       if(anchor&&!anchor.has(Math.abs(id)))return "未在对照帧通过入组条件";
-      return why(o,id)||(reference===null&&!sizeOK(o,range)?"检测直径超出范围":"");
+      return why(o,id)||(reference===null&&!sizeOK(o)?"实测等效直径超出范围或缺测":"");
     }
     for(let t=0;t<totalFrames;t++){
       const fr=frames[t];
@@ -76,11 +90,11 @@ window.GUVReliable=(()=>{
           rank:null,selected:false,eligible:false,reason:"",last:null,run:0,edges:0,gaps:0,positive:0,supported:0,first:fr.sourceFrame,firstGood:null,motionOutliers:0});
         const r=records.get(id);r.seenFrames++;
         r.positive+=Number(signed>0);r.motionOutliers+=Number(suspect.has(o));if(why(o,signed))return;
-        r.supported++;if(reference===null&&!sizeOK(o,range))return;
+        r.supported++;if(reference===null&&!sizeOK(o))return;
         const neighbor=r.last!==null&&fr.sourceFrame===r.last+1;
         r.run=neighbor?r.run+1:1;r.longestRun=Math.max(r.longestRun,r.run);r.adjacentPairs+=Number(neighbor);
         r.last=fr.sourceFrame;r.firstGood??=fr.sourceFrame;r.goodFrames++;r.edges+=Math.floor(o[24].edgeCoverage*1000+.5);r.gaps+=Math.floor(o[24].gapFraction*1000+.5);
-        if(measured(o,field.circleSize))r.measuredFrames++;
+        if(diameter(o,field.circleSize)!==null)r.measuredFrames++;
         good[t].push([id,i]);
       });
     }
@@ -113,7 +127,7 @@ window.GUVReliable=(()=>{
     if(row.manuallyAdded)return "复核时手动加入";
     if(row.manuallyRemoved)return "复核时手动移除";
     const reasons={missing_reference:"对照帧未载入",no_reference:"对照帧无此编号",reference_rejected:"对照帧未通过大小或证据筛选",
-      provisional:"所有帧身份待定",no_supported:"缺少可信观测",outside_size:"可信观测均在尺寸范围外",
+      provisional:"所有帧身份待定",no_supported:"缺少可信观测",outside_size:"可信观测的等效直径均超出范围或缺测",
       measurement:"合格帧中尺寸实测占比不足",single_frame:"单帧无法评价连续性",short:"合格帧不足 "+minimum+" 帧",no_adjacent:"缺少相邻原始帧的连续观测"};
     return row.selected?"固定队列入选":row.eligible?"名次超过目标数":reasons[row.reason]||"未通过入组条件";
   }
@@ -144,7 +158,7 @@ window.GUVReliable=(()=>{
     add(body,"p",active?"本次窗口共 "+r.totalFrames+" 帧，至少需要 "+r.minimumFrames+" 个合格帧，且至少有一对原始帧号相邻。":
       "合格帧比例按窗口帧数向上取整，至少 2 帧且有一对合格帧相邻。单帧无法排名。");
     add(body,"p",GUVQuality.description(quality)+"。");
-    add(body,"p","合格帧需编号明确、圆心和检测直径有效、边缘覆盖 ≥ 65%、最大连续缺口 ≤ 25%，还要通过当前形态、稳定性和异常折返检查。固定编号时，在入组帧检查直径和入组资格。逐帧统计时，每帧检查直径。");
+    add(body,"p","合格帧需编号明确、圆心和检测直径有效、边缘覆盖 ≥ 65%、最大连续缺口 ≤ 25%，还要通过当前形态、稳定性和异常折返检查。大小范围按正式统计的实测等效直径判断。固定编号只在入组帧判断，逐帧统计则每帧判断。设定任一限值时缺测不通过，均不限时保留缺测观测。");
     add(body,"h3","综合分 ＝ "+(row?.identityScore??"追踪分")+" × "+parts.t+"% ＋ "+(row?.boundaryScore??"边界分")+" × "+parts.b+"%");
     add(body,"p","边界分综合边缘和尺寸实测。边缘考虑 75% 覆盖与 25% 缺口补数。计算按原始权重归一化，显示的百分比取近似值。"+(parts.b===0?"边界分仅用作同分比较，按默认比例显示。":""));
     const values=add(body,"div");values.className="score-values";
@@ -244,5 +258,5 @@ window.GUVReliable=(()=>{
     return {update(r,key,note=""){if(r===ranking&&key===field&&note===context)return;if(key!==field){search.value="";page=0;}
       field=key;ranking=r;context=note;render();}};
   }
-  return {value,valid,rank,idsFrom,controls,table,status};
+  return {value,valid,diameter,area,inRange,rank,idsFrom,controls,table,status};
 })();

@@ -15,6 +15,7 @@ from statistics import median
 import numpy as np
 
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import final_size, in_range, valid_size
 from guvstudio.measurement.validity import core_valid
 from guvstudio.reporting import fluorescence as fluor
 from guvstudio.reporting.plot_lock import serialize_plots
@@ -37,8 +38,8 @@ LABELS = {
     "missing_shape": "缺少形态证据",
     "shape_rejected": "未通过清晰单球判定",
     "provisional": "身份待定",
-    "outside_size": "检测直径超出范围",
-    "missing_diameter": "缺少用于筛选的检测直径",
+    "outside_size": "实测等效直径超出范围",
+    "missing_diameter": "缺少用于筛选的实测等效直径",
     "not_reference": "未在对照帧入组",
     "no_neighbor": "没有相邻原始帧的清晰确定同号实测",
     "single_frame": "单帧无法验证稳定性",
@@ -323,19 +324,18 @@ def _canonical(field, variants, key, check, clear_strictness="standard"):
             result = {}
             for fr in field["frames"]:
                 check()
-                if any(len(o) < 24 for o in fr["objects"]):
-                    raise ValueError("母项目缺少检测直径或形态证据，请从原图重新分析")
+                if any(len(o) <= 14 for o in fr["objects"]):
+                    raise ValueError("母项目缺少逐球观测或形态证据，请从原图重新分析")
                 result[fr["sourceFrame"]] = [
                     Observation(
                         o[0],
                         o[1],
                         o[2],
-                        _num(o[23], True),
+                        _num(o[23], True) if len(o) > 23 else None,
                         o[8] == "身份待定" or o[0] in provisional,
                         o[24] if len(o) > 24 and isinstance(o[24], dict) else {},
-                        _num(o[20], True),
-                        _num(o[19], True),
-                        o[22] or "",
+                        *final_size(o, field.get("circleSize") is True),
+                        (o[14] if field.get("circleSize") or len(o) <= 22 else o[22]) or "",
                         o[13] or {},
                         "first_observation_core",
                         _num(o[3], True),
@@ -392,8 +392,7 @@ def _canonical(field, variants, key, check, clear_strictness="standard"):
                             _num(o[3], True),
                             o[5],
                             d["quality"],
-                            _num(d["diameter"], True),
-                            _num(d["area"], True),
+                            *valid_size(d["diameter"], d["area"]),
                             d.get("landmark") or "",
                             d.get("signals") or {},
                             d["roiMode"],
@@ -425,11 +424,7 @@ def _canonical(field, variants, key, check, clear_strictness="standard"):
 
 
 def _in_range(o, spec):
-    return not spec.bounded or (
-        o.detected is not None
-        and (spec.minimum is None or o.detected >= spec.minimum)
-        and (spec.maximum is None or o.detected <= spec.maximum)
-    )
+    return in_range(o.diameter, spec.minimum, spec.maximum)
 
 
 def _signal(o, channel):
@@ -552,7 +547,7 @@ def _write_field(field, variants, s, spec, writers, check, advance):
             stable = eligible and o.id in neighbors
             codes = []
             if not scope:
-                codes.append("missing_diameter" if o.detected is None else "outside_size")
+                codes.append("missing_diameter" if o.diameter is None else "outside_size")
             if not o.clear:
                 codes.extend(
                     o.quality.get("reasons")
@@ -842,7 +837,7 @@ def _index(stage, reports, figures):
  background:white;border:1px solid #d9e2df;border-radius:7px;margin:14px 0;overflow:auto}h1,h2{line-height:1.25}
  h2{font-size:21px}td,th{border-bottom:1px solid #dde5e2;text-align:left;padding:.35em .65em}table{border-collapse:collapse}
  a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><a href="../使用说明.html#files" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><h1>已确认单球统计</h1>
- <section><table><thead><tr><th>视野</th><th>来源</th><th>确认方案</th><th>入组</th><th>检测直径</th><th>帧数</th>
+ <section><table><thead><tr><th>视野</th><th>来源</th><th>确认方案</th><th>入组</th><th>实测等效直径范围</th><th>帧数</th>
  <th>清晰确定球帧数</th><th>稳定球帧数</th><th>稳定编号数</th></tr></thead><tbody>"""
         + "".join(summary)
         + "</tbody></table></section><section>"
@@ -921,7 +916,7 @@ def finalize(
             fields=reports,
             figures=figures,
             rules=dict(
-                cohort="逐帧模式每帧按检测直径闭区间筛选；对照模式只纳入对照帧按确认条件入组的编号。",
+                cohort="逐帧模式每帧按实测等效直径闭区间筛选；对照模式只纳入对照帧按确认条件入组的编号。",
                 clear="形态通过；身份待定单列。清晰且身份明确的观测单列有效简表。",
                 stable="本帧清晰且身份明确，至少一侧相邻原始帧也有同号清晰且身份明确的实测。邻帧仅提供身份依据，尺寸可变化。",
                 sizes="汇总使用确认几何的实测截面积和等效直径，两者齐全才进入分布；组区间左闭右开，末组包含上界。",

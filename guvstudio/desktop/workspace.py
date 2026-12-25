@@ -83,6 +83,8 @@ class SimplePanel(ttk.Frame):
         self.trial = None
         self.detached_trial = None
         self.finished = None
+        self._formal_checked = None
+        self._resolved_output = None
         self.saved_run = None
         self.saved_trial = None
         self.synced_trial = None
@@ -338,7 +340,7 @@ class SimplePanel(ttk.Frame):
             section, text="更多设置…", style="Action.TButton", width=0, command=app.show_advanced
         )
         self.advanced_button.pack(side="right")
-        hint(self.advanced_button, "在本项目编辑检测方法、测量边界等。保存后沿用同一套设置与复核。")
+        hint(self.advanced_button, "「分割与定量」可选分割方法和面积边界。「追踪与接回」可选匹配策略。只修改设置不会启动计算。")
         from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES
 
         row = ttk.Frame(settings, style="Card.TFrame")
@@ -356,7 +358,7 @@ class SimplePanel(ttk.Frame):
         )
         row = ttk.Frame(settings, style="Card.TFrame")
         row.pack(fill="x", pady=(0, 4))
-        ttk.Label(row, text="分割方式", style="Card.TLabel").pack(side="left")
+        ttk.Label(row, text="找球方法", style="Card.TLabel").pack(side="left")
         self.outline_box = ttk.Combobox(
             row, state="readonly", width=14, values=("智能（默认）", "按实际轮廓")
         )
@@ -365,7 +367,7 @@ class SimplePanel(ttk.Frame):
         self.outline_box.bind("<<ComboboxSelected>>", self.change_outline_mode)
         hint(
             self.outline_box,
-            "沿定位通道的膜带或梯度分割。均衡和尽可能多会补找弱边缘、核对短缺口。高质量只保留通过严格初检的轮廓。",
+            "按实际轮廓适合杆状或异形目标。要指定具体分割方法，请在「更多设置 → 分割与定量」选择。",
         )
         self.more_button = ttk.Button(
             settings, text="预设复核条件  ▸", style="Action.TButton", command=self.toggle_more
@@ -434,7 +436,7 @@ class SimplePanel(ttk.Frame):
         self.admission_box.bind("<<ComboboxSelected>>", self.change_admission)
         hint(self.admission_box, "仅筛选已追踪的记录。调高断轨接回力度可改变关联，入选条件独立生效。")
         heading(
-            self.more, "GUV 检测直径", "按检测直径筛选，曲线展示实测直径。留空或填 0 表示这一端不限。使用图像的空间标定单位，未标定时使用像素。"
+            self.more, "GUV 等效直径", "按正式统计的等效直径筛选。固定编号时用入组帧的值。留空或填 0 表示该端不限。未标定时使用像素。"
         )
         self.range_panel = ttk.Frame(self.more, style="Card.TFrame")
         self.range_panel.pack(fill="x")
@@ -475,7 +477,7 @@ class SimplePanel(ttk.Frame):
         )
         self.summary_label.pack(anchor="w", pady=(7, 0))
         hint(self.summary_label, self.advanced_hint.get)
-        ttk.Label(self.more, text="基础追踪方式", style="Card.TLabel").pack(anchor="w")
+        ttk.Label(self.more, text="追踪匹配策略", style="Card.TLabel").pack(anchor="w")
         self.profile_box = ttk.Combobox(self.more, state="readonly", values=tuple(PROFILES.values()))
         self.profile_box.current(0)
         self.profile_box.pack(fill="x")
@@ -657,6 +659,7 @@ class SimplePanel(ttk.Frame):
                 # project on disk remains available via Open project.
                 app.output = app.full_project = None
                 app.has_formal = False
+                self._formal_checked = None
                 app.loaded_name = ""
             self.trial = None
             self.detached_trial = None
@@ -738,7 +741,7 @@ class SimplePanel(ttk.Frame):
                     ttk.Label(row, text=label, style="Hint.TLabel").pack(side="left")
                     box = ttk.Entry(row, textvariable=var, width=6)
                     box.pack(side="left", padx=(3, 8))
-                    hint(box, "检测直径范围，留空或填 0 表示该端不限。")
+                    hint(box, "与正式统计使用同一等效直径。留空或填 0 表示该端不限。")
                 ttk.Label(row, text=unit, style="Card.TLabel").pack(side="left")
         self.sync_controls()
 
@@ -863,9 +866,13 @@ class SimplePanel(ttk.Frame):
 
     def run_settings(self, *, validate=False):
         try:
-            if not self.app.directory.get().strip():
+            folder = self.app.directory.get().strip()
+            if not folder:
                 raise ValueError("请选择结果输出目录。")
-            destination = Path(self.app.directory.get().strip()).expanduser().resolve()
+            # Do not repeatedly resolve a shared path while a slider moves.
+            if validate or not self._resolved_output or self._resolved_output[0] != folder:
+                self._resolved_output = (folder, Path(folder).expanduser().resolve())
+            destination = self._resolved_output[1]
             counts = [int(self.app.tree.item(key, "values")[1]) for key, _ in self.source_signature]
             cohort = resolved_cohort(self.scope_mode, self.reference_frames, self.reference_frame, counts)
             return RunSettings(
@@ -1045,7 +1052,6 @@ class SimplePanel(ttk.Frame):
         resume = self.can_continue_review()
         preview = self.use_trial.get() and (self.trial is None or self.finished is not None)
         previous = self.update_source(False, snapshot)
-        changed = snapshot.changed(self.saved_run[1]) if previous else ()
         brief = " · ".join(
             (
                 "清晰单球" if self.clear_only.get() else "不限形态",
@@ -1069,9 +1075,8 @@ class SimplePanel(ttk.Frame):
         elif resume:
             title = "继续复核"
             note = "已保存全段结果"
-        elif previous and changed:
-            title = "更新结果并复核"
-            note = "已改动 · " + "、".join(changed)
+        elif previous:
+            title, note = snapshot.update_action(self.saved_run[1])
         elif self.trial and self.finished is None:
             note = "全段沿用当前参数 · 详细预览可继续调整"
         if snapshot is None and app.sources:
@@ -1105,7 +1110,10 @@ class SimplePanel(ttk.Frame):
         if self.finished and not busy:
             if not resume or preview:
                 self.review_button.pack(side="left", before=self.note_label, padx=(0, 4))
-            app.has_formal = (Path(self.finished) / "正式统计/index.html").is_file()
+            report_key = (self.finished, app.handled_web_job)
+            if self._formal_checked != report_key:
+                app.has_formal = (Path(self.finished) / "正式统计/index.html").is_file()
+                self._formal_checked = report_key
             if app.has_formal:
                 self.open_button.pack(side="left", before=self.note_label, padx=(0, 4))
             self.folder_result_button.pack(side="left", before=self.note_label, padx=(0, 4))
@@ -1522,6 +1530,7 @@ class SimplePanel(ttk.Frame):
 
         strictness = self.strictness.get()
         spec = SelectionSpec(
+            metric="measured",
             minimum=lo or None,
             maximum=hi or None,
             clear_only=self.clear_only.get(),
@@ -1699,7 +1708,7 @@ class SimplePanel(ttk.Frame):
                 provisional = signed[i] < 0 if signed is not None else choice.provisional(obj)
                 pending = " · 身份待定" if provisional else ""
                 recovered = " · 弱边缘补检" if "弱边缘补检" in (obj[9] or "") else ""
-                self.track_label.configure(text=f"{guv} · 检测直径 {diameter} · {detail}{pending}{recovered}")
+                self.track_label.configure(text=f"{guv} · 等效直径 {diameter} · {detail}{pending}{recovered}")
         prefix = f"本试跑选入 {len(ranking['selected'])}/{top_n} 个编号 · " if ranked_rows is not None else ""
         count = f"检出 {len(frame['objects'])} · 入选 {selected} · 待定 {deferred} · 排除 {len(frame['objects']) - selected - deferred}"
         recovered = sum("弱边缘补检" in (obj[9] or "") for obj in frame["objects"])

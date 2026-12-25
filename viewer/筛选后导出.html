@@ -6,14 +6,14 @@
 header{background:#17383b;color:white;padding:14px max(18px,4vw);display:flex;align-items:baseline;gap:24px;flex-wrap:wrap}h1{font-size:23px;margin:0}header a{color:#b5eee5}main{max-width:1500px;margin:auto;padding:17px 3vw}.layout{display:grid;grid-template-columns:minmax(240px,310px) minmax(0,1fr);gap:16px}.panel{background:white;border:1px solid #cfdedb;border-radius:7px;padding:14px}
 h2{font-size:17px;margin:0 0 9px}.controls label{display:block;margin:9px 0 3px}select,input,button{font:inherit}select,input[type=number]{padding:5px;border:1px solid #adc1bc;border-radius:4px;background:white;max-width:100%}.controls select{width:100%}.pair{display:flex;gap:10px}.pair label{flex:1;min-width:0}.pair input{width:100%}p{margin:8px 0}button{background:#e8f3ef;border:1px solid #a5c4b9;padding:6px 10px;border-radius:5px;color:#13463d;cursor:pointer}.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.toolbar input[type=range]{flex:1;min-width:100px}.legend{font-size:14px}.yes{color:#007b55}.no{color:#994620}.unknown{color:#8a4186}svg{width:100%;height:clamp(290px,61vh,790px);background:#142120;display:block;margin:8px 0}.hint{font-size:13px;color:#47605b}.error{color:#9c302a}.metric{font-size:16px;font-weight:650}.list{max-height:7rem;overflow:auto}button[disabled]{opacity:.55}#id-find{width:100%;padding:5px}
 @media(max-width:770px){.layout{grid-template-columns:1fr}svg{height:55vh}}
-</style><script defer src="data/study.js"></script><script defer src="clear_rules.js"></script><script defer src="selection_model.js"></script><script defer src="postfilter.js"></script></head>
+</style><script defer src="data/study.js"></script><script defer src="clear_rules.js"></script><script defer src="reliable_tracks.js"></script><script defer src="selection_model.js"></script><script defer src="postfilter.js"></script></head>
 <body><header><h1>筛选后导出</h1><a id="compareLink" href="参数与追踪复核.html">参数与追踪对比</a><a href="index.html">返回逐球复核</a></header>
 <main><div id="failure" hidden class="error"></div><div class="layout" id="layout">
 <aside class="panel controls"><h2>筛选条件</h2>
 <label for="field">文件与视野</label><select id="field"></select>
 <label for="mode">选择方式</label><select id="mode"><option value="per_frame">每帧按当帧条件筛选</option><option value="reference">按对照帧固定编号</option></select>
 <label for="ref">原始对照帧</label><select id="ref"></select>
-<label for="metric">用哪种直径筛选</label><select id="metric"><option value="detected">精修前的检测等效直径</option><option value="measured">实测轮廓等效直径</option></select>
+<strong>实测等效直径</strong>
 <div class="pair"><label>最小值 <span class="unit"></span><input id="low" type="number" min="0" step="any" placeholder="不限"></label><label>最大值 <span class="unit"></span><input id="high" type="number" min="0" step="any" placeholder="不限"></label></div>
 <label><input id="tentative" type="checkbox" checked> 包含身份待定的编号</label>
 <label><input id="clearOnly" type="checkbox"> 只统计清晰近圆的单球</label><label>单球筛选严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口；标准沿用原判；严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label><p class="hint" id="shapeNote"></p>

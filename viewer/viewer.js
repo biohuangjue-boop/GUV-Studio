@@ -175,14 +175,14 @@ function start(study) {
   let renderedSizePage = null;
   let trendPage = 0;
   function contourValue(o, area) {
-    if (!o) return null;
-    if (o.length > 20) return o[area ? 19 : 20];
     // Old circle exports contain a tracking outline, which may be provisional.
-    if (state.field.circleSize || !o[14]?.startsWith("原图")) return null;
-    return o[area ? 11 : 4];
+    if (!o || (state.field.circleSize && o.length<=20)) return null;
+    return area?GUVReliable.area(o,false):GUVReliable.diameter(o,false);
   }
+  function measuredDiameter(o){return GUVReliable.diameter(o,state.field.circleSize);}
+  function measuredArea(o){return GUVReliable.area(o,state.field.circleSize);}
   function circleValue(o, area) {
-    if (state.field.circleSize) return o?.[area ? 11 : 4];
+    if (state.field.circleSize) return area?measuredArea(o):measuredDiameter(o);
     const r = o?.[18]?.[2];
     if (!Number.isFinite(r) || !o[14]?.startsWith("原图")) return null;
     const radius = r*pixelScale(state.field);
@@ -196,8 +196,8 @@ function start(study) {
       case "mem": return regionalSignal(o,0);
       case "inner": return regionalSignal(o,5);
       case "7": return ratioSignal(o);
-      case "4": return o?.[4];
-      case "11": return o?.[11];
+      case "4": return measuredDiameter(o);
+      case "11": return measuredArea(o);
       case "contourD": return contourValue(o,false);
       case "contourA": return contourValue(o,true);
       case "circleD": return circleValue(o,false);
@@ -215,9 +215,9 @@ function start(study) {
 
   function sizeStatus(o) {
     if (!o) return "未定位";
-    if (o[4] == null && contourValue(o,false) != null)
+    if (measuredDiameter(o)===null && contourValue(o,false) != null)
       return "轮廓已测 · " + (o[14] || "当前策略尺寸缺测");
-    return o[14] || (o[4] == null ? "未记录合格尺寸" : "已测");
+    return measuredDiameter(o)===null ? "实测尺寸缺测" : o[14] || "已测";
   }
 
   function membraneChannel(field) {
@@ -398,11 +398,11 @@ function start(study) {
     const scaleNote=calibrated?"本视野标定为 "+Number(state.field.pixelScale.toPrecision(6))+" µm/px，直径以 µm 表示，面积以 µm² 表示。":
       "本次分析未采用物理标定。直径用原图像素 px，面积用 px²。重新导入时，双击数据源打开「通道与空间标定」，检查自动值或填写已知的 µm/px。";
     for(const [id,limit] of [["flow-low","下限"],["flow-high","上限"]]){
-      const tip=scaleNote+"\n按检测直径筛选。填 0 不限"+limit+"，画面缩放不影响数值。";
+      const tip=scaleNote+"\n按正式统计的实测等效直径筛选。固定编号只看入组帧，逐帧模式逐帧判断。设定范围时，缺测不通过。填 0 不限"+limit+"，画面缩放不影响数值。";
       $(id).dataset.tip=$(id+"-bar").dataset.tip=tip;
     }
     $("flow-unit").dataset.tip=scaleNote;
-    $("measured-diameter").dataset.tip=scaleNote+"\n按所选边界的二维面积换算等效圆直径，可能与筛选用的检测直径不同。";
+    $("measured-diameter").dataset.tip=scaleNote+"\n等效直径 = 2 × √(实测截面积 ÷ π)。按所选面积边界计算，与大小筛选使用同一数值。";
     $("edit-size-label").textContent = `建议等效直径（${sizes}）`;
     const diameterName=state.field.circleSize ? "拟合圆直径" : "等效直径";
     const areaName=state.field.circleSize ? "拟合圆面积" : "面积";
@@ -1062,7 +1062,7 @@ function start(study) {
     const n = series.filter(Boolean).length;
     const contourCount=series.filter(o=>contourValue(o,true)!=null).length;
     const circleCount=series.filter(o=>circleValue(o,true)!=null).length;
-    const missingSize=series.filter(o=>o && o[4]==null).length;
+    const missingSize=series.filter(o=>o && measuredDiameter(o)===null).length;
     const historic=state.field.circleSize && series.some(o=>o && o.length<=20);
     $("size-coverage").textContent=`面积为二维截面积。共 ${series.length} 帧，未定位 ${series.length-n} 帧，已定位但所选策略尺寸缺测 ${missingSize} 帧。拟合圆有实测 ${circleCount} 帧。`+
       (historic ? "这份历史报告未单独记录轮廓实测尺寸。" : `轮廓有实测 ${contourCount} 帧。`)+
@@ -1088,7 +1088,7 @@ function start(study) {
     });
     $("trace-intensity-label").textContent=GUVSignalColumns.name("core","mean",state.field)+` · ${$("trace-channel").selectedOptions[0]?.textContent ?? ""}（${intensityUnit(state.field)}）`;
     const alt=state.field.circleSize ? contourValue : circleValue;
-    const geometry=o=>[o?.[4],o?.[11],alt(o,false),alt(o,true)];
+    const geometry=o=>[measuredDiameter(o),measuredArea(o),alt(o,false),alt(o,true)];
     const row = (t, caption) => {
       const o = series[t];
       const core=o?.[13]?.[$("trace-channel").value];
@@ -1579,6 +1579,9 @@ function start(study) {
     }
     const confirm=$("flow-confirm"),apply=$("flow-apply"),message=$("flow-message");
     const planner=GUVWorkspace.planner($("apply-impact"));
+    const previousSizeRule=study.smartAnalysis?.selection!=="per_frame_equivalent_diameter"&&
+      Object.values(flow.def.ranges).some(pair=>pair.some(n=>n>0));
+    $("size-migration").hidden=!previousSizeRule;
     let saving=false,displayed=null,displayedLists=null;
     function redraw(force=false){
       if(saving)return;
@@ -1622,11 +1625,13 @@ function start(study) {
       apply.disabled=false;
       const issue=pending?.incomplete?(pending.issue||"tuning"):null;
       apply.textContent=issue==="expert"||issue==="tuning"?"检查高级设置":issue==="regions"?"检查膜区设置":issue==="range"?"检查直径范围":issue==="topN"?"检查每视野目标数":
-        flow.stage==="trial"?"运行全段并复核":"按当前设置更新结果";
+        flow.stage==="trial"?"运行全段并复核":"保存新版本并复核";
       const planNeeded=!shift&&!issue&&draft&&!live;
       const workers=$("expert-workers");
       planner.update(planNeeded&&flow.online&&workers.checkValidity()?
-        {...draft,action:"full",trialFrames:null,workers:workers.valueAsNumber}:null,planNeeded?flow.impact(draft):"");
+        {...draft,action:"full",trialFrames:null,workers:workers.valueAsNumber}:null,
+        planNeeded?flow.impact(draft):live?"仅更新筛选 · 沿用已有编号和实测，无需读取原图。":"",
+        planNeeded?apply:null,planNeeded?flow.workKind(draft):"");
       updateRegionSample();
       const oldMaximum=GUVStability.strengthNumber(flow.def.relink)>=10&&study.fields.some(f=>f.candidateMode!=="free_outline"&&f.frames.length>=3&&!f.bracketRecovery?.enabled);
       const oldLinks=(study.simpleAnalysis?.relinkVersion??2)<4&&study.fields.some(f=>f.frames.length>1&&f.relinkAudit);
@@ -1644,14 +1649,14 @@ function start(study) {
       $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":shapeEdit?"形状统计已改":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
       $("flow-context").textContent=!flow.online?"从桌面程序打开可生成正式统计":shift?"":issue?"修正后可继续":
-        live?"筛选即时生效":pending?"原图实测待更新":flow.stage==="trial"?"全段运行后可编辑名单":
+        live?"筛选即时生效":pending?"主图保留本版实测":flow.stage==="trial"?"全段运行后可编辑名单":
         edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
       $("export-menu").hidden=!model&&!study.candidateCatalog&&!study.fields.some(f=>f.cohortMode==="all_frames");
       $("flow-title").dataset.tip=flow.online?"确认后按当前名单另存统计。":"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
-      $("flow-results").textContent=eventEdit?"已保存的统计":"正式统计";
-      confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!live&&!edited&&!eventEdit&&model.hasGroup&&!model.needsPaired);
-      confirm.textContent=live?"确认当前筛选并生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
+      $("flow-results").textContent=previousSizeRule?"查看旧版统计":eventEdit?"已保存的统计":"正式统计";
+      confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!previousSizeRule&&!live&&!edited&&!eventEdit&&model.hasGroup&&!model.needsPaired);
+      confirm.textContent=live?"确认当前筛选并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
       confirm.disabled=confirm.hidden||!eventReview?.valid();
       $("flow-use-saved").hidden=!pending;
       $("flow-use-saved").disabled=false;
@@ -1669,7 +1674,7 @@ function start(study) {
         draft&&!flow.same(widths,flow.def.regionWidths)?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
         !eventReview?.valid()&&model?"请检查 Event 检测阈值，修正后即可确认。":
         draft&&!flow.online&&!live?"离线仅预览，无法重新测量原图。":
-        draft&&model&&!live?"更新或撤销参数后可继续编辑名单。":
+        draft&&model&&!live?"":
         shapeEdit&&$("shape-mode").value==="cluster"?"将按全项目实测轮廓聚类，分别汇总全部与入选，不改变编号。":"";
     }
     function current(){

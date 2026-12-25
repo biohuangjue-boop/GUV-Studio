@@ -83,7 +83,7 @@
   get("title").textContent=trial?"试跑预览":"高级设置";
   get("results").hidden=!flow.confirmed;
   get("return-review").textContent=trial?"查看逐球记录":"返回复核";
-  get("applyFull").textContent=trial?"运行全段并复核":"应用参数并复核";
+  get("applyFull").textContent=trial?"运行全段并复核":"继续复核";
   get("clear").checked=params.has("clear")?params.get("clear")==="1":draft?.clearOnly??flow.def.clearOnly;
   const requestedLevel=params.get("clearStrictness");
   get("clear-strictness").value=GUVStrict.valid(requestedLevel)?requestedLevel:(draft?.clearStrictness||flow.def.clearStrictness);
@@ -166,9 +166,9 @@
     const o=r.o,d=(v,exponent=1)=>Number.isFinite(v)&&v>0?Number(v.toFixed(2))+" "+field.spatialUnit+(exponent===2?"²":""):"缺测";
     const status=(o[24]?.contact?o[24].contact+" · ":"")+(replay?.pending?"按已保存接回参数 · ":"")+(r.reasons.length?"排除（"+r.reasons.join("、")+"）":r.pending?"入选，编号待定":r.stable?"入选，同一编号的轨迹稳定":"入选，编号明确");
     const rank=ranked?.records.get(Math.abs(r.id));
-    const measuredSize=field.circleSize?" · 拟合圆直径 "+d(o[4])+" · 拟合圆面积 "+d(o[4]>0?o[11]:null,2):"";
-    get("details").textContent=name(r.id)+" · "+status+(o[9]?.includes("弱边缘补检")?" · 弱边缘补检":"")+(rank?.rank?" · 可靠度第 "+rank.rank+" 名":"")+" · 检测直径 "+d(o[23])+measuredSize+
-      " · 实测轮廓等效直径 "+d(o[20])+" · 实测轮廓面积 "+d(o[19],2);
+    const size=d(GUVReliable.diameter(o,field.circleSize)),area=d(GUVReliable.area(o,field.circleSize),2);
+    get("details").textContent=name(r.id)+" · "+status+(o[9]?.includes("弱边缘补检")?" · 弱边缘补检":"")+(rank?.rank?" · 可靠度第 "+rank.rank+" 名":"")+
+      " · 实测等效直径 "+size+" · 实测面积 "+area+(field.circleSize?"（拟合圆）":"");
     if(measured)get("track").href="单球原图与轨迹.html?"+new URLSearchParams({guv:o[0],frame:frame.sourceFrame});
   }
   function refresh(keepIndex=-1){
@@ -306,9 +306,11 @@
     const msg=!valid?" · 请检查参数，保留上次有效预览":modified?" · 全段运行将沿用当前设置":"";
     get("trial-reset").hidden=!modified&&valid;
     const needsPlan=valid&&modified&&online&&workers.checkValidity()&&
-      ["strategy","relink","regionWidths","trackingFit"].some(k=>!flow.same(s[k],flow.def[k]));
+      ["strategy","relink","regionWidths","trackingFit","cohort"].some(k=>!flow.same(s[k],flow.def[k]));
     planner.update(needsPlan?{...s,action:"full",trialFrames:null,workers:workers.valueAsNumber}:null,
-      valid&&modified?flow.impact(s):"");
+      valid&&modified?flow.impact(s):"",valid&&modified?get("applyFull"):null,
+      valid&&modified?flow.workKind(s):"");
+    if(!valid||!modified)get("applyFull").textContent=trial?"运行全段并复核":"继续复核";
     get("applyTrial").title=valid?flow.impact(s,"trial",Number(get("n").value)):"";
     get("tuning-version").textContent=study.study+msg;
     return valid;

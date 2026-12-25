@@ -15,7 +15,7 @@ window.GUVMetricExport=(()=>{
     {key:"detected",title:"检出数",section:"数量",help:"本帧全部已编号实测，尚未按大小或形态筛选。",frame:r=>r.detected},
     {key:"clear",title:"清晰单球数",section:"数量",help:"在直径范围内通过当帧清晰度判定的数量。",frame:r=>r.clear},
     {key:"count",title:"入选数",section:"数量",help:"实际参加统计的当帧观测数。",frame:r=>r.frame.objects.length},
-    {key:"diameter",title:"实测等效直径",section:"尺寸",unit:"length",help:"用所选尺寸边界实测，缺乏可靠边界时留空。",read:o=>o.d},
+    {key:"diameter",title:"实测等效直径",section:"尺寸",unit:"length",help:"按所选面积边界换算，与大小筛选使用同一数值。缺乏可靠边界时留空。",read:o=>o.d},
     ...[
       ["perimeter","实测轮廓周长","length","沿实测闭合轮廓逐段求和。"],
       ["boxLong","外接矩形长边","length","包围轮廓的最小面积旋转矩形长边。"],
@@ -25,7 +25,7 @@ window.GUVMetricExport=(()=>{
       ["solidity","凸实度",null,"轮廓面积除以凸包面积，明显凹陷会降低该值。"]
     ].map(([key,title,unit,help],index)=>({key,title,unit,help:help+"只使用实测轮廓。",section:"形状",read:o=>o.raw?.[27]?.[index]??null})),
     {key:"area",title:"实测截面积",section:"尺寸",unit:"area",help:"同一实测边界内的二维面积。",read:o=>o.area},
-    {key:"detector",title:"检测直径",section:"尺寸",unit:"length",detail:true,help:"用于大小筛选的直径，可能与实测值不同。",read:o=>o.detectedDiameter},
+    {key:"detector",title:"检测直径",section:"尺寸",unit:"length",detail:true,help:"精修前的定位尺寸，供核对找球过程。大小筛选使用实测等效直径。",read:o=>o.detectedDiameter},
     {key:"x",title:"中心 X (px)",section:"位置与质量",detail:true,help:"原图像素坐标。",read:o=>o.nativeX},
     {key:"y",title:"中心 Y (px)",section:"位置与质量",detail:true,help:"原图像素坐标。",read:o=>o.nativeY},
     {key:"identity",title:"编号状态",section:"位置与质量",detail:true,help:"标出跨帧身份待定的观测。",read:o=>o.provisional?"身份待定":"明确"},

@@ -206,16 +206,30 @@
         <button id="flow-recover" type="button" class="soft" data-tip="按已保存的参数核对原图，保留旧版。按实际轮廓时，只补查两侧已有同一编号的 1–2 帧缺口。需要更新轨迹和测量，可能耗时数分钟。" hidden>补找漏检</button>
           </div>
         </details>
-        <button type="button" id="flow-apply" class="primary" hidden>应用参数并复核</button><button id="flow-confirm" type="button" class="primary" hidden>生成正式统计</button>
+        <button type="button" id="flow-apply" class="primary" hidden>保存新版本并复核</button><button id="flow-confirm" type="button" class="primary" hidden>生成正式统计</button>
         <a id="flow-results" href="正式统计/index.html" hidden>正式统计</a>
         <a id="group" class="group-link" hidden>入选组趋势 ↗</a>
         <a id="flow-next" hidden></a><button id="flow-use-saved" type="button" class="soft" hidden>撤销参数修改</button></div>
+      <div id="method-bar" hidden>
+        <div class="method-line">
+          <strong id="method-origin">本视野已用</strong>
+          <span id="method-used"></span>
+          <details id="method-details">
+            <summary>选择依据</summary>
+            <div id="method-evidence"></div>
+          </details>
+        </div>
+        <div id="method-controls" aria-label="调整分析方法">
+          <span class="hint" data-tip="下拉框控制待应用的设置。上方始终显示当前视野已经计算的参数。">全项目设置</span>
+        </div>
+      </div>
+      <p id="size-migration" hidden>旧版按检测直径筛选。本页已改用最终等效直径，入选名单可能不同。请核对后重新确认，原统计保留。</p>
       <div id="review-progress" hidden>
         <progress id="review-progress-value" aria-label="当前步骤进度"></progress>
         <span id="review-cancel-status" role="status"></span><button type="button" id="review-cancel" hidden>取消任务</button>
       </div>
       <div class="review-feedback">
-        <p id="apply-impact" class="hint" hidden></p><p id="flow-message" role="status"></p>
+        <p id="apply-impact" role="status" class="hint" hidden></p><p id="flow-message" role="status"></p>
       </div>
       <details id="draft-changes" hidden>
         <summary>本次参数改动 <span id="draft-count"></span></summary>
@@ -233,11 +247,14 @@
       </div>
     </section>
     <section id="raw-window" class="panel" hidden aria-label="局部原图预览">
-      <h2>新参数 · 局部原图预览</h2><p id="window-status" role="status"></p>
+      <div class="window-head"><button type="button" id="window-run" class="soft" hidden data-tip="仅计算本视野当前帧及相邻帧，最多 3 帧。自动校准需要时会检查代表帧。保留本版全段结果。">预览本帧效果</button>
+        <span id="window-status" role="status"></span></div>
       <button id="window-retry" type="button" class="soft" hidden>重试本帧</button>
       <div class="window-body"><canvas id="window-canvas" aria-label="局部原图和测量轮廓" hidden></canvas>
-        <div><strong id="window-count"></strong><label hidden>定量通道 <select id="window-channel"></select></label>
-        <p id="window-measure"></p><p class="hint">绿线为窗口内入选，红线为其他候选。点击球可查看黄色边界和蓝色核心取样圈。下方全段复核保留已保存的边界和读数。</p></div></div>
+        <div><strong id="window-count"></strong>
+        <label id="window-saved-label" hidden><input type="checkbox" id="window-saved"> 叠加本版实测边界（紫色虚线）</label>
+        <label hidden>定量通道 <select id="window-channel"></select></label>
+        <p id="window-measure"></p><p class="hint">绿线为窗口内入选，红线为其他候选。点击球查看黄色边界和蓝色核心取样圈。叠加边界只比较同一位置，不按编号配对。</p></div></div>
     </section>
     <section class="panel" id="event-panel" hidden aria-label="Event 大小变化">
       <div class="event-row">
@@ -330,10 +347,10 @@
                 <label>稳定性 <select id="flow-admission" data-tip="连续 2 帧只保留相邻合格实测。按轨迹保留可在前后同号、大小位置稳定时保留 1–3 帧原图弱边缘。只改名单，不补空帧或改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
               </div>
               <div class="diameter-controls">
-                <label>最小检测直径 <input type="number" id="flow-low" data-tip="按检测直径筛选，填 0 表示不限下限。" min="0" step="any"></label>
-                <input type="range" id="flow-low-bar" min="0" aria-label="最小检测直径滑杆">
-                <label>最大检测直径 <input type="number" id="flow-high" data-tip="填 0 表示不限上限。" min="0" step="any"></label>
-                <input type="range" id="flow-high-bar" min="0" aria-label="最大检测直径滑杆">
+                <label>最小等效直径 <input type="number" id="flow-low" data-tip="按正式统计的等效直径筛选。包含下限，填 0 不限。设限后缺少有效尺寸的观测不通过大小筛选。" min="0" step="any"></label>
+                <input type="range" id="flow-low-bar" min="0" aria-label="最小等效直径滑杆">
+                <label>最大等效直径 <input type="number" id="flow-high" data-tip="按正式统计的等效直径筛选。包含上限，填 0 不限。固定入组时只检查入组帧。" min="0" step="any"></label>
+                <input type="range" id="flow-high-bar" min="0" aria-label="最大等效直径滑杆">
                 <span id="flow-unit"></span>
               </div>
               <div class="chart-toolbar">
@@ -425,7 +442,7 @@
             </div>
             <div class="plot diameter">
               <div class="plot-head">
-                <h3 id="measured-diameter" tabindex="0" data-tip="来自实测边界面积。大小筛选用检测直径，两者可能不同。">实测等效直径</h3>
+                <h3 id="measured-diameter" tabindex="0" data-tip="按最终面积换算的等效直径，与大小筛选和正式统计使用相同口径。">实测等效直径</h3>
                 <div><strong id="diameterValue"></strong> <span id="diameterUnit"></span></div>
               </div>
               <button id="shape-single" type="button" hidden class="soft" data-tip="查看这个编号的形状曲线与逐帧数据。">单球形状</button>

@@ -105,7 +105,9 @@ def guide(scope):
             "OME-TIFF delta_s comes from Plane DeltaT. time_min is the analysis timeline.",
             "gap": "Use guv_diagnose for previous_observation and next_observation. A gap does not prove "
             "a lost detection or an ID change. Compare neighboring frames before drawing conclusions.",
-            "screening": "shape.by_clarity only compares shape evidence. Check screening_diameter, "
+            "screening": "The screening_diameter is the final measured equivalent diameter (diameter). "
+            "detection_diameter is retained for audit. Missing sizes fail a bounded range. "
+            "shape.by_clarity only compares shape evidence. Check screening_diameter, "
             "size_range, time window, quality and manual exclusions separately.",
             "contact": "suspected_contact_regions counts unresolved boxes, not individual GUVs.",
             "fluorescence": "signals[].raw is the fixed core mean. Inspect whole, membrane and interior "

@@ -38,7 +38,6 @@ function fixture(t,version=3){
   w.eval(src("metric_export.js"));
   const saved={includedIds:{},excludedIds:{}};
   w.GUVManual={saved,current:saved};
-  w.GUVReliable={idsFrom:()=>[[1,2,3],[]]};
   const def={cohort:{mode:"all"},ranges:{}};
   const flow={def,read:()=>null,liveFilters:()=>null,previewSettings:()=>def,same:Object.is,
     selection:()=>({keep:new Set(objects),sizes:[{},{}],reason:()=>""})};
@@ -54,6 +53,23 @@ function fixture(t,version=3){
   }
   return {w,model,field,rows};
 }
+
+test("post-filter uses only final fitted sizes and keeps the detector columns for audit",async t=>{
+  const {w,field,rows}=fixture(t),$=id=>w.document.getElementById(id);
+  field.circleSize=true;
+  const [a,b,c]=field.frames[0].objects;
+  for(const o of [a,b,c]){o[4]=28;o[11]=Math.PI*28**2/4;o[14]="原图拟合";}
+  a[23]=4;b[23]=28;b[14]="仅估计";c[11]=null;
+  $("low").value="28";$("high").value="28";
+  $("low").dispatchEvent(new w.Event("input"));
+  assert.match($("counts").textContent,/选中且有定位 1 颗.*因缺少筛选直径而排除 2/);
+  $("values").click();
+  const csv=await rows();assert.equal(csv.length,1);
+  assert.equal(csv[0]["实测等效直径"],"28");
+  assert.equal(csv[0]["实测轮廓等效直径"],"20");
+  assert.equal(csv[0]["检测直径"],"4");
+  assert.equal(csv[0]["筛选直径口径"],"实测等效直径（拟合圆）");
+});
 
 test("single, selection, and post-filter downloads share the same four signal labels",async t=>{
   const {model,w,field,rows}=fixture(t);

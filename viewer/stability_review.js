@@ -182,8 +182,7 @@ window.GUVStability=(()=>{
     return {trajectory:"连续 2 帧。开启清晰单球后，若两侧同号且位置、大小和轮廓吻合，可保留中间 1–3 帧弱边缘实测。缺测仍留空",cautious:"同号至少连续 3 帧",balanced:"同号至少连续 2 帧",flexible:"同号至少出现 2 次，期间最多缺 1 帧",off:"单帧合格即可入选"}[mode];
   }
   function select(field,ids,range,clear,level,mode,t,topN,excludedIds=[],includedIds=[],after=false,excludedObs=[],quality=null){
-    const [lo,hi]=range;
-    const size=o=>(!lo&&!hi)||(Number.isFinite(o[23])&&o[23]>0&&(!lo||o[23]>=lo)&&(!hi||o[23]<=hi));
+    const size=o=>GUVReliable.inRange(o,field.circleSize,range);
     const countClear=fr=>fr.objects.filter(o=>size(o)&&GUVStrict.evaluate(o[24],level).keep).length;
     const since=after==="since";
     if((since||after===true||after==="anchor") && t!==null){
@@ -263,7 +262,7 @@ window.GUVStability=(()=>{
       if(added.has(label.get(o))&&signed.get(o)>0)return "";
       const n=Math.abs(signed.get(o));
       if(initial&&!initial.has(n))return "未在对照第 "+t+" 帧通过入组条件";
-      if(t===null&&!size(o))return "检测直径超出范围或缺测";
+      if(t===null&&!size(o))return GUVReliable.diameter(o,field.circleSize)===null?"实测等效直径缺测":"实测等效直径超出范围";
       if(!shape(o)&&stable.code(o)!=="track_support")return "已有观测 · 清晰单球筛除（"+(GUVStrict.evaluate(o[24],level).reasons.map(k=>field.shapeQuality?.reasons?.[k]||GUVStrict.reasonNames[k]||k).join("、")||"轮廓未通过")+"）";
       if(!stable.pass(o))return stable.reason(o);
       if(members&&!members.has(n))return "对照帧稳定证据不足，未入组";
@@ -276,8 +275,8 @@ window.GUVStability=(()=>{
         if(!pending&&!added.has(label.get(o))&&!stable.pass(o)&&shape(o)&&(initial?initial.has(Math.abs(signed.get(o))):size(o))){waiting++;held.add(o);}
         if(reason(o))continue;
         keep.add(o);selectedIds.add(Math.abs(signed.get(o)));count++;
-        const d=field.circleSize?o[4]:o[20],a=field.circleSize?o[11]:o[19];
-        if(Number.isFinite(d)&&d>0&&Number.isFinite(a)&&a>0&&(!field.circleSize||o[14]?.startsWith("原图")))values.push(d);
+        const d=GUVReliable.diameter(o,field.circleSize);
+        if(d!==null)values.push(d);
       }
       values.sort((a,b)=>a-b);
       const q=p=>{if(!values.length)return null;const i=(values.length-1)*p,j=Math.floor(i);return values[j]+(values[Math.ceil(i)]-values[j])*(i-j);};

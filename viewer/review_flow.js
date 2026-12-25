@@ -269,7 +269,7 @@ window.GUVReviewFlow=function(study){
     };
     const range=pair=>(pair?.[0]||0)+"–"+(pair?.[1]||"不限");
     for(const [unit,pair] of Object.entries(s.ranges))
-      add("检测直径（"+unit+"）",def.ranges[unit],pair,range);
+      add("等效直径（"+unit+"）",def.ranges[unit],pair,range);
     add("只选清晰单球",def.clearOnly,s.clearOnly,v=>v?"开启":"关闭");
     add("严格度",def.clearStrictness,s.clearStrictness,k=>GUVStrict.names[k]||k);
     add("稳定性",def.stability,s.stability,GUVStability.hint);
@@ -287,6 +287,12 @@ window.GUVReviewFlow=function(study){
     return rows;
   }
   let previousImpact;
+  // Use the same work estimate for the button and its explanation until the
+  // desktop planner has checked whether each field can reuse its measurements.
+  function workKind(s){
+    impact(s);
+    return previousImpact.kind;
+  }
   function impact(s,action="full",trialFrames=null){
     const signature=JSON.stringify([s,action,trialFrames]);
     if(previousImpact?.signature===signature)return previousImpact.text;
@@ -295,7 +301,7 @@ window.GUVReviewFlow=function(study){
     if(changed("relink"))edits.push("接回 "+GUVStability.strengthText(GUVStability.strengthNumber(s.relink))+"（"+GUVRelink.summary(s.relink)+"）");
     if(changed("stability"))edits.push("入选需"+GUVStability.hint(s.stability));
     if(changed("clearOnly")||changed("clearStrictness"))edits.push(s.clearOnly?"清晰单球 · "+GUVStrict.names[s.clearStrictness]:"全部形态");
-    if(changed("ranges"))edits.push("直径 "+Object.entries(s.ranges).map(([u,[lo,hi]])=>(lo||0)+"–"+(hi||"不限")+" "+u).join(" / "));
+    if(changed("ranges"))edits.push("等效直径 "+Object.entries(s.ranges).map(([u,[lo,hi]])=>(lo||0)+"–"+(hi||"不限")+" "+u).join(" / "));
     if(changed("quality")&&s.topN)edits.push(GUVQuality.description(s.quality));
     if(changed("topN"))edits.push(s.topN?"每视野最多 "+s.topN+" 颗":"数量不限");
     if(changed("regionWidths"))edits.push("膜区内宽 / 外宽 / 间隔 "+s.regionWidths.join(" / ")+" px");
@@ -310,12 +316,22 @@ window.GUVReviewFlow=function(study){
     for(const k of strategyKeys)edits.push((policyNames[k]||k)+" "+(s.strategy[k]===undefined?"自动":policyValues[s.strategy[k]]??String(s.strategy[k])));
     const scopeRebuild=rebuildScope(s.cohort);
     const trialChange=action==="trial"&&(stage!=="trial"||trialFrames!==cfg.trialFrames||changed("ranges")||changed("cohort"));
-    let work="";
-    if(stage==="trial"&&action==="full")work="扩展到全段，核查试跑校准，再追踪和测量。";
-    else if(scopeRebuild||trialChange)work="按所选帧范围从原图重建，核查适用的校准。";
-    else if(strategyKeys.length)work=strategyKeys.some(k=>["detection_policy","candidate_mode","segmentation_strategy","sensitivity","keyframes"].includes(k))?
-      "按检测设置核查校准，再从原图追踪和测量。":"沿用可用的检测校准，从原图重新追踪和测量。";
-    else{
+    let work="",kind="filter";
+    if(stage==="trial"&&action==="full"){
+      kind="extend";work="扩展到全段，核查试跑校准，再追踪和测量。";
+    }else if(trialChange){
+      kind="extend";work="按所选范围试跑，核查适用的校准。";
+    }else if(strategyKeys.some(k=>["detection_policy","candidate_mode","sensitivity","keyframes"].includes(k))){
+      kind="detect";work="核查校准并更新候选，再分割、追踪和测量。";
+    }else if(strategyKeys.includes("segmentation_strategy")){
+      kind="segment";work="核对找球校准，重新分割、追踪并测量。";
+    }else if(scopeRebuild){
+      kind="rebuild";work="从原图重新建立编号并测量。";
+    }else if(strategyKeys.some(k=>["area_boundary","core","center_method"].includes(k))){
+      kind="measure";work="尽量沿用检测校准与候选，核对关联并更新尺寸与荧光。";
+    }else if(strategyKeys.length){
+      kind="track";work="核对追踪与缺口，更新编号及实测。";
+    }else{
       const bracket=GUVStability.strengthNumber(s.relink)>=10;
       const dirty=study.fields.filter(f=>{
         const fit=s.trackingFit==="recommended"?(f.trackingProfile?.recommended||f.trackingProfile?.selected):s.trackingFit;
@@ -327,13 +343,18 @@ window.GUVReviewFlow=function(study){
         return !a||![1,2].includes(a.version)||!same(a.settings,def.relink)||!Array.isArray(a.proposals)||a.proposals.some(p=>(GUVRelink.decide(p,s.relink)==="")!==p.accepted);
       }).length;
       if(dirty){
+        kind="track";
         const partial=stage!=="trial"&&!changed("cohort")&&!changed("regionWidths")&&dirty<study.fields.length;
         work=(partial?"预计 "+dirty+"/"+study.fields.length+" 个视野需重新追踪和实测，其余沿用。":"从原图重新追踪和实测。")+"沿用可用的检测校准。";
-      }else if(changed("regionWidths"))work="保留追踪，仅更新膜区与内部荧光。";
-      else work="沿用编号和逐球实测，仅更新筛选、接回记录与汇总。";
+      }else if(changed("regionWidths")){
+        kind="regions";work="保留追踪，仅更新膜区与内部荧光。";
+      }else{
+        if(changed("trackingFit")||changed("relink"))kind="reuse";
+        work="沿用编号和逐球实测，更新设置与筛选。";
+      }
     }
     const text=(edits.length?"本次修改 · "+edits.join("，")+"。 ":"")+work;
-    previousImpact={signature,text};return text;
+    previousImpact={signature,text,kind};return text;
   }
   function selection(field){
     const range=ranges[field.spatialUnit]||field.smartSizeRange||[0,0];
@@ -423,7 +444,7 @@ window.GUVReviewFlow=function(study){
     if(settings)entry.draft=settings;
     if(!same(entry,old))put(entry);
   }
-  return {stage,online,confirmed:stage==="confirmed"||stage==="legacy",def,read,liveFilters,storeDraft,consumeInputs,incomplete,move,same,summary,impact,differences,selection,run,
+  return {stage,online,confirmed:stage==="confirmed"||stage==="legacy",def,read,liveFilters,storeDraft,consumeInputs,incomplete,move,same,summary,impact,workKind,differences,selection,run,
     rebuildScope,setTop(n,p){topN=GUVReliable.value(n);if(p)quality=GUVQuality.normalize(p);},getTop:()=>topN,
     setShape(only,l){clearOnly=!!only;level=GUVStrict.normalize(l);},getShape:()=>({clearOnly,clearStrictness:level}),
     setTracking(mode,settings){stability=GUVStability.valid(mode)?mode:"off";relink=GUVRelink.normalize(settings);},

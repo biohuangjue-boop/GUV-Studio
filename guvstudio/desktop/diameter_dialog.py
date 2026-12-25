@@ -33,7 +33,7 @@ class DiameterDialog:
         if not self.scenes:
             raise ValueError("当前源没有可预览的视野")
         self.win = tk.Toplevel(parent)
-        self.win.title("GUV 直径范围 · 原图预览")
+        self.win.title("候选直径估计 · 旧版预检测")
         self.win.transient(parent)
         w = min(1130, self.win.winfo_screenwidth() - 60)
         h = min(850, self.win.winfo_screenheight() - 95)
@@ -455,7 +455,7 @@ class DiameterDialog:
             measured = self.objects[self.selected]["d"]
             val = measured / self._factor(self.unit)
             kind = NAMES[classify_diameter(measured, low, high)]
-            self.picked.set(f"候选 {self.selected + 1}  ·  等效直径 {val:.5g} {self.unit}  ·  {kind}")
+            self.picked.set(f"候选 {self.selected + 1}  ·  检测估计 {val:.5g} {self.unit}  ·  {kind}")
 
     def _press(self, e):
         self.drag = (e.x, e.y, self.center)

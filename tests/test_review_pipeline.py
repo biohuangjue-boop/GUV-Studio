@@ -207,6 +207,16 @@ class TemporaryProject(unittest.TestCase):
 
 
 class ReviewPlanTests(TemporaryProject):
+    def test_optional_variant_circle_uses_fit_and_never_substitutes_contour(self):
+        from guvstudio.review.variants import _variant_size
+
+        poly = [(0, 0), (4, 0), (4, 4), (0, 4)]
+        obj = dict(edge_status="原图拟合圆", d=3, area=7.06858)
+        self.assertEqual(_variant_size(obj, "best_circle", poly, 0.5), (3, 7.06858))
+        self.assertEqual(_variant_size(obj, "rim", poly, 0.5), (2.25676, 4))
+        obj["edge_status"] = "拟合证据不足"
+        self.assertEqual(_variant_size(obj, "best_circle", poly, 0.5), (None, None))
+
     def test_route_changes_by_earliest_dependency_without_mutating_source(self):
         data = study()
         initial = deepcopy(data)
@@ -560,6 +570,40 @@ class ApplyIntegrationTests(TemporaryProject):
         save_project(self.root, study())
         self.source = self.root / "data/study.js"
         self.original = self.source.read_bytes()
+
+    def test_measured_filter_saved_roster_and_old_confirmed_copy_remain_reproducible(self):
+        data = study()
+        data["smartAnalysis"]["selection"] = "per_frame_detection_diameter"
+        f = data["fields"][0]
+        for fr in f["frames"]:
+            for o in fr["objects"]:
+                o[23] = 59.02 if o[0] == A else 46.97
+                o[20] = 55.97 if o[0] == A else 69.74
+                o[19] = o[20] ** 2 * np.pi / 4
+        save_project(self.root, data)
+        before = self.source.read_bytes()
+        with patch.object(simple_review_apply, "_attach", side_effect=AssertionError("unexpected raw loading")):
+            draft = simple_review_apply.apply(self.root, settings(ranges={"px": [57, 0]}))
+            mode = "per_frame_equivalent_diameter"
+            self.assertEqual(load_project(draft).study["smartAnalysis"]["selection"], mode)
+            final = simple_review_apply.apply(draft, {"action": "confirm"})
+            self.assertEqual(self.source.read_bytes(), before)
+            outcome = load_project(final).study
+            self.assertEqual(outcome["confirmedRoster"]["fields"][KEY][0], [1, 2, 1, [1]])
+            with (final / "正式统计/入选逐球观测.csv").open(encoding="utf-8-sig", newline="") as fp:
+                rows = list(csv.DictReader(fp))
+                self.assertEqual([r["GUV编号"] for r in rows], [B, C])
+                self.assertTrue(all(float(r["实测等效直径"]) == 69.74 for r in rows))
+                self.assertTrue(all(float(r["检测直径"]) == 46.97 for r in rows))
+            # Simulate an already confirmed legacy project with a different historical size rule.
+            outcome["smartAnalysis"]["selection"] = "per_frame_detection_diameter"
+            save_project(final, outcome)
+            saved = (final / "data/study.js").read_bytes()
+            migrated = simple_review_apply.apply(final, {"action": "confirm"})
+            self.assertNotEqual(migrated, final)
+            self.assertEqual((final / "data/study.js").read_bytes(), saved)
+            self.assertEqual(load_project(migrated).study["smartAnalysis"]["selection"], mode)
+            self.assertEqual(simple_review_apply.apply(migrated, {"action": "confirm"}), migrated)
 
     def test_filter_and_confirm_keep_database_and_exact_manual_observations(self):
         with patch.object(

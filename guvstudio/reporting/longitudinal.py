@@ -9,6 +9,7 @@ from statistics import fmean
 
 from guvstudio.measurement import validity
 from guvstudio.measurement.morphology import NAMES
+from guvstudio.measurement.size import final_size
 from guvstudio.project.templates import VIEWER
 from guvstudio.reporting.shape_report import BASE, ambiguous, metrics, table
 
@@ -199,11 +200,7 @@ def write_changes(stage, fields, writers, cohort, check, options):
                         why = reasons[t][i]
                         certain = o[8] != "身份待定" and o[0] not in uncertain
                         measured = metrics(o) if mode != "off" else [None] * 7
-                        d = (
-                            (o[4] if (o[14] or "").startswith("原图") else None)
-                            if f.get("circleSize")
-                            else o[20]
-                        )
+                        d, _ = final_size(o, f.get("circleSize") is True)
                         light = [signals(o, ch["id"]) for ch in names]
                         result[o[0]] = (
                             [

@@ -98,30 +98,49 @@ class RunSettings:
     def same_context(self, previous):
         return bool(previous and self.inputs == previous.inputs and self.destination == previous.destination)
 
-    def changed(self, previous):
-        """Describe what changed without claiming that cached evidence is reusable."""
+    def _changed_keys(self, previous):
+        """Compare the same normalized values the review API will receive, without opening the study."""
         if not self.same_context(previous):
-            return ()
-        labels = []
-        if self.strategy != previous.strategy:
-            labels.append("检测与测量")
-        if self.fit != previous.fit or self.relink != previous.relink:
-            labels.append("追踪")
-        if self.cohort != previous.cohort:
-            labels.append("统计范围")
-        if self.regions != previous.regions:
-            labels.append("膜区")
-        if self.ranges != previous.ranges:
-            labels.append("直径")
-        if self.clear != previous.clear or self.strictness != previous.strictness:
-            labels.append("清晰度")
-        if self.stability != previous.stability:
-            labels.append("稳定性")
-        if self.top_n != previous.top_n:
-            labels.append("优选数")
-        if self.top_n and self.quality != previous.quality:
-            labels.append("质量标准")
-        return tuple(labels)
+            return set()
+        current, saved = self.payload(), previous.payload()
+        current.update(current.pop("strategy"))
+        saved.update(saved.pop("strategy"))
+        return {k for k in current.keys() | saved.keys() if current.get(k) != saved.get(k)}
+
+    @staticmethod
+    def _labels(keys):
+        from guvstudio.review.plan import PARAMETERS
+
+        return tuple(label for key, label in PARAMETERS.items() if key in keys)
+
+    def changed(self, previous):
+        return self._labels(self._changed_keys(previous))
+
+    def update_action(self, previous):
+        """Estimate work from the recipe alone. The worker checks actual per-field reuse."""
+        from guvstudio.review.plan import DETECT, MEASURE
+
+        if not self.same_context(previous):
+            return "运行全段并复核", "保留所有检出结果，复核后生成正式统计"
+        keys = self._changed_keys(previous)
+        if not keys:
+            return "继续复核", "已保存全段结果"
+        rebuild = "cohort" in keys and "forward" in (self.cohort["mode"], previous.cohort["mode"])
+        if keys & (DETECT - {"segmentation_strategy"}):
+            title, scope = "重新找球并复核", "重查检测、追踪和实测"
+        elif "segmentation_strategy" in keys:
+            title, scope = "重新分割并复核", "核对校准，更新分割、追踪和实测"
+        elif rebuild:
+            title, scope = "重新建号并复核", "按新起点重新追踪"
+        elif keys & MEASURE:
+            title, scope = "重测尺寸与荧光", "核对追踪并重测尺寸和荧光"
+        elif keys & {"smart_bridge", "trackingFit", "relink"}:
+            title, scope = "核对追踪并复核", "核对编号，必要时重新追踪"
+        elif "regionWidths" in keys:
+            title, scope = "更新膜区与内部荧光", "沿用轮廓，更新膜区和内部荧光"
+        else:
+            title, scope = "仅更新筛选", "沿用编号和实测，打开复核"
+        return title, "、".join(self._labels(keys)) + " · 预计" + scope
 
 
 def resolved_cohort(mode, per_field, anchor, scene_counts):

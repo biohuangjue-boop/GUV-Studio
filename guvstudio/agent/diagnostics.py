@@ -3,6 +3,7 @@
 from guvstudio.agent.access import checked, project_file, require
 from guvstudio.agent.index import indexed_study
 from guvstudio.agent.results import _fields, _record, _selection, page
+from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.project.manifest import read_manifest
 from guvstudio.selection.clear_rules import LABELS, evaluate
 
@@ -135,6 +136,8 @@ def diagnose(scope, project, field, frame, track=None, channel=None):
         notes.append("尚无确认后的正式名单。入选为空不代表淘汰。")
     elif kept is None:
         notes.append("此帧不在正式统计时间窗内。")
+    if selected is not None and settings.get("selection") != SIZE_SELECTION and any(info.get("size_range") or ()):
+        notes.append("保留了历史正式名单。当前大小筛选按实测等效直径计算，与旧版名单可能不同。")
     if info["size_unit"] == "px":
         notes.append("本视野以像素计。换算实际尺寸需要核对采集标定或手动提供 µm/px。")
     if fr["summary"]["suspected_contact_regions"]:

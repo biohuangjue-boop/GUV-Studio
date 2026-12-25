@@ -34,7 +34,7 @@ function fixture({stage="review",scope="all"}={}){
   return {preview:976,study:"test",previewOnly:trial,simpleAnalysis,smartAnalysis:{ranges:{px:[0,0]},clearOnly:false,clearStrictness:"standard"},
     fields:[field],figures:[],candidateCatalog:{}};
 }
-function mount(t,{online=true,query="",page="index.html",data=fixture()}={}){
+function mount(t,{online=true,query="",page="index.html",data=fixture(),variants}={}){
   const errors=[],downloads=[],requests=[];
   const virtualConsole=new VirtualConsole();
   virtualConsole.on("jsdomError",e=>errors.push(e));
@@ -71,7 +71,8 @@ function mount(t,{online=true,query="",page="index.html",data=fixture()}={}){
   };
   for(const script of d.querySelectorAll("script[src]")){
     const name=script.getAttribute("src");
-    if(name!=="data/study.js")w.eval(src(name)+"\n//# sourceURL="+name);
+    if(name==="data/review_variants.js")w.GUV_REVIEW_VARIANTS=variants;
+    else if(name!=="data/study.js")w.eval(src(name)+"\n//# sourceURL="+name);
   }
   t.after(()=>{
     w.close();
@@ -338,13 +339,105 @@ test("extended recovery uses independent gates and quality in trial handoff",asy
   await sleep(680);
 });
 
+test("live and trial size filters, sliders and charts use measured diameters with no new analysis",t=>{
+  for(const trial of [false,true]){
+    const data=fixture({stage:trial?"trial":"review"}),field=data.fields[0];
+    for(const f of field.frames){
+      const o=f.objects[0];
+      o[23]=59.02;o[4]=59.02; // detector/legacy display and actual contour disagree
+      o[20]=f.sourceFrame===1?55.97:67.3;o[19]=Math.PI*o[20]**2/4;
+    }
+    const {$,event,click,requests}=mount(t,{data,page:trial?"GUV预览.html":"index.html"});
+    assert.equal($(trial?"loBar":"flow-low-bar").max,"68");
+    event(trial?"lo":"flow-low","input","57");
+    if(trial)assert.match($("count").textContent,/^入选 0 颗/);
+    else{
+      assert.equal($("frame-in").textContent,"0");
+      assert.equal($("frame-clear").textContent,"0");
+      assert.match($("draft-lines").textContent,/等效直径（px）.*57–不限/);
+      click("next");
+      assert.equal($("frame-in").textContent,"1");
+      assert.equal($("frame-clear").textContent,"1");
+      assert.match($("reason").textContent,/实测等效直径 67\.3/);
+      assert.equal($("flow-confirm").hidden,false);
+    }
+    assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+  }
+});
+
+test("final size, measured-only ranking, reference membership and missing values share one rule",t=>{
+  const data=fixture(),f=data.fields[0];
+  f.spatialUnit="µm";f.pixelScale=.45;
+  data.smartAnalysis.ranges={"µm":[0,0]};
+  for(const fr of f.frames){
+    const o=fr.objects[0];o[23]=60;o[4]=16;o[11]=Math.PI*16**2/4;
+    o[20]=fr.sourceFrame===3?40:17;o[19]=Math.PI*o[20]**2/4;
+  }
+  const {w}=mount(t,{data}),api=w.GUVReliable,ids=api.idsFrom(f);
+  const pick=(range,ref=null,top=null,mode="all")=>w.GUVStability.select(f,ids,range,false,"standard","off",ref,top,[],[],mode);
+  const first=f.frames[0].objects[0],last=f.frames[2].objects[0];
+  let p=pick([17,17],null,1);
+  assert.equal(p.ranking.records.get(1).goodFrames,2);
+  assert.equal(p.sizes[0].median,17);
+  assert.equal(p.keep.has(first),true);
+  assert.equal(p.keep.has(last),false);
+  assert.match(p.reason(last),/实测等效直径超出范围/);
+  p=pick([17,17],1,1,"reference");
+  assert.equal(p.keep.has(last),true);
+  assert.equal(p.ranking.records.get(1).goodFrames,3);
+  p=pick([17,17],2,null,"anchor");
+  assert.equal(p.sizes[0].outside,true);
+  assert.equal(p.keep.has(last),true);
+  assert.equal(pick([17,17],2,null,"since").keep.has(last),false);
+  f.circleSize=true;
+  assert.equal(pick([16,16]).keep.has(first),true);
+  assert.equal(pick([17,17]).keep.has(first),false);
+  first[14]="待复核估计";
+  assert.equal(pick([0,100]).keep.has(first),false);
+  assert.equal(pick([0,0]).keep.has(first),true);
+  assert.equal(pick([0,0]).sizes[0].measured,1);
+  first[14]="原图轮廓实测";f.circleSize=false;
+  assert.equal(api.diameter(first.slice(0,19),false),16);
+  first[19]=null;
+  assert.equal(api.diameter(first,false),null);
+  assert.match(pick([0,100]).reason(first),/实测等效直径缺测/);
+  assert.equal(pick([0,0]).keep.has(first),true);
+  first[19]=2;first[20]=NaN;
+  assert.equal(api.diameter(first,false),null);
+});
+
+test("comparison reads measured sizes from raw, compact and inherited geometries",t=>{
+  const data=fixture(),f=data.fields[0];f.circleSize=true;
+  for(const frame of f.frames){
+    const o=frame.objects[0];o[23]=60;o[20]=29;o[19]=Math.PI*29**2/4;
+  }
+  const variant={key:"v",frames:f.frames.map(fr=>({sourceFrame:fr.sourceFrame,objects:[
+    ["V1",50,50,12,true,false,null,{diameter:31,area:31**2*Math.PI/4}],
+    ["V2",75,50,31,true,false,null,{diameter:20,area:100*Math.PI}],
+    ["V3",95,50,31,true,false,null]
+  ]}))};
+  const shared={key:"reuse",geometryKey:"v",frames:f.frames.map(fr=>({sourceFrame:fr.sourceFrame,
+    assignments:[["X1",false],["X2",false],["X3",false]]}))};
+  const variants={fields:{[f.key]:{variants:[variant,shared],recommended:"reuse"}}};
+  const {$,event,click}=mount(t,{page:"参数与追踪复核.html",query:"?lo=31&hi=31",data,variants});
+  assert.equal($("error").textContent,"");
+  assert.equal($("ashown").textContent,"入选 1 / 定位 2");
+  assert.equal($("bshown").textContent,"入选 1 / 定位 3");
+  assert.match($("bsub").textContent,/等效直径缺测 1 颗/);
+  $("trackSide").value="b";$("trackID").value="X1";click("find");
+  assert.match($("picked").textContent,/本侧入选.*实测等效直径 31/);
+  click("next");assert.equal($("ashown").textContent,"入选 0 / 定位 3");
+  event("afilter","change","fixed");
+  assert.equal($("ashown").textContent,"入选 1 / 定位 3");
+});
+
 test("current frame, selections, filters, anchor, undo, measurements",async t=>{
   const {$,d,event,click}=mount(t);
   assert.equal($("frame-found").textContent,"2");
   assert.equal($("frame-in").textContent,"2");
   assert.equal($("frame-clear").textContent,"1");
   assert.equal($("selected").textContent,"01_00_G01");
-  assert.match($("reason").textContent,/检测直径 31/);
+  assert.match($("reason").textContent,/实测等效直径 31/);
   assert.equal($("signalChart").querySelectorAll("circle").length,3);
   assert.equal($("diameterChart").querySelectorAll("circle").length,3);
   event("open-filter","change","selected");
@@ -571,7 +664,7 @@ test("advanced plans are debounced and separate from instantaneous filters",asyn
   event("tracking-strength","input","10");event("tracking-strength","change");
   assert.equal($("flow-apply").hidden,true);
   assert.equal($("draft-changes").hidden,false);
-  assert.match($("draft-lines").textContent,/检测直径（px）.*12–50/);
+  assert.match($("draft-lines").textContent,/等效直径（px）.*12–50/);
   assert.match($("flow-low").dataset.tip,/原图像素/);
   assert.equal($("raw-window").hidden,true);
   click("flow-tune");event("area_boundary","change","disk");event("area_boundary","change","rim");
@@ -776,6 +869,9 @@ test("raw preview failure can retry without changing saved observations",async t
   };
   click("flow-tune");event("area_boundary","change","rim");
   await sleep(550);
+  assert.equal(calls,0);
+  assert.equal($("window-run").hidden,false);
+  click("window-run");await sleep(50);
   assert.equal($("window-retry").hidden,false);
   assert.match($("window-status").textContent,/恢复原图路径/);
   click("window-retry");
@@ -788,6 +884,57 @@ test("raw preview failure can retry without changing saved observations",async t
   assert.equal($("flow-confirm").hidden,false);
 });
 
+test("saved field choices stay visible when a proposed method needs a new result",async t=>{
+  const data=fixture(),field=data.fields[0];
+  field.smartTuning={representative_frames:[1,3],selected:{sensitivity:1.18},trials:[{candidate_mode:"hybrid",sensitivity:1,score:92}]};
+  field.trackingProfile.reason="尺寸变化";
+  const {$,click,event,requests,w}=mount(t,{data});
+  assert.equal($("review-expert").hidden,true);
+  for(const id of ["candidate_mode","segmentation_strategy","fit"]){
+    assert.ok($("method-controls").contains($(id)));
+    assert.ok(!$(id).closest("[hidden]"));
+    assert.equal($(id).disabled,false);
+  }
+  assert.match($("method-used").textContent,/GFP.*实际轮廓.*1.18.*原图闭合轮廓.*允许更大变化/);
+  assert.match($("method-evidence").textContent,/1、3.*尺寸变化.*92.0 分/);
+  const original=w.fetch;
+  w.fetch=async(url,opts)=>url==="review-api/plan"?{ok:true,json:async()=>({kind:"detect",label:"更新找球结果",reason:"重算",changed:["分割方法"]})}:original(url,opts);
+  event("segmentation_strategy","change","rim");
+  assert.match($("flow-apply").textContent,/重新分割/);
+  assert.ok($("segmentation_strategy").closest("label").classList.contains("method-edited"));
+  assert.match($("method-used").textContent,/原图闭合轮廓/);
+  assert.equal($("flow-confirm").hidden,true);
+  click("next");await sleep(530);
+  assert.equal($("apply-impact").hidden,false);
+  assert.match($("apply-impact").textContent,/分割.*追踪/);
+  assert.match($("flow-apply").textContent,/重新分割/);
+  assert.equal(requests.filter(r=>/window-preview|apply/.test(r.url)).length,0);
+  click("window-run");await sleep(20);
+  const local=requests.filter(r=>r.url==="review-api/window-preview");
+  assert.equal(local.length,1);assert.equal(local[0].body.strategy.segmentation_strategy,"rim");
+  click("flow-use-saved");assert.equal($("segmentation_strategy").value,"");
+  assert.equal($("apply-impact").hidden,true);
+  event("fit","change","conservative");
+  assert.match($("flow-apply").textContent,/追踪/);
+  assert.match($("draft-lines").textContent,/追踪匹配.*严格/);
+  click("flow-use-saved");
+  event("flow-low","input","15");
+  assert.match($("apply-impact").textContent,/仅更新筛选.*无需读取原图/);
+  assert.equal($("flow-apply").hidden,true);
+  assert.equal($("flow-confirm").hidden,false);
+});
+test("a confirmed project with old detection limits asks for a new confirmation",t=>{
+  const data=fixture({stage:"confirmed"});
+  data.smartAnalysis.ranges.px=[16,0];
+  data.smartAnalysis.selection="per_frame_detection_diameter";
+  data.simpleAnalysis.groupSummaryVersion=1;
+  const {$}=mount(t,{data});
+  assert.equal($("size-migration").hidden,false);
+  assert.equal($("flow-confirm").hidden,false);
+  assert.match($("flow-confirm").textContent,/等效直径/);
+  assert.match($("flow-results").textContent,/旧版/);
+});
+
 // Optional diagnostic: node --test --test-name-pattern="synthetic benchmark" with
 // GUV_REVIEW_BENCH=1. GUV_REVIEW_SOURCE can point to an earlier viewer directory.
 // Browser painting, file loading and Python computation are outside this timing.
@@ -796,7 +943,7 @@ if(process.env.GUV_REVIEW_BENCH==="1")test("synthetic benchmark, 100 frames × 5
   f.frames=Array.from({length:100},(_,i)=>({
     sourceFrame:i+1,minute:null,images:[0],
     objects:Array.from({length:500},(_,j)=>{
-      const r=base.slice();r[0]="01_00_G"+String(j+1).padStart(2,"0");r[23]=10+j%50;return r;
+      const r=base.slice();r[0]="01_00_G"+String(j+1).padStart(2,"0");r[20]=r[23]=10+j%50;r[19]=r[20]**2*Math.PI/4;return r;
     })
   }));
   const start=performance.now();

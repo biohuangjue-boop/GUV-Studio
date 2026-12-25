@@ -145,15 +145,14 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   function observation(field,o,provisional){
     const ratio=spatialScale(field);
     const circle=field.circleSize&&o[14]?.startsWith("原图");
-    const diameter=field.circleSize?(circle?o[4]:null):o[20];
-    const area=field.circleSize?(circle?o[11]:null):o[19];
-    const valid=diameter>0&&area>0;
+    const diameter=GUVReliable.diameter(o,field.circleSize);
+    const area=GUVReliable.area(o,field.circleSize);
     const fit=circle&&o[18]?.[2]>0?o[18]:null;
     const point=value=>(value+.5)*ratio-.5;
     // Defer the channel readouts for uninspected tracks until they are exported.
     return Object.assign(new SignalData(field,o),{id:o[0],nativeX:o[1],nativeY:o[2],x:point(fit?fit[0]:o[1]),y:point(fit?fit[1]:o[2]),
       r:fit?fit[2]*ratio:(o[23]||diameter||0)*ratio/(2*field.pixelScale),
-      poly:valid&&!fit?(o[21]||o[10]):null,d:valid?diameter:null,area:valid?area:null,
+      poly:diameter!==null&&!fit?(o[21]||o[10]):null,d:diameter,area,
       provisional,source:o[9],detectedDiameter:o[23]});
   }
   const observationCache=new WeakMap();

@@ -11,6 +11,7 @@ from pathlib import Path
 from statistics import median
 
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import final_size
 from guvstudio.measurement.validity import core_clipped, core_valid
 from guvstudio.project.study import read_study
 from guvstudio.reporting import fluorescence as fluor
@@ -21,7 +22,7 @@ from guvstudio.selection.clear_rules import validate as validate_clarity
 @dataclass(frozen=True)
 class SelectionSpec:
     mode: str = "per_frame"
-    metric: str = "detected"
+    metric: str = "measured"
     minimum: float | None = None
     maximum: float | None = None
     reference_frame: int = 1
@@ -89,7 +90,7 @@ def load_project(path):
         with params_path.open(encoding="utf-8-sig") as handle:
             parameters = json.load(handle).get("parameters", {})
     if not study.get("fullProject"):
-        notes.append("历史逐帧项目仅能筛选已保存的观测；缺少原始检测直径时可选择正式轮廓直径或取消大小范围。")
+        notes.append("历史逐帧项目仅能筛选已保存的观测。有大小限制时，未获得可靠实测尺寸的观测不会入选。")
     used_size_range = (parameters.get("diameter_min", 0) or 0) > 0 or (
         parameters.get("diameter_max", 0) or 0
     ) > 0
@@ -176,7 +177,9 @@ class FieldSelection:
                     self.reference[obj[0]] = obj
 
     def diameter(self, obj):
-        return _size(obj, 23 if self.spec.metric == "detected" else 20)
+        if self.spec.metric == "detected":  # Explicit legacy exports only.
+            return _size(obj, 23)
+        return final_size(obj, self.field.get("circleSize") is True)[0]
 
     def provisional(self, obj):
         return obj[0] in self.provisional_ids or obj[8] == "身份待定"
@@ -297,10 +300,12 @@ _DETAIL = [
     "筛选口径的当帧直径",
     "对照帧筛选直径",
     "原始检测直径",
-    "正式轮廓等效直径",
-    "正式轮廓截面积",
+    "实测等效直径",
+    "实测截面积",
     "主尺寸直径",
     "主尺寸面积",
+    "独立闭合轮廓实测直径",
+    "独立闭合轮廓实测截面积",
     "尺寸单位",
     "所选面积边界",
     "边缘状态",
@@ -537,8 +542,7 @@ def _write_field(selection, writers, cancel, progress):
             member["blocked"] += int(shape_blocked)
             uncertain += int(present and row["provisional"])
             measured_obj = None if shape_blocked else obj
-            formal_d = _size(measured_obj, 20)
-            formal_a = _size(measured_obj, 19)
+            formal_d, formal_a = final_size(measured_obj, field.get("circleSize") is True)
             if formal_d is not None:
                 sizes.append(formal_d)
             if formal_a is not None:
@@ -617,12 +621,13 @@ def _write_field(selection, writers, cancel, progress):
                     formal_a,
                     obj[4],
                     obj[11],
+                    *final_size(obj),
                 ]
                 if present
-                else [None, None, None, row["reference_diameter"], None, None, None, None, None]
+                else [None, None, None, row["reference_diameter"], *([None] * 7)]
             )
             if shape_blocked:
-                geometry = [obj[1], obj[2], None, row["reference_diameter"], None, None, None, None, None]
+                geometry = [obj[1], obj[2], None, row["reference_diameter"], *([None] * 7)]
             writers["detail"].writerow(
                 [
                     *stamp,
@@ -797,7 +802,7 @@ def export_selection(project, spec, destination, field_keys=None, progress=None,
                 for f, s in zip(fields, selections)
             ],
             warnings=project.warnings,
-            diameterDefinitions={"detected": "精修前原始检测直径", "measured": "正式实测轮廓的等效直径"},
+            diameterDefinitions={"detected": "精修前原始检测直径", "measured": "正式实测等效直径，按各视野的测量边界使用闭合轮廓或最佳拟合圆"},
             baseline="各通道以所选原始对照帧的有效固定核心平均荧光（原始）为F₀"
             if spec.mode == "reference"
             else "保留母项目每条轨迹首次观测时的各通道基线与比值",

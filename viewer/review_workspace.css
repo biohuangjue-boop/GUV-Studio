@@ -23,11 +23,29 @@ summary {cursor:pointer}
 #apply-impact {overflow-wrap:anywhere;color:#405b67}
 #apply-impact[data-kind] {border-left:3px solid #007e80;padding-left:8px}
 #apply-impact:is([data-kind=detect],[data-kind=track],[data-kind=search],[data-kind=extend]) {border-left-color:#b77528}
-#review-progress:not([hidden]) + .review-feedback #draft-changes {flex-basis:100%;font-size:13px;color:#34595b}
-#draft-changes summary {cursor:pointer;color:var(--accent);font-weight:600}
-#draft-changes ul {padding-left:21px;margin:6px 0;line-height:1.6;overflow-wrap:anywhere}
-#review-progress:not([hidden]) ~ #draft-changes {display:none}
-#apply-impact {display:none}
+#review-progress:not([hidden]) + .review-feedback #apply-impact {display:none}
+#method-bar {flex:1 1 100%;min-width:0;border-top:1px solid #d7e8e5;padding-top:7px;color:#254844;font-size:13px}
+.method-line,#method-controls,.window-head {display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.method-line strong {color:#086158}
+#method-used {overflow-wrap:anywhere;line-height:1.65}
+#method-details {min-width:0;color:#166158}
+#method-details[open] {flex:1 1 100%}
+#method-details summary {font-weight:600}
+#method-evidence {background:#f3f8f7;margin:5px 0 2px;padding:6px 12px;color:#34575b;line-height:1.6;overflow-wrap:anywhere}
+#method-controls {margin-top:6px}
+#method-controls label {display:flex;gap:6px;align-items:center;min-width:0;max-width:100%}
+#method-controls select {font-size:13px;min-width:0;max-width:min(100%,16em);padding:4px 7px}
+#method-controls .method-edited select {background:#fff4df;border-color:#be842b;color:#754405}
+#size-migration {color:#804411;font-size:13px;flex-basis:100%}
+#window-status {color:#415f61;font-size:14px}
+#raw-window:has(#window-canvas[hidden]) .window-body {display:none}
+#raw-window .window-head {margin:0}
+#raw-window:has(#window-canvas:not([hidden])) .window-head {margin-bottom:8px}
+@media(max-width:650px){
+  #method-controls label {flex-basis:100%}
+  #method-controls select {flex:1;max-width:none}
+  #method-controls>.hint {display:none}
+}
 #frame-hotkeys {margin-left:auto;font-size:12px}
 .navigation a {margin-left:0}
 .navigation .manual-link {display:inline-flex;align-items:center;color:#09655d}

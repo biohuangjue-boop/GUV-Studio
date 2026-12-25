@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from statistics import median
 
+from guvstudio.measurement.size import final_size, in_range
 from guvstudio.selection import quality as quality_rules
 from guvstudio.selection.clear_rules import LABELS as CLARITY
 from guvstudio.selection.clear_rules import evaluate, saved
@@ -26,6 +27,7 @@ METHOD = {
     "且总位移不超过较短一步的一半时，排除中间观测。",
     "observation": "合格行须身份明确、圆心及检测直径有效、原图边缘覆盖率至少0.65、最大连续边缘缺口比例至多0.25，"
     "且通过形态判定。关闭仅清晰单球时，可接受仅因非圆或轮廓不规则被排除的观测。",
+    "sizeRange": "大小范围取正式实测等效直径，按视野单位包含上下限。固定对照帧时只在入组帧检查。",
     "rounding": "各比例转千分取最近整数，恰半向上。相邻对数分母为视野采集帧数减一。",
     "tieBreak": "综合分相同依次比较追踪分、边界分、合格帧数、最长连续帧、相邻帧对数、尺寸实测帧数、边缘覆盖率，最后取较小球号。",
 }
@@ -81,12 +83,6 @@ def _supported(o, clear_only, strictness="standard"):
     if decision["keep"]:
         return not decision["reasons"]
     return not clear_only and bool(reasons) and all(r in ("nonround", "irregular_outline") for r in reasons)
-
-
-def _measured(o, circle):
-    if circle:
-        return _positive(o[4]) and _positive(o[11]) and isinstance(o[14], str) and o[14].startswith("原图")
-    return _positive(o[20]) and _positive(o[19])
 
 
 def _reversals(frames, signed_frames, scale, check):
@@ -228,7 +224,8 @@ def rank(
             if not supported and not _supported(o, clear_only, clear_strictness):
                 continue
             r["supportedFrames"] += 1
-            inside = (not low or o[23] >= low) and (not high or o[23] <= high)
+            diameter, _ = final_size(o, circle)
+            inside = in_range(diameter, low, high)
             if t == reference_frame and inside and not supported:
                 valid_ref.add(number)
             if reference_frame is None and not inside:
@@ -239,7 +236,7 @@ def rank(
             r["longestRun"] = max(r["longestRun"], r["run"])
             r["lastGood"] = t
             r["goodFrames"] += 1
-            r["measuredFrames"] += int(_measured(o, circle))
+            r["measuredFrames"] += int(diameter is not None)
             r["edgeSum"] += math.floor(o[24]["edgeCoverage"] * 1000 + 0.5)
             r["gapSum"] += math.floor(o[24]["gapFraction"] * 1000 + 0.5)
             good_rows.append((index, number))

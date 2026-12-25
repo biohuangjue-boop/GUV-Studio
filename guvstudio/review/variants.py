@@ -111,6 +111,19 @@ def _collect(pool, times, job, cancel):
     return data
 
 
+def _variant_size(obj, outline, measured, scale):
+    # The independent contour can be valid while the requested fit failed.
+    # In that case it may be drawn but cannot replace the fitted size.
+    if outline == "best_circle":
+        if not obj["edge_status"].startswith("原图"):
+            return None, None
+        return round(obj["d"], 5), round(obj["area"], 5)
+    if measured is None:
+        return None, None
+    area = cv2.contourArea(np.asarray(measured, dtype=np.float32)) * scale**2
+    return round(2 * math.sqrt(area / math.pi), 5), round(area, 5)
+
+
 def _geometry(source, scene, raw_time, objects, outline, core, channels, availability, exterior):
     if not objects:
         return []
@@ -144,22 +157,11 @@ def _geometry(source, scene, raw_time, objects, outline, core, channels, availab
         x, y = geometry.native_center(o, native)
         direct = o["edge_status"].startswith("原图")
         measured = o.get("poly") if direct else o.get("measured_outline")
-        area = (
-            None
-            if measured is None
-            else round(cv2.contourArea(np.asarray(measured, dtype=np.float32)) * scale**2, 5)
-        )
-        diameter = (
-            None
-            if measured is None
-            else round(
-                2 * math.sqrt(cv2.contourArea(np.asarray(measured, dtype=np.float32)) * scale**2 / math.pi), 5
-            )
-        )
+        diameter, area = _variant_size(o, outline, measured, scale)
         exact = dict(
             area=area,
             diameter=diameter,
-            landmark=o["edge_status"] if direct else o.get("outline_landmark"),
+            landmark=o["edge_status"] if direct or outline == "best_circle" else o.get("outline_landmark"),
             quality=mark,
             signals=values,
             roiRadius=round(r * scale, 5),
@@ -459,7 +461,7 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
 
         if preview:
             (stage / "data").mkdir(parents=True)
-            for name in ["参数与追踪复核.html", "track_compare.css", "track_compare.js"]:
+            for name in ["参数与追踪复核.html", "track_compare.css", "track_compare.js", "reliable_tracks.js"]:
                 copy(templates / name, stage / name)
             (stage / "index.html").write_text(
                 '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=参数与追踪复核.html"><a href="参数与追踪复核.html">打开前三帧小试</a>',

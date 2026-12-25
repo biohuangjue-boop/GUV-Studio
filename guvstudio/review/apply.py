@@ -8,6 +8,7 @@ from datetime import datetime
 
 from guvstudio.core.models import Cancelled
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.smart import calibration_seeds, run, saved_relink_version, write_landing
 from guvstudio.pipeline.smart_overrides import normalize as normalize_strategy
 from guvstudio.project.files import copy_for_review
@@ -73,6 +74,7 @@ def _rescreen(project, settings, progress, check):
             stability=settings["stability"],
         )
         study["smartAnalysis"].update(
+            selection=SIZE_SELECTION,
             ranges=ranges,
             clearOnly=strict,
             clearStrictness=settings["clearStrictness"],

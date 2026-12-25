@@ -9,6 +9,7 @@ from guvstudio.imaging import sources as source_io
 from guvstudio.imaging.czi import Dataset as CziDataset
 from guvstudio.imaging.sources import signal_unit, spatial_unit
 from guvstudio.measurement.quantification import GFP_NAME
+from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.request import Execution
 from guvstudio.reporting.tables import (
     CHANNEL_HEADERS,
@@ -142,7 +143,7 @@ def write_payload(job: Execution, schema: TableSchema):
             clearOnly=req.selection.clear_only,
             clearStrictness=req.selection.clear_strictness,
             awaitingConfirmation=True,
-            selection="per_frame_detection_diameter",
+            selection=SIZE_SELECTION,
             tracking="all_detected_sizes",
         )
     if req.review:
@@ -234,6 +235,7 @@ def write_provenance(job: Execution, payload):
                 "candidate_mode": f["candidateMode"],
                 "segmentation_strategy": f["outlineMethod"],
                 "area_boundary": f["areaBoundary"],
+                "circle_size": f.get("circleSize") is True,
                 "area_boundary_label": f["areaBoundaryLabel"],
                 "seed_membership": f["seedMembership"],
                 "selection_report": f["selectionReport"],

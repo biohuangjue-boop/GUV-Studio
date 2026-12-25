@@ -6,6 +6,7 @@ import csv
 
 from guvstudio.agent.access import project_file, require
 from guvstudio.agent.index import clear_in_range, indexed_study
+from guvstudio.measurement.size import SIZE_SELECTION, final_size
 from guvstudio.measurement.validity import core_valid, region_valid
 from guvstudio.project.manifest import REPORT, REVIEW, TRIAL, read_manifest
 from guvstudio.selection.clear_rules import evaluate
@@ -64,6 +65,10 @@ def _fields(meta):
             size_unit=f.get("spatial_unit"),
             intensity_unit=f.get("signal_unit"),
             boundary=f.get("area_boundary"),
+            circle_size=f.get(
+                "circle_size",
+                f.get("area_boundary") == "follow" and f.get("segmentation_strategy") == "best_circle",
+            ),
             size_range=f.get("requested_size_range"),
         )
         for i, f in enumerate(fields)
@@ -188,17 +193,20 @@ def _record(o, info, level, kept):
     if o is None:
         return None
     shape = values(o)
+    circle = info.get("circle_size") is True
+    diameter, area = final_size(o, circle)
     return dict(
         track=o[0],
         x_px=o[1],
         y_px=o[2],
-        diameter=o[4],
-        area=o[11],
+        diameter=diameter,
+        area=area,
         morphology=dict(zip(KEYS, shape, strict=True)) if shape else None,
         identity=o[8],
         method=o[9],
-        clear_in_range=clear_in_range(o, info["size_range"], level),
-        screening_diameter=o[23] if len(o) > 23 else None,
+        clear_in_range=clear_in_range(o, info["size_range"], level, circle),
+        screening_diameter=diameter,
+        detection_diameter=o[23] if len(o) > 23 else None,
         shape_reasons=evaluate(o[24] if len(o) > 24 else None, level)["reasons"],
         selected=None if kept is None else o[0] in kept,
         signals=[_signal(o, ch) for ch in info["channels"]],
@@ -260,6 +268,8 @@ def observations(scope, project, field=None, frame=None, track=None, offset=0, l
         project=entry.root.name,
         stage=entry.stage,
         confirmed=selected is not None,
+        screening_rule=SIZE_SELECTION,
+        saved_rule=(metadata.get("smart_analysis") or {}).get("selection"),
         clarity=level,
         track=track,
         **page(rows, offset, limit),

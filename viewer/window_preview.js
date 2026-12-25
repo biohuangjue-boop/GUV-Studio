@@ -4,11 +4,17 @@
 window.GUVWindowPreview=function(study,flow,context){
   const el=id=>document.getElementById(id),panel=el("raw-window"),canvas=el("window-canvas");
   const note=el("window-status"),detail=el("window-measure"),channel=el("window-channel");
-  let key="",version=0,timer,abort,shown=null,selection=null,selected=-1,lastSettings,anchor=null;
+  let key="",version=0,abort,shown=null,selection=null,selected=-1,lastSettings,anchor=null;
   const cache=new Map(),retry=el("window-retry");
-  retry.onclick=()=>{cache.delete(key);key="";update();};
+  // Applying filters and scrubbing frames must never enqueue pixel work.
+  // A single explicit request previews just this method in a short window.
+  const run=el("window-run");
+  retry.onclick=()=>{cache.delete(key);key="";update(true);};
+  run.onclick=()=>update(true);
+  const overlay=el("window-saved");
+  overlay.onchange=draw;
   function reset(){
-    ++version;clearTimeout(timer);abort?.abort();abort=null;shown=null;selection=null;selected=-1;
+    ++version;abort?.abort();abort=null;shown=null;selection=null;selected=-1;run.hidden=true;
     retry.hidden=canvas.hidden=channel.parentElement.hidden=true;detail.textContent="";el("window-count").textContent="";
   }
   function geometry(o,field,side){
@@ -17,7 +23,7 @@ window.GUVWindowPreview=function(study,flow,context){
     const poly=(!fitted&&o[19]!=null&&(o[21]||o[10]))||null;
     return {x:point(fitted?o[18][0]:o[1]),y:point(fitted?o[18][1]:o[2]),
       r:fitted?ratio*o[18][2]:Math.max(2,ratio*(o[23]||0)/(2*field.pixelScale)),poly,
-      diameter:field.circleSize?(fitted?o[4]:null):o[20],area:field.circleSize?(fitted?o[11]:null):o[19]};
+      diameter:GUVReliable.diameter(o,field.circleSize),area:GUVReliable.area(o,field.circleSize)};
   }
   const num=v=>Number.isFinite(v)?v.toLocaleString("zh-CN",{maximumFractionDigits:2}):"—";
   function draw(){
@@ -30,13 +36,30 @@ window.GUVWindowPreview=function(study,flow,context){
       else c.arc(g.x,g.y,g.r,0,Math.PI*2);
       c.strokeStyle=i===selected?"#ffe45c":selection.keep.has(o)?"#35edab":"#ff887e";c.lineWidth=i===selected?3:1.5;c.stroke();
     }
+    // The saved polygons are already in the original preview coordinate system.
+    // Draw them on this same field and frame without reprocessing or joining IDs.
+    if(overlay.checked&&!el("window-saved-label").hidden){
+      c.save();c.strokeStyle="#da83ff";c.lineWidth=2.5;c.setLineDash([7,5]);
+      for(const o of shown.saved){
+        const g=geometry(o,context().field,side),poly=g.poly;
+        c.beginPath();
+        if(poly?.length>=6){
+          const k=side/study.preview;
+          c.moveTo(poly[0]*k,poly[1]*k);
+          for(let i=2;i<poly.length;i+=2)c.lineTo(poly[i]*k,poly[i+1]*k);
+          c.closePath();
+        }else c.arc(g.x,g.y,g.r,0,Math.PI*2);
+        c.stroke();
+      }
+      c.restore();
+    }
     const o=frame.objects[selected];
     if(!o){detail.textContent=frame.objects.length?"此位置未找到匹配轮廓，可点击其他候选查看读数。":"本帧没有候选，请检查定位通道或检测参数。";return;}
     const ratio=side/field.native,px=n=>(n+.5)*ratio-.5;
     c.strokeStyle="#79cfff";c.lineWidth=1.5;
     c.beginPath();c.arc(px(o[1]),px(o[2]),Math.max(0,o[3]||0)*ratio/field.pixelScale,0,Math.PI*2);c.stroke();
     const g=geometry(o,field,side),m=o[13]?.[channel.value],r=o[25]?.[channel.value];
-    detail.textContent="窗口 "+o[0].split("_").at(-1)+" · 直径 "+num(g.diameter)+" "+unit+" · 面积 "+num(g.area)+" "+unit+"² · "+
+    detail.textContent="窗口 "+o[0].split("_").at(-1)+" · 实测等效直径 "+num(g.diameter)+" "+unit+" · 面积 "+num(g.area)+" "+unit+"² · "+
       [["core",m?.[0]],["whole",r?.[10]],["mem",r?.[0]],["inner",r?.[5]]]
         .map(([key,value])=>GUVSignalColumns.name(key,"mean",field)+" "+num(value)).join(" · ")+" "+field.signalUnit;
   }
@@ -70,11 +93,17 @@ window.GUVWindowPreview=function(study,flow,context){
     channel.replaceChildren(...field.channels.map(ch=>new Option(ch.name,ch.id)));
     channel.value=field.channels.some(ch=>String(ch.id)===previous)?previous:String(field.primary);
     canvas.hidden=channel.parentElement.hidden=false;selected=-1;
-    const ctx=context(),target=anchor?.key===field.key&&anchor.t===frame.sourceFrame?anchor:ctx.original?
+    const ctx=context();
+    shown.saved=ctx.field.key===field.key&&ctx.frame.sourceFrame===frame.sourceFrame&&
+      ctx.field.native===field.native&&study.preview>0?ctx.frame.objects.filter(o=>
+        GUVReliable.diameter(o,ctx.field.circleSize)!=null&&
+        (ctx.field.circleSize?o[18]?.[2]>0:(o[21]||o[10])?.length>=6)):[];
+    el("window-saved-label").hidden=!shown.saved.length;
+    const target=anchor?.key===field.key&&anchor.t===frame.sourceFrame?anchor:ctx.original?
       {x:(ctx.original[1]+.5)*value.side/field.native-.5,y:(ctx.original[2]+.5)*value.side/field.native-.5}:null;
     if(target)selected=frame.objects.indexOf(GUVWorkspace.hit(frame.objects,target.x,target.y,o=>geometry(o,field,value.side)));
     else if(frame.objects.length)selected=0;
-    note.textContent="原始第 "+value.frame+" 帧 · 窗口 "+field.frames[0].sourceFrame+"–"+field.frames.at(-1).sourceFrame+" 帧。编号与排名仅用于本窗口。";
+    note.textContent="新设置预览 · 第 "+value.frame+" 帧　（局部计算 "+field.frames[0].sourceFrame+"–"+field.frames.at(-1).sourceFrame+" 帧，编号与排名仅用于本窗口）";
     screen(lastSettings);
   }
   async function obtain(body,sig,serial){
@@ -95,7 +124,7 @@ window.GUVWindowPreview=function(study,flow,context){
       note.textContent=GUVWorkspace.failure(e)+" 下方保留原项目的实测。";
     }
   }
-  function update(){
+  function update(requested=false){
     const {field,frame,locked}=context(),p=flow.read(),s=flow.previewSettings();
     const changed=k=>!flow.same(s[k],flow.def[k]);
     const pick=flow.selection(field);
@@ -111,15 +140,20 @@ window.GUVWindowPreview=function(study,flow,context){
     const body={field:field.key,frame:frame.sourceFrame,start,strategy:s.strategy,trackingFit:s.trackingFit,relink:s.relink,
       regionWidths:s.regionWidths,workers:Math.min(3,Math.max(1,el("expert-workers").valueAsNumber||1))};
     const sig=JSON.stringify(body);
-    if(sig===key){if(shown){
+    if(sig===key&&!requested){if(shown){
       const screenKey=JSON.stringify([s.cohort,s.ranges,s.clearOnly,s.clearStrictness,s.stability,s.topN,s.quality]);
       if(screenKey!==shown.screenKey){screen(s);shown.screenKey=screenKey;}
     }return;}
     key=sig;reset();const serial=version;
     if(!flow.online){note.textContent="从 GUV Studio 打开项目并连接原图，即可按新参数测量当前帧。";return;}
     if(start!==null&&body.frame<start){note.textContent="当前帧早于起始帧。请选择第 "+start+" 帧或之后的帧。";return;}
-    note.textContent="正在按新参数计算当前视野的局部窗口…";
-    timer=setTimeout(()=>obtain(body,sig,serial),450);
+    if(!requested&&!cache.has(sig)){
+      run.hidden=false;
+      note.textContent="第 "+body.frame+" 帧 · 只计算当前方案的局部结果，最多 3 帧。可叠加对照本版轮廓。";
+      return;
+    }
+    note.textContent="正在按新参数计算本视野的局部预览…";
+    obtain(body,sig,serial);
   }
   return {update};
 };

@@ -1,4 +1,4 @@
-# GUV Studio 1.57.1 · 给 AI 的说明
+# GUV Studio 1.57.2 · 给 AI 的说明
 
 ## 复制给助手
 

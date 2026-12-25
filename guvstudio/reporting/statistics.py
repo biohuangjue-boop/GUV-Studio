@@ -11,6 +11,7 @@ from statistics import median
 import numpy as np
 
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import SIZE_SELECTION, final_size, in_range
 from guvstudio.reporting import fluorescence as fluor
 from guvstudio.reporting import size_events
 from guvstudio.reporting.confirmed_stats import (
@@ -18,7 +19,6 @@ from guvstudio.reporting.confirmed_stats import (
     _distribution,
     _figures,
     _in_range,
-    _num,
     _signal,
     _yn,
 )
@@ -501,13 +501,7 @@ def _write_field(
                 if screening is not None
                 else (certain and o.id in neighbors)
             )
-            if use_circle:
-                row = meta[t]["objects"][i]
-                diameter, area, landmark = _num(row[4], True), _num(row[11], True), row[14] or ""
-                if not landmark.startswith("原图") or diameter is None or area is None:
-                    diameter = area = None
-            else:
-                diameter, area, landmark = o.diameter, o.area, o.landmark
+            diameter, area, landmark = o.diameter, o.area, o.landmark
             measured = diameter is not None and area is not None
             counts.update(
                 selected=1,
@@ -588,8 +582,7 @@ def _write_field(
                     main,
                     signal_unit,
                     size_method,
-                    o.diameter,
-                    o.area,
+                    *final_size(meta[t]["objects"][i]),
                     clarity_label,
                     STABILITY_LABELS[stability],
                     STABILITY_REASONS[stability_reason],
@@ -757,14 +750,8 @@ def _frame_counts(stage, fields, strictness, check, roster=None):
                 key = (field["key"], t)
                 clear = 0
                 for obj in frame["objects"]:
-                    d = obj[23]
-                    in_range = (not low and not high) or (
-                        isinstance(d, (int, float))
-                        and d > 0
-                        and (not low or d >= low)
-                        and (not high or d <= high)
-                    )
-                    if in_range and assess_shape(obj[24], strictness)["keep"]:
+                    d, _ = final_size(obj, field.get("circleSize") is True)
+                    if in_range(d, low, high) and assess_shape(obj[24] if len(obj) > 24 else None, strictness)["keep"]:
                         clear += 1
                 if by_frame is not None:
                     indices = by_frame.get(t, [])
@@ -908,13 +895,13 @@ img{{max-width:100%;height:auto;display:block}}table{{border-collapse:collapse;f
 <nav>{sheet_link}<strong>{link("入选组趋势.html", "查看入选组趋势")}</strong><strong>{link("入选组逐帧汇总.csv", "下载逐帧汇总 CSV")}</strong></nav>
 </section>
 {event_section}<section>{picture}</section><section><h2>明细与设置</h2><ul>{tables}</ul></section>{reference_section}
-<section><h2>各视野统计与参数</h2><table><tr><th>视野编号</th><th>来源</th><th>视野</th><th>入组方式</th><th>检测直径范围</th><th>尺寸测量</th><th>追踪匹配</th><th>帧数</th>
+<section><h2>各视野统计与参数</h2><table><tr><th>视野编号</th><th>来源</th><th>视野</th><th>入组方式</th><th>实测等效直径范围</th><th>尺寸测量</th><th>追踪匹配</th><th>帧数</th>
 <th title="同一编号在不同帧的入选记录分别计数。">入选记录数</th><th>身份明确观测数</th><th>尺寸实测数</th></tr>{"".join(rows)}</table>
 <details><summary>统计规则与测量方法</summary><p>手动加入的编号保留所有实际观测，不再按大小、形态、稳定性或固定名额筛除。缺测帧留空，原有形态和稳定性判定保留。手动移除的编号不递补。具体名单见统计设置。</p>
-<p>自动筛选规则如下。{membership_note}一颗对象可在多帧各计一次。</p>{ranking_note}
+<p>大小筛选使用正式实测等效直径，上下限均包含端点。任一限值启用时，缺少有效尺寸的观测不通过大小筛选。{membership_note}一颗对象可在多帧各计一次。</p>{ranking_note}
 <p>固定对照帧仅在该帧按大小和形态选定编号，其他帧即使尺寸变化仍跟随入组编号。启用清晰筛选时，每帧均须通过形态判定。各视野采用的原始对照帧见上表，未单独指定的视野默认使用首个实际帧。</p>
 <p>确认副本保留首次确认时的复核意见和收藏。若之后补充了记录，可从桌面重新生成分享 ZIP，带上最新意见与收藏。</p>
-<p>尺寸图按各视野所选口径显示直径中位数和四分位区间。最佳拟合圆并跟随定位边界时，使用原图支持的圆直径和圆面积。逐球表另列独立闭合轮廓的实测值。所选尺寸证据不足时直径和面积留空，保留该次观测计数。下方柱子给出尺寸实测数量。荧光表保留各通道单位、饱和及缺测状态。固定核心平均荧光只取随球心移动、半径由首次观测确定的中心圆。{escape(regions["description"]) + " 膜区减内部平均荧光差（原始）取同球同帧同通道的膜区原始值减去内部原始值，任一区无效时留空。旧项目未测的全轮廓内平均荧光留空。" if regions else "本项目未保存分区读数。"}</p></details>
+<p>尺寸图按各视野所选口径显示直径中位数和四分位区间。最佳拟合圆并跟随定位边界时，使用原图支持的圆直径和圆面积。逐球表另列独立闭合轮廓的实测值。缺少有效尺寸时直径和面积留空。未限定大小、固定入组后的跟踪帧或手动加入时，仍可保留该次观测。下方柱子给出尺寸实测数量。荧光表保留各通道单位、饱和及缺测状态。固定核心平均荧光只取随球心移动、半径由首次观测确定的中心圆。{escape(regions["description"]) + " 膜区减内部平均荧光差（原始）取同球同帧同通道的膜区原始值减去内部原始值，任一区无效时留空。旧项目未测的全轮廓内平均荧光留空。" if regions else "本项目未保存分区读数。"}</p></details>
 </section></main></html>""",
         "utf8",
     )
@@ -1171,8 +1158,9 @@ def write_results(
                         if stability != "off"
                         else "固定数量只计实际入选编号的合格观测，缺帧不补位；全场逐帧按大小，对照组仅在对照帧定大小。"
                         if top_n is not None
-                        else "逐帧模式按当帧大小筛选；对照帧固定编号模式按对照帧大小和形态确定成员。各帧继续应用清晰开关。待定身份计入当帧总数。"
+                        else "逐帧模式按当帧实测等效直径闭区间筛选；对照帧固定编号模式按对照帧大小和形态确定成员。各帧继续应用清晰开关。待定身份计入当帧总数。"
                     ),
+                    sizeSelection=SIZE_SELECTION,
                     sizes="按各视野记录的尺寸口径，圆拟合或闭合轮廓的实测直径与截面积均有效才计入分布。面积为二维截面积。",
                     stable=(
                         STABILITY_METHOD[stability] + " 单帧保留合格实测，稳定性无法判断。"

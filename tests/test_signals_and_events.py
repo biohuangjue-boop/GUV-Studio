@@ -11,10 +11,14 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from guvstudio.agent.index import clear_in_range
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import final_size
 from guvstudio.reporting import size_events as events
 from guvstudio.reporting import statistics as simple_stats
 from guvstudio.selection import cohort as cohortrules
+from guvstudio.selection.best_tracks import rank
+from guvstudio.selection.postselection import Project, SelectionSpec, export_selection, prepare_field
 
 CONFIG = dict(change=10, gap=15, minFrames=2, overlap=25)
 FIELD = dict(key="01_00", label="S1", pixelScale=0.5, spatialUnit="µm")
@@ -263,10 +267,61 @@ class EventSelection(unittest.TestCase):
         )
         _, tables = selected(field)
         (count,) = tables["counts"]
-        self.assertEqual((count["入选数"], count["尺寸实测数"]), (1, 0))
+        self.assertEqual((count["入选数"], count["尺寸实测数"]), (0, 0))
         self.assertIsNone(count["实测直径中位数"])
-        self.assertIsNone(tables["observations"][0]["实测截面积"])
-        self.assertEqual(tables["signals"][0]["固定核心平均荧光（原始）"], 150)
+        self.assertEqual(tables["observations"], [])
+        # With no size bounds, retain valid signals even when a contour was not measured.
+        field["smartSizeRange"] = (0, 0)
+        _, tables = selected(field)
+        self.assertEqual(tables["counts"][0]["入选数"], 3)
+        self.assertIsNone(tables["observations"][1]["实测截面积"])
+        self.assertEqual(tables["signals"][1]["固定核心平均荧光（原始）"], 150)
+
+    def test_measured_size_applies_to_selection_ranking_and_reference_in_calibrated_units(self):
+        rows = []
+        for d in (10, 12, 14):
+            one, two = observed(1, d), observed(2, 14)
+            one[23], two[23] = 24, 11
+            for o in (one, two):
+                o[24].update(edgeCoverage=0.9, gapFraction=0.0)
+            rows.append([one, two])
+        field = field_of(*rows)
+        self.assertEqual([len(f) for f in rank(field, top_n=1, clear_only=True)["kept"]], [1, 1, 0])
+        fixed = rank(field, top_n=1, clear_only=True, reference_frame=2)
+        self.assertEqual(fixed["selected"], [1])
+        self.assertEqual(fixed["kept"], [[0], [0], [0]])
+        self.assertEqual([r["原始帧"] for r in selected(field)[1]["observations"]], [1, 2])
+        self.assertEqual([r["原始帧"] for r in selected(field, "reference")[1]["observations"]], [1, 2, 3])
+        self.assertEqual([r["原始帧"] for r in selected(field, "anchor")[1]["observations"]], [2, 3])
+        self.assertTrue(clear_in_range(rows[0][0], [10, 12], "standard"))
+        self.assertFalse(clear_in_range(rows[0][1], [10, 12], "standard"))
+
+    def test_circle_measurement_and_independent_contour_do_not_overwrite_each_other(self):
+        o = observed(1, 9)
+        o[4], o[11], o[14], o[23] = 12, 113.1, "原图拟合圆", 23
+        field = field_of([o], size=(0, 12)) | dict(circleSize=True)
+        spec = SelectionSpec(minimum=12, maximum=12)
+        self.assertTrue(prepare_field(field, spec).preview(1)["rows"][0]["selected"])
+        self.assertFalse(prepare_field(field | {"circleSize": False}, spec).preview(1)["rows"][0]["selected"])
+        (row,) = selected(field)[1]["observations"]
+        self.assertEqual((row["实测等效直径"], row["独立闭合轮廓实测直径"]), (12, 9))
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = export_selection(Project(root / "src", {}, [field], (), {}), spec, root / "out")
+            with (output / "重筛逐球明细.csv").open(encoding="utf-8-sig", newline="") as stream:
+                (record,) = list(csv.DictReader(stream))
+                self.assertEqual(float(record["筛选口径的当帧直径"]), 12)
+                self.assertEqual(float(record["实测等效直径"]), 12)
+                self.assertEqual(float(record["原始检测直径"]), 23)
+                self.assertEqual(record["尺寸单位"], "µm")
+                self.assertNotIn(None, record)
+        self.assertEqual(final_size(o[:15]), (12, 113.1))
+        for bad in (None, float("nan"), 0, False):
+            o[19] = bad
+            self.assertEqual(final_size(o), (None, None))
+        o[14] = "估计"
+        self.assertEqual(final_size(o, True), (None, None))
+        self.assertFalse(clear_in_range(o, [0, 25], "standard", True))
 
     def test_event_csv_uses_only_valid_selected_observations(self):
         field = field_of(

@@ -189,6 +189,8 @@ def edit_source(panel, key):
 
 def edit(panel, *, tracking_tab=False):
     from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
+    from guvstudio.desktop.jobs import resolved_cohort
+    from guvstudio.desktop.workspace import PROFILES
     from guvstudio.measurement.region_signal import DEFAULT
     from guvstudio.measurement.region_signal import normalize as normalize_regions
     from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES, clarity_preset
@@ -247,7 +249,7 @@ def edit(panel, *, tracking_tab=False):
     mode.bind("<<ComboboxSelected>>", sync_reference)
     sync_reference()
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="检测与定量")
+    tabs.add(body, text="分割与定量")
     body.columnconfigure(1, weight=1)
     policy = combo(0, "找球策略", tuple(DETECTION_POLICIES.values()),
                    tuple(DETECTION_POLICIES).index(config.get("detection_policy", "balanced")))
@@ -256,7 +258,7 @@ def edit(panel, *, tracking_tab=False):
     ttk.Label(body, textvariable=indicator, style="Hint.TLabel").grid(row=1, columnspan=2, sticky="w")
     captions = {
         "candidate_mode": "找球方法",
-        "segmentation_strategy": "定位轮廓",
+        "segmentation_strategy": "分割方法",
         "area_boundary": "计算面积的边界",
         "center_method": "圆心定位",
     }
@@ -278,6 +280,7 @@ def edit(panel, *, tracking_tab=False):
     )
     for row in (8, 9):
         hint(body.grid_slaves(row=row, column=1)[0], "留空使用智能默认值。修改后需从原图重新计算。")
+    hint(menus["segmentation_strategy"][0], "选择用来提取边界的方法。确认运行后才会计算，试跑可先看少数帧。")
     hint(menus["area_boundary"][0], "选择用于测量面积和等效直径的边界。")
     widths = [entry(11 + i, name, f"{v:g}") for i, (name, v) in enumerate(zip(
         ("膜区内宽 (px)", "膜区外宽 (px)", "内部间隔 (px)"), panel.app.region_widths
@@ -285,7 +288,7 @@ def edit(panel, *, tracking_tab=False):
     for i in range(11, 14):
         hint(body.grid_slaves(row=i, column=1)[0], "原图像素，0–20，步长 0.5。内外宽不能同时为零。")
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="断轨接回")
+    tabs.add(body, text="追踪与接回")
     if tracking_tab:
         tabs.select(body)
     body.columnconfigure(1, weight=1)
@@ -306,7 +309,8 @@ def edit(panel, *, tracking_tab=False):
         controls[key] = (entry(row, title, f"{panel.relink[key] * mult:g}"), mult)
     hint(body.grid_slaves(row=1, column=1)[0], "0 帧允许接回相邻两帧。同帧共存或身份有竞争时保留原编号。")
     hint(body.grid_slaves(row=4, column=1)[0], "提高相似度门槛，会减少接回。")
-    profile = combo(5, "基础追踪方式", panel.profile_box.cget("values"), panel.profile_box.current())
+    profile = combo(5, "追踪匹配策略", panel.profile_box.cget("values"), panel.profile_box.current())
+    hint(profile, "匹配决定相邻帧如何沿用编号。接回力度另行控制中断的轨迹能否相连。")
     level = relink_level(panel.relink)
     strength = combo(6, "接回力度", ["自定义", *map(str, range(11)), "11 · 加强", "12 · 长缺口"], 0 if level is None else level + 1)
     hint(strength, "改变力度会同步上面的接回阈值。手改阈值后显示「自定义」。")
@@ -367,7 +371,7 @@ def edit(panel, *, tracking_tab=False):
     limit.set(limit.get())
     sizes = {}
     for i, unit in enumerate(panel.units):
-        label(3+i, f"检测直径范围 ({unit})")
+        label(3+i, f"等效直径范围 ({unit})")
         bounds = ttk.Frame(body)
         bounds.grid(row=3+i, column=1, sticky="ew")
         sizes[unit] = [tk.StringVar(win, v.get()) for v in panel.ranges[unit]]
@@ -376,7 +380,7 @@ def edit(panel, *, tracking_tab=False):
                 ttk.Label(bounds, text=" 至 ").pack(side="left")
             control = ttk.Entry(bounds, textvariable=var, width=9)
             control.pack(side="left")
-            hint(control, "按检测直径筛选，0 或留空表示不限制。实测等效直径在结果中单独显示。")
+            hint(control, "按正式统计的等效直径筛选。固定编号时按入组帧判断。0 或留空表示该端不限。")
     trial_count = entry(6, "试跑帧数（3–10）", panel.trial_count.get())
     ttk.Label(body, text="按视野应用筛选，完整复核仍可调整。").grid(row=8, columnspan=2, sticky="w", pady=8)
     # Widgets are exposed for keyboard/UI tests without storing a second set of run settings.
@@ -410,41 +414,45 @@ def edit(panel, *, tracking_tab=False):
             for var in pair:
                 var.set("")
 
+    def read_form():
+        result = {k: vals[box.current()] for k, (box, vals) in menus.items() if box.current()}
+        for k, var in entries.items():
+            if var.get().strip():
+                result[k] = float(var.get().strip())
+        if bridge.current():
+            result["smart_bridge"] = bridge.current() == 1
+        if keys.get().strip():
+            result["keyframes"] = [int(t) for t in re.split(r"[,，、;；\s]+", keys.get().strip()) if t]
+        target = int(ref.get()) if 0 < mode.current() < len(scope_modes) else None
+        if target is not None and not 1 <= target <= 10_000_000:
+            raise ValueError("请输入从 1 开始的原始帧号。")
+        relink = {
+            "enabled": enabled.get(),
+            **{
+                key: (int(var.get()) if key == "max_gap" else float(var.get()) / mult)
+                for key, (var, mult) in controls.items()
+            },
+        }
+        relink = normalize_relink(relink)
+        result["detection_policy"] = tuple(DETECTION_POLICIES)[policy.current()]
+        strategy = normalize(result)
+        if panel.app.busy or original_sources != tuple(panel.app.sources.items()):
+            raise ValueError("数据源已更改或正在分析，请稍后重新打开。")
+        if original_run != (id(panel.trial), panel.finished, panel.app.handled_web_job):
+            raise ValueError("项目已在复核页更新。请取消并重新打开更多设置，核对最新设置。")
+        regions = normalize_regions([float(v.get()) for v in widths])
+        n = int(trial_count.get())
+        if not 3 <= n <= 10:
+            raise ValueError("试跑帧数请输入 3 至 10 的整数。")
+        if limit.get():
+            validate_limit(int(top_n.get()))
+        ranges = {unit: validate_range(*(v.get().strip() or 0 for v in pair))
+                  for unit, pair in sizes.items()}
+        return strategy, target, relink, regions, n, ranges
+
     def save(action=None):
         try:
-            result = {k: vals[box.current()] for k, (box, vals) in menus.items() if box.current()}
-            for k, var in entries.items():
-                if var.get().strip():
-                    result[k] = float(var.get().strip())
-            if bridge.current():
-                result["smart_bridge"] = bridge.current() == 1
-            if keys.get().strip():
-                result["keyframes"] = [int(t) for t in re.split(r"[,，、;；\s]+", keys.get().strip()) if t]
-            target = int(ref.get()) if 0 < mode.current() < len(scope_modes) else None
-            if target is not None and not 1 <= target <= 10_000_000:
-                raise ValueError("请输入从 1 开始的原始帧号。")
-            relink = {
-                "enabled": enabled.get(),
-                **{
-                    key: (int(var.get()) if key == "max_gap" else float(var.get()) / mult)
-                    for key, (var, mult) in controls.items()
-                },
-            }
-            relink = normalize_relink(relink)
-            result["detection_policy"] = tuple(DETECTION_POLICIES)[policy.current()]
-            strategy = normalize(result)
-            if panel.app.busy or original_sources != tuple(panel.app.sources.items()):
-                raise ValueError("数据源已更改或正在分析，请稍后重新打开。")
-            if original_run != (id(panel.trial), panel.finished, panel.app.handled_web_job):
-                raise ValueError("项目已在复核页更新。请取消并重新打开更多设置，核对最新设置。")
-            regions = normalize_regions([float(v.get()) for v in widths])
-            n = int(trial_count.get())
-            if not 3 <= n <= 10:
-                raise ValueError("试跑帧数请输入 3 至 10 的整数。")
-            if limit.get():
-                validate_limit(int(top_n.get()))
-            ranges = {unit: validate_range(*(v.get().strip() or 0 for v in pair))
-                      for unit, pair in sizes.items()}
+            strategy, target, relink, regions, n, ranges = read_form()
         except (ValueError, OverflowError) as exc:
             messagebox.showwarning("请检查分析设置", str(exc), parent=win)
             return
@@ -481,17 +489,53 @@ def edit(panel, *, tracking_tab=False):
             panel.use_trial.set(action == "trial")
             panel.launch(action == "trial")
         else:
-            panel.app.status.set("已应用到当前分析 · 试跑和全段复核共用设置")
+            panel.app.status.set("设置已保存到当前窗口，尚未启动计算")
 
+    current = panel.run_settings()
+    prior = panel.saved_run[1] if panel.update_source(False, current) else None
+    if prior:
+        note = ttk.Label(win, wraplength=465, style="Hint.TLabel")
+        note.pack(fill="x", padx=12, pady=(4, 0))
     footer = ttk.Frame(win, padding=10)
     footer.pack(fill="x")
     ttk.Button(footer, text="恢复默认", command=reset).pack(side="left")
     if panel.app.sources:
-        ttk.Button(footer, text="运行全段并复核", command=lambda: save("full"),
-                   style="Primary.TButton").pack(side="right")
+        launch = ttk.Button(footer, text="运行全段并复核", command=lambda: save("full"),
+                            style="Primary.TButton")
+        launch.pack(side="right")
         ttk.Button(footer, text="试跑", command=lambda: save("trial")).pack(side="right", padx=4)
-    ttk.Button(footer, text="应用到当前分析", command=save).pack(side="right")
+    keep = ttk.Button(footer, text="仅保存设置", command=save)
+    keep.pack(side="right")
+    hint(keep, "将设置带回主窗口，暂不计算。关闭项目前请运行分析或更新复核结果。")
     ttk.Button(footer, text="取消", command=win.destroy).pack(side="right", padx=5)
+    if prior:
+        counts = [int(panel.app.tree.item(key, "values")[1]) for key, _ in current.inputs]
+
+        def update_preview(*_):
+            try:
+                strategy, target, relink, regions, _, ranges = read_form()
+                scope = current.cohort
+                if mode.current() < len(scope_modes):
+                    scope = resolved_cohort(scope_modes[mode.current()], {}, target, counts)
+                draft = replace(
+                    current, strategy=strategy, fit=tuple(PROFILES)[profile.current()],
+                    cohort=scope, relink=relink, clear=clear.get(), strictness=strictness.get(),
+                    stability=stability_levels[stable.current()], ranges=ranges,
+                    top_n=int(top_n.get()) if limit.get() else None, regions=regions,
+                )
+                title, summary = draft.update_action(prior)
+            except (ValueError, OverflowError):
+                title, summary = "检查设置", "请核对参数，暂时无法预估计算范围"
+            launch.configure(text=title)
+            note.configure(text=summary)
+
+        for control in (policy, mode, bridge, profile, strength, stable, strictness.box,
+                        *(box for box, _ in menus.values())):
+            control.bind("<<ComboboxSelected>>", update_preview, add="+")
+        for var in (ref, keys, *entries.values(), *widths, enabled, clear, limit, top_n, trial_count,
+                    *(var for var, _ in controls.values()), *(v for pair in sizes.values() for v in pair)):
+            var.trace_add("write", update_preview)
+        update_preview()
     win.bind("<Escape>", lambda _: win.destroy())
     win.grab_set()
     win.focus_set()

@@ -12,7 +12,9 @@
   const profileNames = {legacy:"原有追踪",adaptive:"自适应追踪",conservative:"保守追踪"};
   const detectorNames = {multiscale:"多尺度找球",standard:"常规找球",single:"单尺度找球",classic:"常规找球",legacy:"原有找球"};
   const sideName = s => s==="a" ? "左侧" : "右侧";
-  const diameter = o => positive(o?.[3]) ? o[3] : null;
+  // Position matching and display use the detector geometry. Ranges use quantitative sizes only.
+  const detector = o => positive(o?.[3]) ? o[3] : null;
+  const measured = o => positive(o?.[7]?.diameter)&&positive(o[7].area)?o[7].diameter:null;
   const shape = o => typeof o?.[4]==="boolean" ? o[4] : null;
   if (!study?.fields?.some(f=>f.frames?.length)) {
     $("failure").hidden=false;
@@ -20,7 +22,7 @@
     return;
   }
   const projectId=manifest.projectId||study.projectId||study.id||study.studyId||study.study;
-  const basketKey="guv-review-selections/v1/"+(manifest.projectId||location.pathname+"/"+String(projectId||""));
+  const basketKey="guv-review-selections/equivalent-v1/"+(manifest.projectId||location.pathname+"/"+String(projectId||""));
   let basket=new Map(),storageAvailable=true;
   $("app").hidden=false;
   if(previewOnly){
@@ -41,7 +43,7 @@
     card.innerHTML='<div class="sideHead"><h2>'+(s==='a'?'A · 左侧':'B · 右侧')+'方案</h2><span class="selectedScheme" id="'+s+'title"></span></div>'+
       '<div class="modeRow"><label>智能选检测与轮廓<select id="'+s+'smart"></select></label><label>追踪策略<select id="'+s+'profile"></select></label><label>已计算方案<select id="'+s+'variant"></select></label></div>'+
       '<div class="twos"><label>大小与入组方式<select id="'+s+'filter"><option value="each">逐帧按大小筛选</option><option value="fixed">按对照帧固定编号</option></select></label><label>入组原始帧<select id="'+s+'ref"></select></label></div>'+
-      '<div class="limits"><label>最小直径<input id="'+s+'low" type="number" min="0" step="any" value="0"></label><input id="'+s+'lowBar" type="range" min="0" aria-label="'+sideName(s)+'最小直径滑杆"><label>最大直径<input id="'+s+'high" type="number" min="0" step="any" value="0"></label><input id="'+s+'highBar" type="range" min="0" aria-label="'+sideName(s)+'最大直径滑杆"></div>'+
+      '<div class="limits"><label>最小等效直径<input id="'+s+'low" type="number" min="0" step="any" value="0"></label><input id="'+s+'lowBar" type="range" min="0" aria-label="'+sideName(s)+'最小等效直径滑杆"><label>最大等效直径<input id="'+s+'high" type="number" min="0" step="any" value="0"></label><input id="'+s+'highBar" type="range" min="0" aria-label="'+sideName(s)+'最大等效直径滑杆"></div>'+
       '<div class="checks"><label><input type="checkbox" id="'+s+'clear"> 只统计清晰近圆的单球（标准档，按本方案已保存判定）</label><span id="'+s+'unit" class="muted"></span></div>'+
       '<div id="'+s+'sub" class="subcounts"></div><div class="decision"><span id="'+s+'short" class="muted"></span><span class="pickActions"><button id="'+s+'remember">记住'+sideName(s)+'方案</button><button id="'+s+'choose" title="下载本视野的单份 JSON">单独下载</button></span></div><details class="settings"><summary>查看该方案的实际参数</summary><p id="'+s+'info"></p></details>';
     $("controls").append(card);
@@ -63,7 +65,8 @@
     if(!variant) return map;
     if(key==="baseline" && !variant.frames?.length) {
       const tentative=new Set((field.openIdentity||[]).filter(i=>i.provisional).map(i=>i.id));
-      for(const f of frames) map.set(src(f),(f.objects||[]).map(o=>[String(o[0]),o[1],o[2],o[23]??null,o[24]?.keep??null,o[8]==="身份待定"||tentative.has(o[0]),o[10]||null]));
+      for(const f of frames) map.set(src(f),(f.objects||[]).map(o=>[String(o[0]),o[1],o[2],o[23]??null,o[24]?.keep??null,o[8]==="身份待定"||tentative.has(o[0]),o[10]||null,
+        {diameter:GUVReliable.diameter(o,field.circleSize),area:GUVReliable.area(o,field.circleSize)}]));
     } else {
       const reference=variant.geometryKey?canonical(variant.geometryKey,path):null;
       for(const f of variant.frames||[]) {
@@ -72,7 +75,7 @@
         else if(reference && Array.isArray(f.assignments)) {
           const geo=reference.get(n);
           if(geo && geo.length===f.assignments.length && f.assignments.every(a=>Array.isArray(a)&&a[0]!=null)) {
-            map.set(n,geo.map((g,i)=>[f.assignments[i][0],g[1],g[2],g[3],g[4],f.assignments[i][1],g[6]]));
+            map.set(n,geo.map((g,i)=>[f.assignments[i][0],g[1],g[2],g[3],g[4],f.assignments[i][1],g[6],g[7]]));
           }
         }
       }
@@ -120,8 +123,8 @@
     unitsPerPixel=positive(field.pixelScale)?field.pixelScale:positive(field.pixelUm)?field.pixelUm:1;
     const bounds=Array.isArray(field.smartSizeRange)?field.smartSizeRange:[0,0];
     let maxD=Math.max(1,Number(bounds[1])||0,Number(bounds[0])||0);
-    for(const f of frames) for(const o of f.objects||[]) if(positive(o[23])) maxD=Math.max(maxD,o[23]);
-    for(const v of variants.values()) for(const f of v.frames||[]) for(const o of f.objects||[]) if(positive(o[3])) maxD=Math.max(maxD,o[3]);
+    for(const f of frames) for(const o of f.objects||[]) maxD=Math.max(maxD,GUVReliable.diameter(o,field.circleSize)??0);
+    for(const v of variants.values()) for(const f of v.frames||[]) for(const o of f.objects||[]) maxD=Math.max(maxD,measured(o)??0);
     const quantum=maxD>=50?10:maxD>=10?1:.1;controlMax=Math.ceil(maxD/quantum)*quantum;
     setSelect($("frame"),numberList.map(n=>[n,n]),numberList[0]);$("time").max=String(frames.length-1);$("time").disabled=frames.length<2;
     for(const s of sides) {
@@ -152,7 +155,7 @@
     const clear=$(s+"clear").checked&&!$(s+"clear").disabled;
     $(s+"ref").disabled=!fixed||frames.length<2;
     $(s+"unit").textContent=(field.spatialUnit||"px")+"，最大 0 不限"+($(s+"clear").disabled?" · 无形态证据":"");
-    const accept=o=>{const d=diameter(o);return (!lo&&!hi||d!==null&&d>=lo&&(!hi||d<=hi)) && (!clear||shape(o)===true);};
+    const accept=o=>{const d=measured(o);return (!lo&&!hi||d!==null&&d>=lo&&(!hi||d<=hi)) && (!clear||shape(o)===true);};
     const anchor=fixed&&map.has(ref)?new Set(map.get(ref).filter(accept).map(o=>String(o[0]))):null;
     return {key,map,fixed,ref,lo,hi,clear,anchor,accept};
   }
@@ -178,10 +181,10 @@
     }
     for(const p of a) {
       if(!finite(p[1])||!finite(p[2])) continue;
-      const da=diameter(p), limit=tol||Math.max(4,Math.min(36,(da===null?24:da/unitsPerPixel)*.46));
+      const da=detector(p), limit=tol||Math.max(4,Math.min(36,(da===null?24:da/unitsPerPixel)*.46));
       const loX=Math.floor((p[1]-limit)/cell),hiX=Math.floor((p[1]+limit)/cell),loY=Math.floor((p[2]-limit)/cell),hiY=Math.floor((p[2]+limit)/cell);
       const test=q=>{
-        const db=diameter(q), d=Math.hypot(p[1]-q[1],p[2]-q[2]);
+        const db=detector(q), d=Math.hypot(p[1]-q[1],p[2]-q[2]);
         const gate=tol||Math.min(limit,Math.max(4,Math.min(36,(db===null?24:db/unitsPerPixel)*.46)));
         const ratio=da!==null&&db!==null?Math.max(da,db)/Math.min(da,db):null;
         if(d>gate||ratio!==null&&ratio>1.95) return;
@@ -283,7 +286,7 @@
     const r=current[frameIndex],detail=getSelection(r),o=detail.local?.o, s=selected.side,op=s==="a"?"b":"a";
     const statuses={ok:"本侧入选",excluded:"找到该编号，此帧未入选",missing:"本侧本帧未定位",unknown:"本侧未计算此帧或对照帧"};
     const d=detail.counter?.d, other=detail[op];
-    const text=sideName(s)+" "+selected.id+" · "+statuses[detail.local.state]+(o?" · 检测直径 "+fmt(diameter(o))+" "+field.spatialUnit+(o[5]?" · 追踪身份待定":""):"");
+    const text=sideName(s)+" "+selected.id+" · "+statuses[detail.local.state]+(o?" · 实测等效直径 "+fmt(measured(o))+" "+field.spatialUnit+(o[5]?" · 追踪身份待定":""):"");
     let otherText="";
     if(other) otherText="。"+sideName(op)+"的位置对应为 "+other[0]+"，中心相距 "+fmt(d)+" px"+(other[5]?"；对侧追踪身份待定":"")+"。";
     else if(detail.local.state==="ok"){
@@ -303,7 +306,10 @@
       $(s+"caption").textContent=(s==="a"?"A":"B")+" · "+(v.label||v.key);
       $(s+"shown").textContent=d?"入选 "+d.objects.length+" / 定位 "+d.all.length:"缺少该帧或对照帧计算";
       const evidence=d?.objects.reduce((n,o)=>n+(o[5]?1:0),0)||0;
-      $(s+"sub").textContent=d?(active[s].fixed?"对照入组 "+active[s].anchor.size+" · 本帧缺测 "+d.absent+" · ":"")+"已入选中追踪身份待定 "+evidence:"该方案没有保存所需帧；表中留空。";
+      const cfg=active[s],scope=cfg.fixed?cfg.map.get(cfg.ref):d?.all;
+      const missing=(cfg.lo||cfg.hi)&&scope?scope.reduce((n,o)=>n+Number(measured(o)===null),0):0;
+      $(s+"sub").textContent=d?(cfg.fixed?"对照入组 "+cfg.anchor.size+" · 本帧缺测 "+d.absent+" · ":"")+"已入选中追踪身份待定 "+evidence+
+        (missing?" · "+(cfg.fixed?"对照帧":"本帧")+"等效直径缺测 "+missing+" 颗，不参与大小筛选入组":""):"该方案没有保存所需帧，表中留空。";
     }
     if(!r.left||!r.right){$("stats").textContent="两侧缺少可比较的完整帧记录。";$("changeText").textContent="";return;}
     $("stats").textContent="位置对应 "+r.links.length+" 对 · 仅左 "+r.onlyA.length+" · 仅右 "+r.onlyB.length+" · 待定（左 / 右）"+r.ambA.length+" / "+r.ambB.length+" · 配对编号变化 "+r.changes.length+"。";
@@ -390,7 +396,7 @@
     if(data && $("outlines").checked){
       const other=s==="a"?r.right:r.left, matched=s==="a"?r.lmap:r.rmap,amb=new Set(s==="a"?r.ambA:r.ambB);
       const contour=(o,highlight=false)=>{
-        const x=tx+o[1]*z,y=ty+o[2]*z,dx=diameter(o),rad=dx===null?4:Math.max(1,dx/unitsPerPixel*z/2);
+        const x=tx+o[1]*z,y=ty+o[2]*z,dx=detector(o),rad=dx===null?4:Math.max(1,dx/unitsPerPixel*z/2);
         const isAmb=amb.has(o);
         const tint=highlight?colors.focus:!other?colors.muted:matched.has(String(o[0]))?colors.match:isAmb?colors.amb:colors.only;
         c.strokeStyle=tint;c.lineWidth=highlight?3.2:1.3;c.beginPath();
@@ -433,7 +439,7 @@
   function focusObject() {
     const o=current&&getSelection(current[frameIndex]).local?.o;if(!o)return;
     const sw=$(selected.side+"canvas").clientWidth,sh=$(selected.side+"canvas").clientHeight;
-    const px=diameter(o)!==null?diameter(o)/unitsPerPixel:24;
+    const px=detector(o)!==null?detector(o)/unitsPerPixel:24;
     const fit=Math.min(sw/field.width,sh/field.height);
     view.zoom=Math.max(2,Math.min(16,Math.min(sw,sh)*.19/(px*fit)));
     view.x=o[1];view.y=o[2];requestDraw();
@@ -455,7 +461,7 @@
       if(wasDrag||!current||!$("outlines").checked)return;
       const p=point(e),t=transform(canvas), data=s==="a"?current[frameIndex].left:current[frameIndex].right;
       let best=null,score=Infinity;
-      for(const o of data?.objects||[]) {const dx=(o[1]*t.z+t.tx)-p.x,dy=(o[2]*t.z+t.ty)-p.y,dist=Math.hypot(dx,dy),radius=Math.max(6,(diameter(o)||0)/unitsPerPixel*t.z/2);
+      for(const o of data?.objects||[]) {const dx=(o[1]*t.z+t.tx)-p.x,dy=(o[2]*t.z+t.ty)-p.y,dist=Math.hypot(dx,dy),radius=Math.max(6,(detector(o)||0)/unitsPerPixel*t.z/2);
         if(dist<=radius+3 && dist/radius<score){score=dist/radius;best=o;}}
       if(best)selectTrack(s,best[0]);};
   }
@@ -521,11 +527,11 @@
       mode:config.fixed?"reference":"all",referenceFrame:config.ref};
     readBasket();basket.set(field.key,selection);saveBasket();
     if(single)downloadJSON(selection,field.key+"_"+config.key+"_方案选择.json");
-    $("chosen").textContent=(single?"已保存":"已记住")+sideName(s)+"「"+(variant.label||variant.key)+"」 · "+(field.label||field.key)+" · 检测直径 "+(config.lo||0)+" 至 "+(config.hi||"不限")+" "+(field.spatialUnit||"px")+"。";
+    $("chosen").textContent=(single?"已保存":"已记住")+sideName(s)+"「"+(variant.label||variant.key)+"」 · "+(field.label||field.key)+" · 实测等效直径 "+(config.lo||0)+" 至 "+(config.hi||"不限")+" "+(field.spatialUnit||"px")+"。";
   }
   function exportCSV() {
     if(!current)return;
-    const cols=["视野","空间单位","原始帧","左方案","右方案","左入组方式","左对照原始帧","左最小直径","左最大直径","左清晰筛选","右入组方式","右对照原始帧","右最小直径","右最大直径","右清晰筛选","中心距离容差原图px","左入选","右入选","右减左","位置对应对数","仅左数","仅右数","左待定数","右待定数","配对编号变化数","位置对应 左=右","仅左编号","仅右编号","左待定编号","右待定编号","配对编号变化 左=旧右→新右(前次原始帧)"];
+    const cols=["视野","空间单位","原始帧","左方案","右方案","左入组方式","左对照原始帧","左最小等效直径","左最大等效直径","左清晰筛选","右入组方式","右对照原始帧","右最小等效直径","右最大等效直径","右清晰筛选","中心距离容差原图px","左入选","右入选","右减左","位置对应对数","仅左数","仅右数","左待定数","右待定数","配对编号变化数","位置对应 左=右","仅左编号","仅右编号","左待定编号","右待定编号","配对编号变化 左=旧右→新右(前次原始帧)"];
     const csvCell=v=>{let str=String(v??"");if(typeof v==="string"&&/^[=+@\-\t\r]/.test(str))str="'"+str;return '"'+str.replaceAll('"','""')+'"';};
     const line=arr=>arr.map(csvCell).join(",");
     const values=[line(cols)],ids=a=>a.map(x=>x[0]).join(" | ");

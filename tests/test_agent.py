@@ -254,6 +254,7 @@ class ToolContracts(unittest.TestCase):
         path = self.root / "study.js"
         fields = [dict(field="甲", size_range=[0, 0])]
         item = ["甲_G01", 1, 2, 3, 2.7, None, "球" * (2**22), 0, "身份待定"]
+        item.extend([None, None, 5.73, None, None, "原图实测"])  # legacy single-size record
         obj = dict(fields=[dict(key="甲", frames=[dict(sourceFrame=8, minute=2, objects=[None, item])])])
 
         def write():
@@ -397,6 +398,8 @@ class TestAgentWorkflow(unittest.TestCase):
         report = task(scope, "guv_diagnose", **args, frame=1)
         self.assertEqual(report["counts"]["detected"], task(scope, "guv_frame", **args, frame=1)["total"])
         self.assertIsNone(report["selected_count"])
+        self.assertEqual(first["diameter"], first["screening_diameter"])
+        self.assertIn("detection_diameter", first)
         report = task(scope, "guv_diagnose", **args, frame=1, track=first["track"], channel=2)
         self.assertTrue(report["observed"])
         self.assertEqual(report["measurement"]["signals"], [s for s in first["signals"] if s["channel"] == 2])

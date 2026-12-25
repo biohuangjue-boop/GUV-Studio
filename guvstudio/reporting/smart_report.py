@@ -8,6 +8,7 @@ from statistics import median
 from urllib.parse import quote, urlencode
 
 from guvstudio.measurement import region_signal
+from guvstudio.measurement.size import final_size, in_range
 from guvstudio.measurement.validity import core_valid
 from guvstudio.reporting import fluorescence as fluor
 from guvstudio.selection.clear_rules import LABELS as CLARITY
@@ -38,7 +39,9 @@ def review_links(field, low, high, clear_only=False, clear_strictness="standard"
         for o in fr["objects"]:
             if clear_only and not evaluate(o[24], clear_strictness)["keep"]:
                 continue
-            if o[0] in identities and (not low or o[23] >= low) and (not high or o[23] <= high):
+            if o[0] in identities and in_range(
+                final_size(o, field.get("circleSize") is True)[0], low, high
+            ):
                 first.setdefault(o[0], fr["sourceFrame"])
                 counts[o[0]] += 1
     candidates = sorted(
@@ -63,8 +66,8 @@ def write_track_summary(stage, study, cancel):
                 "观测帧数",
                 "形态清晰帧数",
                 "身份待定帧数",
-                "轮廓面积中位数",
-                "轮廓直径中位数",
+                "实测截面积中位数",
+                "实测等效直径中位数",
                 fluor.CORE_MAIN_MEDIAN,
                 "主通道",
                 "尺寸单位",
@@ -96,6 +99,7 @@ def write_track_summary(stage, study, cancel):
                     by_id[observation[0]].append((fr["sourceFrame"], observation, reason))
             for id_, hits in by_id.items():
                 rows = [o for _, o, _ in hits]
+                sizes = [final_size(o, f.get("circleSize") is True) for o in rows]
                 writer.writerow(
                     [
                         f["key"],
@@ -106,8 +110,8 @@ def write_track_summary(stage, study, cancel):
                         len(rows),
                         sum(evaluate(o[24] if len(o) > 24 else None, level)["keep"] for o in rows),
                         sum(o[8] == "身份待定" for o in rows),
-                        middle(o[19] for o in rows),
-                        middle(o[20] for o in rows),
+                        middle(a for _, a in sizes),
+                        middle(d for d, _ in sizes),
                         middle(
                             reading[0]
                             for o in rows
@@ -224,7 +228,7 @@ def write_results(stage, final, study, parameters, cancel):
         keys = [f["key"] for f in fields if f["spatialUnit"] == unit]
         spec = SelectionSpec(
             mode="per_frame",
-            metric="detected",
+            metric="measured",
             minimum=low,
             maximum=high,
             clear_only=clear_only,
@@ -245,7 +249,7 @@ def write_results(stage, final, study, parameters, cancel):
         """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>GUV 智能分析结果</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#f4f7f6;color:#18332d;font:16px/1.65 "Microsoft YaHei UI",sans-serif}main{max-width:1000px;margin:auto;padding:25px clamp(16px,4vw,40px) 55px}h1{font-size:clamp(28px,4vw,39px);line-height:1.3}h2{font-size:20px;margin:0}p{margin:7px 0 12px}section{background:#fff;border:1px solid #cddcd4;border-radius:7px;margin:15px 0;padding:17px 21px}a{color:#006350;text-underline-offset:3px}nav{display:flex;gap:7px 19px;flex-wrap:wrap}details{margin:12px 0}summary{cursor:pointer;color:#24574a}.flag{color:#834a11}small{color:#506860}table{border-collapse:collapse;font-size:14px}td,th{padding:4px 11px;border-bottom:1px solid #dce6df;text-align:left}</style>
-</head><body><main><h1>智能分析结果</h1><p>每个视野分别选择定位通道、找球方法、灵敏度和轮廓策略。全场先追踪全部检出的候选，再按每一帧的检测等效直径导出所选大小。区间内的观测次数按帧累计，同一编号可以出现多次。</p>
+</head><body><main><h1>智能分析结果</h1><p>每个视野分别选择定位通道、找球方法、灵敏度和轮廓策略。全场先追踪全部检出的候选，再按每一帧的实测等效直径导出所选大小。区间内的观测次数按帧累计，同一编号可以出现多次。</p>
 <nav><a href="参数与追踪复核.html">对比参数与逐帧追踪</a><a href="index.html">按编号复核全场轨迹</a><a href="results/逐帧身份事件.csv">逐帧编号变化</a><a href="智能分析记录.json" download>下载完整决策记录</a></nav>"""
     ]
     files = [

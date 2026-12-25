@@ -438,7 +438,7 @@ class App:
         range_bar = ttk.Frame(right, style="Card.TFrame")
         range_bar.pack(fill="x", pady=(4, 3))
         self.range_box = ttk.Checkbutton(
-            range_bar, text="启用大小范围", variable=self.size_filter, command=self.refresh_sample_mode
+            range_bar, text="限制候选尺寸", variable=self.size_filter, command=self.refresh_sample_mode
         )
         self.range_box.pack(side="left")
         self.size_unit = tk.StringVar(value="µm / px")
@@ -453,10 +453,10 @@ class App:
         preview_bar = ttk.Frame(right, style="Card.TFrame")
         preview_bar.pack(fill="x", pady=(1, 5))
         self.diameter_preview_btn = ttk.Button(
-            preview_bar, text="预览大小筛选", command=self.preview_diameter
+            preview_bar, text="预览候选大小", command=self.preview_diameter
         )
         self.diameter_preview_btn.pack(side="left")
-        control_hint(self.diameter_preview_btn, "按等效直径预览，最大值填 0 表示无上限。")
+        control_hint(self.diameter_preview_btn, "旧版预览使用候选估值。按正式统计等效直径筛选，请使用智能分析或复核页。")
         self.fit = tk.BooleanVar(value=True)
         self.fit_box = ttk.Checkbutton(right, text="用当帧图像找回漏检的入组 GUV", variable=self.fit)
         self.fit_box.pack(anchor="w", pady=(5, 9))

@@ -1,6 +1,6 @@
 # 用 AI 调用 GUV Studio
 
-Windows 版，程序版本 1.57.1，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
+Windows 版，程序版本 1.57.2，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
 
 ## 可以直接发给助手
 

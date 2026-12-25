@@ -19,7 +19,7 @@
 <section class="view panel">
 <div class="toolbar"><h2>同帧原图</h2><label><input id="outlines" type="checkbox" checked> 显示轮廓</label><button id="zoomOut" aria-label="缩小">−</button><span id="zoom">1×</span><button id="zoomIn" aria-label="放大">＋</button><label><input id="trail" type="checkbox" checked> 选中球轨迹</label><label><input id="follow" type="checkbox"> 跟随选中球</label></div>
 <div class="pair" id="images"></div>
-<div class="legend"><span><b class="dot match"></b>位置对应</span><span><b class="dot only"></b>本侧独有</span><span><b class="dot amb"></b>对应待定</span><span><b class="dot focus"></b>选中</span><span>虚线为检测等效圆示意；缺直径用十字标记。选中后可看同一方案前后各三帧的圆心轨迹。实线向前回看，虚线向后查看，缺测断开。</span></div>
+<div class="legend"><span><b class="dot match"></b>位置对应</span><span><b class="dot only"></b>本侧独有</span><span><b class="dot amb"></b>对应待定</span><span><b class="dot focus"></b>选中</span><span>大小筛选使用实测等效直径。虚线为定位圆示意，缺少定位尺寸用十字标记。选中后可看同一方案前后各三帧的圆心轨迹。实线向前回看，虚线向后查看，缺测断开。</span></div>
 </section>
 <div class="pair bottom">
 <section class="panel detail"><h2>逐球跨帧查看</h2><div class="inline"><label>编号来自<select id="trackSide"><option value="a">左侧方案</option><option value="b">右侧方案</option></select></label><label class="grow">原编号<input id="trackID" list="trackIDs" placeholder="输入完整编号或 G 号"><datalist id="trackIDs"></datalist></label><button id="find">选中编号</button><button id="center">放大到球</button></div><p id="picked" aria-live="polite"></p><div id="strip" aria-label="选中编号的逐帧状态"></div><p id="stripKey" class="muted"></p></section>
@@ -27,6 +27,6 @@
 </div>
 <section class="panel timeline"><div class="toolbar"><h2>逐帧变化</h2><button id="prevRisk">上一疑点帧</button><button id="nextRisk">下一疑点帧</button><button id="download">下载逐帧对比 CSV</button><label><input id="diffOnly" type="checkbox"> 只看有差异或缺算的帧</label></div><div class="scroll"><table><thead><tr><th>原始帧</th><th>左侧入选</th><th>右侧入选</th><th>右 − 左</th><th>位置对应</th><th>仅左 / 仅右</th><th>待定 左 / 右</th><th>配对编号变化</th></tr></thead><tbody id="rows"></tbody></table></div><p class="muted" id="tableNote">点击行可查看原图。编号变化按同一左侧编号最近一次有把握的右侧对应比较。母项目的面积与荧光报表使用母项目原有方案。</p></section>
 </div></main>
-<script src="data/study.js"></script><script src="data/review_variants.js"></script><script src="track_compare.js"></script>
+<script src="data/study.js"></script><script src="data/review_variants.js"></script><script src="reliable_tracks.js"></script><script src="track_compare.js"></script>
 </body></html>
 

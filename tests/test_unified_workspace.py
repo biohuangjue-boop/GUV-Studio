@@ -1,9 +1,10 @@
 """The advanced dialog must never fork the review workflow or reset hidden user choices."""
+
 import sys
-from collections import deque
 import tempfile
 import tkinter as tk
 import unittest
+from collections import deque
 from pathlib import Path
 from tkinter import ttk
 from unittest.mock import patch
@@ -105,7 +106,7 @@ class SharedAnalysis(unittest.TestCase):
         typein(at(editor, 3, 3).winfo_children()[0], "22")
         self.assertFalse(at(editor, 3, 6).master.grid_slaves(row=7, column=1))
         typein(at(editor, 3, 6), "6")
-        button(editor, "应用到当前分析").invoke()
+        button(editor, "仅保存设置").invoke()
         self.warning.assert_not_called()
         s = p.run_settings(validate=True)
         self.assertEqual(s.strategy, {"keyframes": [2, 3], "sensitivity": .85})
@@ -139,7 +140,7 @@ class SharedAnalysis(unittest.TestCase):
             self.assertEqual(self.panel.strategy, {"sensitivity": .85})
         self.panel.remember_full_run(Path(self.temp.name) / "prior")
         with patch.object(self.panel, "open_review") as opened, patch.object(self.app, "spawn") as start:
-            button(self.open(), "运行全段并复核").invoke()
+            button(self.open(), "继续复核").invoke()
             opened.assert_called_once()
             start.assert_not_called()
         with patch.object(self.app, "spawn") as start:
@@ -157,11 +158,61 @@ class SharedAnalysis(unittest.TestCase):
             p.advanced_button.invoke()
             opened.assert_called_with(p.detached_trial, review=True, expert=True)
 
+    def test_full_result_estimate_from_desktop_and_advanced_controls(self):
+        p = self.panel
+        p.remember_full_run(Path(self.temp.name) / "prior")
+        p.sync_controls()
+        self.assertEqual(p.run_button["text"], "继续复核")
+        with patch("guvstudio.desktop.workspace.load_project") as read, patch.object(self.app, "spawn") as run:
+            p.ranges["px"][0].set("57")
+            self.assertEqual(p.run_button["text"], "仅更新筛选")
+            self.assertIn("沿用编号", p.run_note.get())
+            p.strength_value.set(12)
+            self.assertEqual(p.run_button["text"], "核对追踪并复核")
+            self.assertIn("必要时重新追踪", p.run_note.get())
+            select(p.outline_box, 1)
+            self.assertEqual(p.run_button["text"], "重新找球并复核")
+            select(p.outline_box, 0)
+            p.strength_value.set(5)
+            p.ranges["px"][0].set("")
+            editor = self.open()
+            self.assertTrue(button(editor, "继续复核"))
+            typein(at(editor, 1, 11), "2.5")
+            self.assertTrue(button(editor, "更新膜区与内部荧光"))
+            select(at(editor, 2, 5), 1)
+            self.assertTrue(button(editor, "核对追踪并复核"))
+            select(at(editor, 1, 6), 1)
+            self.assertTrue(button(editor, "重测尺寸与荧光"))
+            select(at(editor, 0, 0), tuple(p.scope_modes).index("forward"))
+            self.assertTrue(button(editor, "重新建号并复核"))
+            select(at(editor, 1, 5), 1)
+            self.assertTrue(button(editor, "重新分割并复核"))
+            typein(at(editor, 1, 8), "0.85")
+            self.assertTrue(button(editor, "重新找球并复核"))
+            self.assertEqual(p.run_button["text"], "继续复核")
+            button(editor, "仅保存设置").invoke()
+            self.assertEqual(p.run_button["text"], "重新找球并复核")
+            self.assertIn("分割方法", p.run_note.get())
+            self.assertIn("追踪匹配", p.run_note.get())
+            read.assert_not_called()
+            run.assert_not_called()
+            p.run_button.invoke()
+            self.assertEqual(run.call_args.args[0], "simple_full")
+
+    def test_filter_preview_does_not_reopen_the_network_path_while_sliding(self):
+        p = self.panel
+        p.remember_full_run(Path(self.temp.name) / "prior")
+        p.sync_controls()
+        with patch.object(Path, "is_file", side_effect=AssertionError("repeated report read")):
+            for limit in range(15, 30):
+                p.ranges["px"][0].set(str(limit))
+                self.assertEqual(p.run_button["text"], "仅更新筛选")
+
     def test_web_update_cannot_be_overwritten_by_an_outdated_dialog(self):
         editor = self.open()
         typein(at(editor, 1, 8), "1.12")
         self.app.handled_web_job = 1234
-        button(editor, "应用到当前分析").invoke()
+        button(editor, "仅保存设置").invoke()
         self.warning.assert_called_once()
         self.assertNotIn("sensitivity", self.panel.strategy)
         self.assertTrue(editor.winfo_exists())
@@ -245,14 +296,14 @@ class SharedAnalysis(unittest.TestCase):
     def test_detection_preset_and_explicit_override_survive(self):
         editor = self.open()
         select(at(editor, 1, 0), 2)
-        button(editor, "应用到当前分析").invoke()
+        button(editor, "仅保存设置").invoke()
         self.assertFalse(self.panel.clear_only.get())
         self.assertEqual(self.panel.detection_box.current(), 2)
         self.panel.clear_box.invoke()
         editor = self.open()
         select(at(editor, 1, 0), 0)
         select(at(editor, 1, 0), 2)
-        button(editor, "应用到当前分析").invoke()
+        button(editor, "仅保存设置").invoke()
         self.assertTrue(self.panel.clear_only.get())
         self.assertEqual(self.panel.strategy.get("detection_policy"), "quantity")
 

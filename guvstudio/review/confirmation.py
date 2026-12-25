@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 
+from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.smart import write_landing
 from guvstudio.project.files import copy_for_review
 from guvstudio.project.staging import staged_directory
@@ -97,6 +98,7 @@ def _matches(root, source, excluded, included, events, selection, masks, shape_m
             study.get("study") == source["study"]
             and _complete_acquisition(study)
             and config.get("stage") == "confirmed"
+            and study["smartAnalysis"].get("selection") == SIZE_SELECTION
             and config.get("confirmedFrom") == source
             and config.get("groupSummaryVersion") == _group_version(study)
             and config.get("excludedIds", {}) == excluded
@@ -202,6 +204,7 @@ def confirm(
     if (
         selection is None
         and state in (None, "confirmed")
+        and study["smartAnalysis"].get("selection") == SIZE_SELECTION
         and opts.get("groupSummaryVersion") == _group_version(study)
         and saved == excluded
         and prior == included
@@ -281,6 +284,7 @@ def confirm(
         opts["stability"] = saved_stability(study)
         opts["clearStrictness"] = smart["clearStrictness"] = saved_clarity(study)
         smart["awaitingConfirmation"] = False
+        smart["selection"] = SIZE_SELECTION
         if selection:
             from guvstudio.reporting.smart_report import write_track_summary
 

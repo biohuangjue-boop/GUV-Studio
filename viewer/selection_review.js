@@ -347,7 +347,7 @@
       el("diameterValue").textContent = format(o?.d);
       const summary = ["第 "+view.frames[i].n+" 帧"];
       if (Number.isFinite(o?.area)) summary.push("面积 "+format(o.area)+" "+field.spatialUnit+"²");
-      if (Number.isFinite(o?.detectedDiameter)) summary.push("检测直径 "+format(o.detectedDiameter)+" "+field.spatialUnit);
+      if (o) summary.push(Number.isFinite(o.d)?"实测等效直径 "+format(o.d)+" "+field.spatialUnit:"实测等效直径缺测");
       summary.push(reason(i));
       el("reason").textContent = summary.filter(Boolean).join(" · ");
       for (const plot of plots) plot.mark?.(i);

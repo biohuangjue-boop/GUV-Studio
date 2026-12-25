@@ -1,4 +1,4 @@
-"""Collect detection-diameter limits in the units of each input dataset."""
+"""Collect final equivalent diameter limits in the units of each input dataset."""
 
 import tkinter as tk
 from collections import Counter
@@ -17,7 +17,7 @@ def ask_ranges(parent, sources):
     window.transient(parent)
     panel = ttk.Frame(window, padding=16)
     panel.pack(fill="both", expand=True)
-    ttk.Label(panel, text="检测等效直径范围", font=("Microsoft YaHei UI", 13, "bold")).grid(
+    ttk.Label(panel, text="正式统计等效直径范围", font=("Microsoft YaHei UI", 13, "bold")).grid(
         row=0, column=0, columnspan=3, sticky="w"
     )
     ttk.Label(panel, text="留空或填 0 表示该端不限。相同单位的数据共用一组范围。").grid(
@@ -52,8 +52,8 @@ def ask_ranges(parent, sources):
     profile.current(0)
     ttk.Label(panel, text="追踪方式").grid(row=row + 1, column=0, sticky="w")
     profile.grid(row=row + 1, column=1, columnspan=2, sticky="ew", pady=(4, 2))
-    compare = tk.BooleanVar(window, True)
-    ttk.Checkbutton(panel, text="生成可调参的逐帧复核包", variable=compare).grid(
+    compare = tk.BooleanVar(window, False)
+    ttk.Checkbutton(panel, text="另外生成多方案对比包（较慢）", variable=compare).grid(
         row=row + 2, column=0, columnspan=3, sticky="w", pady=(5, 1)
     )
     ttk.Label(panel, text="会额外计算多组检测与追踪方案，完成后可离线逐帧比较。").grid(

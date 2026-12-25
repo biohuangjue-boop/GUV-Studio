@@ -81,7 +81,7 @@ window.GUVWorkspace=(()=>{
       }
       if(!maxima.has(next)){
         let max=1;
-        for(const fr of next.frames)for(const o of fr.objects)if(Number.isFinite(o[23]))max=Math.max(max,o[23]);
+        for(const fr of next.frames)for(const o of fr.objects)max=Math.max(max,GUVReliable.diameter(o,next.circleSize)??0);
         maxima.set(next,Math.ceil(max));
       }
       const max=Math.max(maxima.get(next),...inputs.map(i=>i.valueAsNumber||0));
@@ -98,15 +98,25 @@ window.GUVWorkspace=(()=>{
   }
   // Preview only the latest request. Older applications lack this endpoint,
   // so always retain the synchronously computed description as a fallback.
+  function actionLabel(kind){
+    return {extend:"运行全段并复核",detect:"重新找球并复核",segment:"重新分割并复核",measure:"重测尺寸与荧光",
+      rebuild:"重新建号并复核",track:"重新追踪并复核",filter:"仅更新筛选",regions:"更新膜区与内部荧光",
+      reuse:"沿用实测并保存设置"}[kind]||"保存新版本并复核";
+  }
   function planner(container,delay=360){
     let timer,controller,signature="",generation=0,explanation="";
     function reset(){
       clearTimeout(timer);controller?.abort();controller=null;generation++;
     }
-    function update(payload,fallback=""){
+    function update(payload,fallback="",button=null,kind=""){
       const key=payload?JSON.stringify(payload):"";
       container.hidden=!fallback&&!payload;
-      if(key===signature&&explanation===fallback)return;
+      if(key===signature&&explanation===fallback){
+        if(button)button.textContent=actionLabel(container.dataset.action||kind);
+        return;
+      }
+      if(button)button.textContent=actionLabel(kind);
+      delete container.dataset.action;
       reset();signature=key;explanation=fallback;
       container.textContent=fallback;
       delete container.dataset.kind;
@@ -123,7 +133,12 @@ window.GUVWorkspace=(()=>{
           if(token!==generation||typeof info.label!=="string")return;
           const reused=Number.isInteger(info.reusableFields)&&info.totalFields>1?
             "可沿用 "+info.reusableFields+" / "+info.totalFields+" 个视野":"";
-          container.textContent=[info.label,info.reason,reused].filter(Boolean).join(" · ");
+          const action=info.kind==="filter"&&kind!=="filter"?"reuse":
+            info.kind==="track"&&kind==="rebuild"?"rebuild":info.kind==="detect"&&kind==="segment"?"segment":info.kind;
+          container.dataset.action=action;
+          if(button)button.textContent=actionLabel(action);
+          const actionNote=action==="segment"?"核对找球校准，重新分割、追踪并测量。":info.reason;
+          container.textContent=[action==="segment"?"更新分割":info.label,actionNote,reused].filter(Boolean).join(" · ");
           container.dataset.kind=info.kind;
           const edits=Array.isArray(info.changed)?info.changed.join("、"):"";
           container.dataset.tip=edits?"修改项 · "+edits:fallback;
@@ -172,5 +187,5 @@ window.GUVWorkspace=(()=>{
     if(/校准失败/.test(text))return text+" 请检查定位通道和关键帧。";
     return text;
   }
-  return {parameter,geometryDelta,hit,menus,diameterBars,planner,progress,failure};
+  return {parameter,geometryDelta,hit,menus,diameterBars,planner,actionLabel,progress,failure};
 })();

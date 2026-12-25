@@ -17,7 +17,7 @@ from guvstudio.desktop.files import open_local
 from guvstudio.selection import postselection
 
 MODES = {"逐帧筛选": "per_frame", "对照帧固定编号": "reference"}
-METRICS = {"正式实测轮廓等效直径": "measured", "检测等效直径": "detected"}
+METRICS = {"正式统计等效直径": "measured", "历史检测直径（仅兼容）": "detected"}
 STATUS = {
     "selected": "保留",
     "missing": "保留编号，本帧缺测",
@@ -545,7 +545,7 @@ class PostselectionDialog:
             lo, hi = self.field["smartSizeRange"]
             self.low.set(str(lo) if lo else "")
             self.high.set(str(hi) if hi else "")
-            self.metric.set(next(label for label, key in METRICS.items() if key == "detected"))
+            self.metric.set(next(label for label, key in METRICS.items() if key == "measured"))
         if self.ref.get() == "":
             self.ref.set(str(self.times[0]))
         self.selected_id.set("")
@@ -647,15 +647,13 @@ class PostselectionDialog:
         metric = METRICS[self.metric.get()]
         info = (
             (
-                "新版本保存的检测等效直径。"
+                "复现历史筛选时使用检测估计，可能与正式等效直径不同。"
                 if self.has_detected
                 else "该旧项目未保存检测等效直径。可选正式实测口径，或清空范围。"
             )
             if metric == "detected"
-            else "按正式实测轮廓等效直径筛选。"
+            else "按正式统计的等效直径筛选。"
         )
-        if metric == "measured" and not self.has_detected:
-            info += " 旧项目缺少检测直径。"
         if not self.shape_supported:
             info += " 此视野缺少形态证据，重新分析原始图像可启用清晰单球。"
         self.metric_note.set(info + " 虚线表示当前直径缺测。")

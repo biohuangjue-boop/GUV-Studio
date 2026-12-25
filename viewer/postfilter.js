@@ -32,17 +32,17 @@
     return codes.map(k=>field.shapeQuality?.reasons?.[k]??defaults[k]??k).join("、");
   }
   const option=(v,t)=>new Option(t,String(v));
-  const diameter=(o,m)=>finite(o?.[m]) && o[m]>0 ? o[m] : null;
+  const diameter=o=>GUVReliable.diameter(o,field.circleSize);
   function settings() {
     if ($("low").validity.badInput || $("high").validity.badInput) throw new Error("请输入有效的直径数值。");
     const lo=Number($("low").value||0),hi=Number($("high").value||0);
     if (!finite(lo)||!finite(hi)||lo<0||hi<0||(hi>0 && hi<lo)) throw new Error("直径须非负，最大值应大于或等于最小值，或留空。");
-    return {lo,hi,m:$("metric").value==="detected"?23:20,ref:Number($("ref").value),fixed:$("mode").value==="reference",keepUnknown:$("tentative").checked,level:strictBox.value,clear:$("clearOnly").checked};
+    return {lo,hi,ref:Number($("ref").value),fixed:$("mode").value==="reference",keepUnknown:$("tentative").checked,level:strictBox.value,clear:$("clearOnly").checked};
   }
   function classify(o,s) {
     const uncertain=!s.keepUnknown && (o[8]==="身份待定" || provisional.has(o[0]));
     if (!s.clear && uncertain) return "uncertain";
-    const d=diameter(o,s.m);
+    const d=diameter(o);
     if ((s.lo||s.hi) && d===null) return "unmeasured";
     if ((s.lo && d<s.lo)||(s.hi && d>s.hi)) return "out_of_range";
     if (uncertain) return "uncertain";
@@ -82,8 +82,8 @@
   }
   function info(row,s) {
     if (!row) return "点击轮廓可核对编号、直径和筛选原因。";
-    const d=diameter(row.o,s.m), explanation=row.codes?.length?" · "+shapeText(row.codes):"";
-    return row.id+" · "+reason[row.status]+explanation+" · 当帧"+(s.m===23?"检测":"实测轮廓")+"直径 "+(d===null?"缺测":d.toFixed(2)+" "+field.spatialUnit);
+    const d=diameter(row.o), explanation=row.codes?.length?" · "+shapeText(row.codes):"";
+    return row.id+" · "+reason[row.status]+explanation+(s.fixed?" · 按第 "+frames[s.ref].sourceFrame+" 帧入组":"")+" · 当帧实测等效直径 "+(d===null?"缺测":d.toFixed(2)+" "+field.spatialUnit);
   }
   function render() {
     $("ref").disabled=$("mode").value!=="reference";
@@ -96,7 +96,7 @@
     $("error").textContent="";strictBox.disabled=!s.clear||$("clearOnly").disabled;$("values").disabled=$("summary").disabled=$("shapeCsv").disabled=false; $("shapeCsv").hidden=!s.clear;
     const t=Number($("frame").value),fr=frames[t],r=current(t,prepare(s));
     const query=new URLSearchParams({field:field.key,frame:fr.sourceFrame,clear:s.clear?'1':'0',clearStrictness:s.level,mode:s.fixed?'reference':'per_frame',ref:frames[s.ref].sourceFrame});
-    if (s.m===23) {query.set('lo',s.lo);query.set('hi',s.hi);}
+    query.set('lo',s.lo);query.set('hi',s.hi);
     if (highlight) query.set('guv',highlight);
     $('compareLink').href='参数与追踪复核.html?'+query;
     $("slider").value=String(t);
@@ -132,7 +132,7 @@
       }
       const color=row.status==="selected"?"#4df4ae":row.status==="unmeasured"?"#ef95f0":row.status.includes("shape")?"#ff79c6":"#ff9e62";
       shape.setAttribute("fill",poly?.length?"transparent":color);shape.setAttribute("stroke",color);shape.setAttribute("stroke-width",highlight===row.id?3:1.55);
-      if (poly?.length && diameter(o,20)===null) shape.setAttribute("stroke-dasharray","4 3");
+      if (poly?.length && diameter(o)===null) shape.setAttribute("stroke-dasharray","4 3");
       shape.setAttribute("vector-effect","non-scaling-stroke");shape.dataset.id=row.id;
       const title=document.createElementNS(svgNS,"title");title.textContent=info(row,s);shape.append(title);nodes.append(shape);
     }
@@ -147,7 +147,6 @@
     for (const id of ["ref","frame"]) $(id).replaceChildren(...frames.map((f,i)=>option(i,f.sourceFrame)));
     $("slider").max=String(frames.length-1);
     if (study.smartAnalysis && field.smartSizeRange) {
-      $("metric").value="detected";
       $("low").value=field.smartSizeRange[0]||"";
       $("high").value=field.smartSizeRange[1]||"";
     }
@@ -157,12 +156,8 @@
     $("showRejected").checked=!$("clearOnly").checked;
     $("shapeNote").textContent=versioned?"形态排除只影响本次统计。可显示未选轮廓，点击查看原因。":"此视野缺少单球形态证据。重新分析原始图像可启用此项。";
     for (const unit of document.querySelectorAll(".unit")) unit.textContent="("+field.spatialUnit+")";
-    const cached=Boolean(study.postselectionVersion)||frames.some(fr=>fr.objects.some(o=>o.length>23));
-    $("metric").options[0].disabled=!cached;
-    if (!cached) $("metric").value="measured";
     $("scope").textContent=(study.fullProject?"全量项目。":"已保存的逐帧全场结果。")+
-      "当前视野 "+frames.length+" 帧。空白或 0 表示该端不限。未设大小范围时，缺尺寸的观测也保留。"+
-      (cached?"":"此历史项目没有缓存精修前检测直径。");
+      "当前视野 "+frames.length+" 帧。按"+(field.circleSize?"拟合圆":"实测轮廓")+"面积换算等效直径。空白或 0 表示该端不限。未设范围时保留尺寸缺测的观测。";
     render();
   }
   function validReference(o,c) {
@@ -199,7 +194,7 @@
     const hasRegions=!!field.regionFluorescence;
     const common=["母项目","视野编号","原始帧","筛选方式","原始对照帧","筛选直径口径","下限","上限","尺寸单位","包含身份待定"];
     const h=kind==="shape"?["GUV编号","判定依据原始帧","严格统计状态","形态原因代码","形态原因","当帧筛选口径直径"]:kind==="summary"?["原全场实测数","选中样本数","当帧选中有定位数","当帧选中缺测数","主通道固定核心有效数"]:
-      ["GUV编号","选择状态","身份状态","X(px)","Y(px)","检测直径","实测轮廓等效直径","实测轮廓面积","通道编号","通道名",
+      ["GUV编号","选择状态","身份状态","X(px)","Y(px)","检测直径","实测轮廓等效直径","实测轮廓面积","实测等效直径","截面积","通道编号","通道名",
         cols.name("core","mean"),"背景P20",cols.name("core","net"),"固定核心F/F₀","固定核心F₀","固定核心F₀原始帧",
         "固定核心半径","固定核心像素数","强度单位","固定核心定量状态"];
     if (hasRegions && kind==="values") h.push(...cols.regionHeaders,cols.delta,...cols.widthHeaders);
@@ -209,12 +204,12 @@
     const parts=["\uFEFF",common.concat(h,"清晰单球严格度").map(cell).join(",")+"\r\n"];
     for (let t=0;t<frames.length;t++) {
       const r=current(t,p);
-      const meta=[study.study,field.key,frames[t].sourceFrame,s.fixed?"对照帧固定编号":"逐帧",s.fixed?frames[s.ref].sourceFrame:null,s.m===23?"检测等效直径":"实测轮廓等效直径",s.lo||null,s.hi||null,field.spatialUnit,s.keepUnknown?"是":"否"];
+      const meta=[study.study,field.key,frames[t].sourceFrame,s.fixed?"对照帧固定编号":"逐帧",s.fixed?frames[s.ref].sourceFrame:null,field.circleSize?"实测等效直径（拟合圆）":"实测等效直径（轮廓）",s.lo||null,s.hi||null,field.spatialUnit,s.keepUnknown?"是":"否"];
       const append=row=>parts.push(meta.concat(row,s.clear?GUVStrict.names[s.level]:"关闭").map(cell).join(",")+"\r\n");
       if (kind==="shape") {
         for (const row of r.observations) if (["shape_excluded","shape_blocked","reference_shape"].includes(row.status))
           append([row.id,row.status==="reference_shape"?frames[s.ref].sourceFrame:frames[t].sourceFrame,reason[row.status],
-                  row.codes.join("|"),shapeText(row.codes),diameter(row.o,s.m)]);
+                  row.codes.join("|"),shapeText(row.codes),diameter(row.o)]);
       } else if (kind==="summary") {
         const extra=s.clear?[r.accepted+r.rejected,r.accepted,r.rejected,r.blocked,r.referenceShape]:[];
         append([r.observations.length,r.kept.length,r.located,r.missing,
@@ -228,7 +223,7 @@
         const saved=o?.[25]?.[String(channel.id)];
         const regions=hasRegions?[...cols.regionValues(saved,o?undefined:status),cols.difference(saved),...cols.widths(field)]:[];
         append([row.id,reason[row.status],(provisional.has(row.id)||original?.[8]==="身份待定")?"身份待定":"",original?.[1],original?.[2],
-          diameter(o,23),diameter(o,20),o?.[19],channel.id+1,channel.name,v?.[0],v?.[2],v?.[3],relative(row,channel.id,p,b),b.f0,b.at,
+          o?.[23],o?.[20],o?.[19],diameter(o),GUVReliable.area(o,field.circleSize),channel.id+1,channel.name,v?.[0],v?.[2],v?.[3],relative(row,channel.id,p,b),b.f0,b.at,
           o?.[3],v?.[6],field.signalUnit,status,...regions,...extra]);
       }
     }
@@ -239,7 +234,7 @@
   const query=new URLSearchParams(location.search),requested=query.get("field");
   if(requested && fields.some(f=>f.key===requested)) $("field").value=String(fields.findIndex(f=>f.key===requested));
   $("field").addEventListener("change",()=>{ $("low").value=$("high").value="";changeField(); });
-  for (const k of ["ref","frame","metric","mode","showRejected","tentative"]) $(k).addEventListener("change",render);
+  for (const k of ["ref","frame","mode","showRejected","tentative"]) $(k).addEventListener("change",render);
   for (const k of ["low","high"]) $(k).addEventListener("input",render);
   strictBox.onchange=render;
   $("clearOnly").addEventListener("change",()=>{clearPreference=$("clearOnly").checked;$("showRejected").checked=!clearPreference;render();});
