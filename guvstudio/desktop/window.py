@@ -649,6 +649,16 @@ class App:
             self.status.set("结果已保留 · 可从「打开项目」重试")
             messagebox.showerror("无法打开分析结果", f"{exc}\n\n项目位置\n{project}", parent=self.root)
 
+    def open_library(self, project=None):
+        from guvstudio.desktop.library_ui import LibraryDialog
+
+        dialog = getattr(self, "library_dialog", None)
+        if dialog is not None and dialog.winfo_exists():
+            dialog.lift()
+            dialog.focus_set()
+            return
+        self.library_dialog = LibraryDialog(self, project)
+
     def open_projects(self):
         from guvstudio.desktop.projects import ProjectBrowser
 
@@ -660,6 +670,7 @@ class App:
         self.project_browser = ProjectBrowser(
             self.root, Path(self.directory.get()).expanduser(), self.browse_simple_project,
             legacy_tools=lambda: (self.desk.new() if self.busy else self).open_legacy_tools(),
+            library=self.open_library,
         )
 
     def browse_simple_project(self, folder=None, *, routed=False):
@@ -2043,7 +2054,7 @@ class App:
             self.update_window.close()
         if self.live_dialog is not None:
             self.live_dialog.close()
-        for key in ("advanced_settings", "project_browser"):
+        for key in ("advanced_settings", "project_browser", "library_dialog"):
             dialog = getattr(self, key, None)
             if dialog is not None and dialog.winfo_exists():
                 dialog.destroy()

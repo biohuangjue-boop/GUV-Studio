@@ -163,6 +163,37 @@ def exercise(root, folder):
     assert "custom-export" in (result.root / "单球原图与轨迹.html").read_text("utf-8")
     assert all((result.root / name).is_file() for name in ("metric_export.js", "metric_export.css", "数据简表.html"))
     print("Advanced trial and full analysis share the modern workspace and export controls.", flush=True)
+    with patch("webbrowser.open", return_value=True) as opened, patch(
+        "guvstudio.desktop.library_ui._pref_file", return_value=folder / "library-settings.json"
+    ):
+        p.library_button.invoke()
+        dlg = app.library_dialog
+        assert not dlg.source.get()
+        dlg.destroy()
+        p.saved_button.invoke()
+        browser = app.project_browser
+        wait(lambda: not browser.loading)
+        choice = next(k for k, entry in browser.visible.items() if entry.root == result.root)
+        browser.tree.selection_set(choice)
+        browser.describe()
+        browser.library_button.invoke()
+        dlg = app.library_dialog
+        assert Path(dlg.source.get()) == result.root
+        share = folder / "共享实验"
+        share.mkdir()
+        dlg.folder.set(str(share))
+        dlg.author.set("示例")
+        dlg.destination.set(str(folder / "取回"))
+        dlg.primary.invoke()
+        wait(lambda: not dlg.winfo_exists() or not dlg.primary.instate(["disabled"]))
+        assert not dlg.winfo_exists(), dlg.status.get()
+        opened.assert_called_once()
+        with build_opener(ProxyHandler({})).open(opened.call_args.args[0], timeout=5) as page:
+            assert b"new-experiment" in page.read()
+        space = next(iter(app.desk.library_server.projects.values()))
+        assert space.pending["stage"] == "review" and space.pending["frames"] == 5
+        assert space.author == "示例" and space.library.list_records() == []
+    print("Home, archive dialog, library session and five-frame analysis summary passed.", flush=True)
     p.scope_box.current(2)
     p.edit_scope()
     p.scope_number.set("3")

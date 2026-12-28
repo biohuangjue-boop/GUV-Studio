@@ -243,6 +243,7 @@ class ProjectDock:
         self.compact = None
         self.pending = None
         self.closing = False
+        self.library_server = None
         self.batch = set()
         self.notice = None
         if sys.platform == "win32":
@@ -542,6 +543,8 @@ class ProjectDock:
         return self.new() if current.busy or current.sources or current.output else current
 
     def running(self):
+        if getattr(self, "library_server", None) and self.library_server.running:
+            return True
         return any(a.busy or a.task_lock.locked() or (a.review_server and a.review_server.running)
                    for a in self.cards)
 
@@ -575,6 +578,11 @@ class ProjectDock:
     def close(self):
         if self.closing:
             return
+        if getattr(self, "library_server", None) and self.library_server.running:
+            messagebox.showinfo(
+                "项目库正在传输", "请等保存或取回完成，或先在项目库中取消传输。", parent=self.root
+            )
+            return
         busy = [a for a in self.cards if a.busy or a.review_server and a.review_server.running]
         if busy:
             if messagebox.askyesno(
@@ -588,6 +596,8 @@ class ProjectDock:
                         app.review_server.cancel(app.review_server.job)
             return
         self.closing = True
+        if getattr(self, "library_server", None):
+            self.library_server.close()
         self.stop_sampling()
         if self.notice:
             self.notice.close()

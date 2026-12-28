@@ -13,7 +13,7 @@ from guvstudio.project.manifest import STAGES, STUDY, discover, project_location
 
 
 class ProjectBrowser(tk.Toplevel):
-    def __init__(self, parent, folder, open_project, *, legacy_tools=None):
+    def __init__(self, parent, folder, open_project, *, legacy_tools=None, library=None):
         super().__init__(parent)
         self.withdraw()
         self.title("GUV Studio · 打开项目")
@@ -22,6 +22,7 @@ class ProjectBrowser(tk.Toplevel):
         self.configure(bg="#EDF3F4")
         self.open_project = open_project
         self.legacy_tools = legacy_tools
+        self.library = library
         self.source = Path(folder)
         self.projects = []
         self.visible = {}
@@ -94,6 +95,10 @@ class ProjectBrowser(tk.Toplevel):
         self.report.pack(side="right", padx=8)
         self.folder_button = ttk.Button(foot, text="所在文件夹", command=self.open_folder)
         self.folder_button.pack(side="right")
+        if self.library:
+            self.library_button = ttk.Button(foot, text="存入项目库", command=self.to_library)
+            self.library_button.pack(side="right", padx=(8, 8))
+            hint(self.library_button, "选择项目库，填写实验条件后保存独立版本。原始成像文件留在原处。")
         if self.legacy_tools:
             def legacy():
                 self.destroy()
@@ -233,6 +238,9 @@ class ProjectBrowser(tk.Toplevel):
             state="normal" if entry and entry.has_report and not entry.issue else "disabled"
         )
         self.folder_button.configure(state="normal" if entry else "disabled")
+        if self.library:
+            enabled = entry and not entry.issue and entry.stage in ("confirmed", "review")
+            self.library_button.configure(state="normal" if enabled else "disabled")
         if entry:
             label = "打开试跑" if entry.stage == "trial" else "打开复核" if entry.reviewable else "打开项目"
             self.primary.configure(text=label)
@@ -243,6 +251,12 @@ class ProjectBrowser(tk.Toplevel):
             self.details.set("没有匹配项。请调整查找内容或阶段。")
         else:
             self.details.set("当前目录下没有 GUV 项目。请选择项目所在目录，或直接选择项目文件夹。")
+
+    def to_library(self):
+        entry = self.active()
+        if entry and not entry.issue and entry.stage in ("confirmed", "review"):
+            self.destroy()
+            self.library(entry.root)
 
     def _double(self, event):
         row = self.tree.identify_row(event.y)

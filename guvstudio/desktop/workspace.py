@@ -125,6 +125,11 @@ class SimplePanel(ttk.Frame):
             actions, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
         )
         self.saved_button.pack(side="right", padx=(0, 7))
+        self.library_button = ttk.Button(
+            actions, text="项目库", style="Header.TButton", width=0, command=app.open_library
+        )
+        self.library_button.pack(side="right", padx=(0, 7))
+        hint(self.library_button, "记录人员、条件与结果，或打开群晖共享目录中的实验版本。")
         hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
         if sys.platform == "win32":
             self.update_button = ttk.Button(
