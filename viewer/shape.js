@@ -9,7 +9,7 @@
     return a[i]+(a[Math.ceil(x)]-a[i])*(x-i);
   };
   const names=["实测等效直径","轮廓面积","周长","外接矩形长边","外接矩形短边","长宽比","圆度","凸实度"];
-  const labels=["固定核心","膜区","内部","全轮廓内"].flatMap(n=>[n+" · 原始平均荧光",n+" · 扣背景平均荧光"]);
+  const signalLabels=kind=>["固定核心","膜区","内部","全轮廓内"].flatMap(n=>[n+" · 原始平均"+kind,n+" · 扣背景平均"+kind]);
   const notes=["直径沿用本次尺寸测量选择。其他形状指标均取实测轮廓。","闭合轮廓在成像平面内包围的面积。","沿闭合轮廓逐段累加。边缘噪声会增加周长。","包围轮廓的最小面积旋转矩形的长边。","包围轮廓的最小面积旋转矩形的短边。","最小面积外接矩形的长边除以短边。接近 1 只表示两边相近，不能单独证明是圆。","4π × 轮廓面积 ÷ 周长²。越接近 1 越圆，边缘锯齿会使它降低。","轮廓面积 ÷ 凸包面积。明显凹陷会使它降低。"];
   const colors=["#00796e","#c37120","#4663a6"];
   const stats=a=>{
@@ -83,12 +83,16 @@
       baseline=Math.max(0,frames.findIndex(fr=>fr.n===f.anchor));
       byTime=frames.map(fr=>new Map(fr.rows.map(o=>[o[0],o])));
       ids=[...new Set(frames.flatMap(fr=>fr.rows.map(o=>o[0])))].sort((a,b)=>a.localeCompare(b,"en",{numeric:true}));
-      if(!ids.includes(id))id=ids[0]||"";
+      // An explicit ID may exist only before the statistical window. Never
+      // substitute the first measured object for a requested trajectory.
+      if(!id)id=ids[0]||"";
       channel=Math.min(channel,f.channels.length-1);
     };
     initial();
     function render(){
       const ch=f.channels[channel];
+      const kind=f.brightfieldOnly||f.signalUnit?.startsWith("明场灰度")?"灰度":"荧光";
+      const labels=signalLabels(kind);
       const shapes=live||f.shapeMode!=="off";
       if(!shapes&&k<12)k=4;
       number=metric(k,channel);anchor=frames[baseline];
@@ -97,7 +101,8 @@
       const title=label+(unit?" ("+unit+")":"");
       const options=(shapes?[10,9,11,4,5,6,7,8]:[4]).map(i=>[i,names[i-4]]);
       if(!live)labels.forEach((n,i)=>options.push([12+i,n]));
-      const header=`<div class="m-top"><header><h1>${shapes?"形状与变化":"尺寸与荧光变化"}</h1><small>${live?"复核预览 · 当前名单":"正式统计 · 设置 "+esc(f.version)}</small></header>
+      const noTrack=tab===1&&!ids.includes(id);
+      const header=`<div class="m-top"><header><h1>${shapes?"形状与变化":"尺寸与"+kind+"变化"}</h1><small>${live?"复核预览 · 当前名单":"正式统计 · 设置 "+esc(f.version)}</small></header>
         ${!live&&f.shapeMode==="cluster"?'<a href="形态分类.html">形态分类与更多尺寸 →</a>':""}
         ${live?'<button data-close>返回复核 ×</button>':'<a href="index.html">返回正式统计</a>'}</div>
         <nav>${tabs.map((n,i)=>`<button data-tab="${i}" aria-pressed="${tab===i}">${n}</button>`).join("")}</nav>
@@ -105,7 +110,7 @@
         ${tab===3?"":`<label>指标 <select id="m-metric">${opts(options,k)}</select></label>`}
         ${tab===0?`<label>统计对象 <select id="m-scope">${opts([["current","各帧入选"],["fixed","全段固定同号"]],fixed?"fixed":"current")}</select></label>`:""}
         ${k>=12||tab===3?`<label>通道 <select id="m-channel">${opts(f.channels.map((ch,i)=>[i,ch.name]),channel)}</select></label>`:""}
-        ${tab===1?`<label>编号 <select id="m-id">${opts(ids.map(s=>[s,s]),id)}</select></label>`:""}
+        ${tab===1?`<label>编号 <select id="m-id">${noTrack&&id?opts([[id,id+" · 时段内无记录"]],id):""}${opts(ids.map(s=>[s,s]),id)}</select></label>`:""}
         ${tab===2?`<label>比较基准 <select id="m-anchor">${opts(frames.map((v,i)=>[i,"第 "+v.n+" 帧"]),baseline)}</select></label>`:""}
         <button id="m-export">下载当前表 CSV</button></div>`;
       const frame=frames[at];
@@ -113,7 +118,7 @@
       const fr=frames.map((v,i)=>[v.n,v.minute]);
       const attrs=i=>`data-frame="${i}" class="${i===at?"active":""}"`;
       const freq=frames.map(fr=>fr.rows.filter(o=>o[1]));
-      let warning=tab!==4&&f.warnings?.length?'<p class="m-warn">'+esc(f.warnings.join(" · "))+'。请结合采集参数判断，荧光未按曝光或增益校正。</p>':"";
+      let warning=tab!==4&&f.warnings?.length?'<p class="m-warn">'+esc(f.warnings.join(" · "))+'。请结合采集参数判断，读数未按曝光或增益校正。</p>':"";
       if(tab===0){
         const source=fixed?fixedRows(freq,number):freq;
         const a=source.map(list=>stats(list.map(o=>o[number]).filter(finite)));
@@ -138,6 +143,10 @@
         extra=fixed?"仅统计本视野在统计时间窗内每一帧都入选、身份明确且当前指标有效的同一组编号。切换指标或通道会重算固定组，结果偏向容易连续追踪的对象。":
           "每颗有效的入选球等权。各帧可能换球。"+(live?"正式统计另含同号配对与留存。":"同号配对可单独比较两帧都有有效读数的球。");
       }else if(tab===1){
+        if(noTrack){
+          warning+='<p class="m-warn" role="status">'+esc(id||"当前视野")+
+            (live?" 在当前统计时段没有实测记录。请返回复核调整统计范围，或选择其他编号。":" 在当前视野的统计表中没有入选记录。请核对视野和编号。")+'</p>';
+        }
         const seq=byTime.map(m=>m.get(id));
         const current=seq[at];
         const a=seq.map(o=>o?.[1]&&o[2]?o[number]:null);
@@ -182,7 +191,7 @@
       host.innerHTML=`<div class="morph">${header}${warning}${result}${tab===4?"":`<h2>${esc(trackTitle)}</h2>
         ${chart(frames,lines,at)}${scrub}<p class="m-note">${esc(extra)}</p>
         <h2>逐帧明细</h2>${table(cols,rows,attrs)}${other}`}
-        <details><summary>测量方法和限制</summary><p>${esc(notes[k-4]||"平均荧光按区域分别判断有效性。扣背景值减去同帧同通道背景的第 20 百分位数。")}</p>
+        <details><summary>测量方法和限制</summary><p>${esc(notes[k-4]||"平均读数按区域分别判断有效性。扣背景值减去同帧同通道背景的第 20 百分位数。")}</p>
         ${shapes?"<p>形状取自二维实测闭合轮廓，保留定位算法本身的约束。推荐用「按实际轮廓」检查杆状和不规则对象。缺少独立轮廓时留空。不能从二维轮廓推断体积或直接认定破裂。</p>":""}
         <p>原有 F/F₀ 采用原分析保存的参考值。本页同号比值单独取所选原始帧，按同通道、同区域与同一读数口径计算。</p></details></div>`;
       const bind=(q,event,fn)=>{const node=$(q);if(node)node.addEventListener(event,fn);};
@@ -212,7 +221,8 @@
         const data=tab===4?[cols,...rows]:[[...context,...cols],...rows.map(r=>[f.key,trackTitle,tab===3?"个":unit,tab===1?id:"",tab===2?anchor.n:tab===3?f.anchor:"",...r])];
         save(tabs[tab]+(tab===0&&fixed?"_全段固定同号":"")+(tab===4?"":"_"+f.key)+".csv","\ufeff"+data.map(r=>r.map(csvCell).join(",")).join("\r\n"));
       }
-      exporter.onclick=download;
+      exporter.disabled=noTrack;
+      if(!noTrack)exporter.onclick=download;
       if(tab===4){
         host.querySelectorAll(".m-group input").forEach(input=>input.oninput=()=>{
           groups[+input.dataset.i][+input.dataset.col]=input.value.trim();aggregate();
@@ -254,7 +264,7 @@
           return [...JSON.parse(key),label,unit,[...reps.values()].reduce((s,r)=>s+r.length,0),nums.length,average(nums),stats(nums)[5],[...reps].map(([n,a])=>n+" = "+num(average(a),6)).join(" · ")];
         });
         rows.sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]);
-        $("#m-status").textContent="按相同原始帧和记录时间分组。时间未知时仅按帧号。荧光未进行跨批次校准。"+(skip.length?"单位或通道不匹配，跳过 "+skip.join("、"):"");
+        $("#m-status").textContent="按相同原始帧和记录时间分组。时间未知时仅按帧号。通道读数未进行跨批次校准。"+(skip.length?"单位或通道不匹配，跳过 "+skip.join("、"):"");
         $("#m-summary").innerHTML=rows.length?table(cols,rows):'<p class="m-warn">请先填写处理组和独立重复编号。</p>';
         exporter.disabled=!rows.length;
       }
@@ -281,8 +291,9 @@
         }
       }
       const offset=Math.max(0,view.frames.findIndex(fr=>fr.count!==null));
-      const f={key:field.key,label:field.label,unit:field.spatialUnit,channels:field.channels,frames:frames.slice(offset),
-        warnings:frames.some(fr=>fr.rows.some(o=>finite(o[10])))?[]:["暂无实测形状。旧项目可重新生成正式统计读取已保存的轮廓"]};
+      const windowFrames=frames.slice(offset);
+      const f={key:field.key,label:field.label,unit:field.spatialUnit,channels:field.channels,frames:windowFrames,
+        warnings:windowFrames.some(fr=>fr.rows.some(o=>finite(o[10])))?[]:["暂无实测形状。旧项目可重新生成正式统计读取已保存的轮廓"]};
       const close=()=>dialog.close();
       document.body.append(dialog);
       dialog.onclose=()=>dialog.remove();

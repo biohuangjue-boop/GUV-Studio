@@ -21,6 +21,7 @@ from guvstudio.desktop.help_text import hint as control_hint
 from guvstudio.desktop.intake import dropped_project, inspect_inputs
 from guvstudio.desktop.review_compare_ui import PAGE as COMPARE_PAGE
 from guvstudio.desktop.review_compare_ui import has_comparison
+from guvstudio.desktop.series_order import SequenceDialog
 from guvstudio.desktop.strategy_ui import edit_settings, show_comparison
 from guvstudio.imaging import sources as source_io
 from guvstudio.imaging.media import IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS
@@ -351,7 +352,12 @@ class App:
         self.tree.pack(fill="both", expand=True, pady=(8, 8))
         self.tree.bind("<<TreeviewSelect>>", lambda _: self.sync_source())
 
-        ttk.Label(left, text="选中文件的通道与标定", style="Title.TLabel").pack(anchor="w", pady=(3, 4))
+        title_row = ttk.Frame(left, style="Card.TFrame")
+        title_row.pack(fill="x", pady=(3, 4))
+        ttk.Label(title_row, text="选中文件的通道与标定", style="Title.TLabel").pack(side="left")
+        self.order_btn = ttk.Button(
+            title_row, text="帧顺序…", width=0, command=lambda: self.edit_order(self.current)
+        )
         source_grid = ttk.Frame(left, style="Card.TFrame")
         source_grid.pack(fill="x")
         source_grid.columnconfigure(1, weight=1)
@@ -792,7 +798,7 @@ class App:
                 examples.append(f"另有 {len(uncertain) - 4} 组")
             combine = messagebox.askyesnocancel(
                 "确认图片顺序",
-                "以下图片没有明确的帧号，要按文件名顺序组成连续序列吗？\n"
+                "以下图片没有明确的帧号，要按文件名顺序组成连续序列吗？\n导入后可点「帧顺序」调整。\n"
                 + "\n".join(examples)
                 + "\n\n是：每个文件夹各组成一段序列\n否：每张单独分析\n取消：本次全部不导入",
                 default=messagebox.CANCEL,
@@ -882,9 +888,31 @@ class App:
             for i in data.channels
         }
 
+    def edit_order(self, key):
+        source = self.sources.get(key)
+        if self.busy or source is None or len(source.files or ()) < 2:
+            return
+        if self.advanced.winfo_ismapped():
+            try:
+                self.save_source()
+            except ValueError as exc:
+                messagebox.showwarning("请检查数据设置", str(exc), parent=self.root)
+                return
+            source = self.sources[key]
+        files = SequenceDialog(self.root, source.files).show()
+        if not files or files == source.files or self.busy or self.sources.get(key) != source:
+            return
+        self.sources[key] = replace(source, files=files)
+        self.tree.selection_set(key)
+        self.sync_source()
+        self.simple.source_tree.selection_set(key)
+        self.simple.show_locator_channel()
+        self.status.set("已更新帧顺序 · " + self.simple.source_detail.get())
+
     def sync_source(self):
         selected = self.tree.selection()
         if not selected:
+            self.order_btn.pack_forget()
             self.current = None
             self.size_unit.set("µm / px")
             for name, control in self.entries.items():
@@ -898,6 +926,10 @@ class App:
         key = selected[0]
         self.current = key
         source = self.sources[key]
+        if len(source.files or ()) > 1:
+            self.order_btn.pack(side="right")
+        else:
+            self.order_btn.pack_forget()
         data = self.metadata(key)
         names = self.labels_for(key)
         self.entries["egfp"].configure(values=list(names.values()))
@@ -916,7 +948,12 @@ class App:
         units = f"尺寸 {source_io.spatial_unit(source)} · 强度 {source_io.signal_unit(data)}"
         label = f"{getattr(data, 'kind', 'CZI')} · {len(channels)} 个定量通道 · {units}。"
         if getattr(data, "kind", None) == "图片序列":
-            label += f"\n{len(data.files)} 帧，{data.files[0].name} → {data.files[-1].name}"
+            order = (
+                data.detail(source)
+                if hasattr(data, "detail")
+                else f"{data.files[0].name} → {data.files[-1].name}"
+            )
+            label += f"\n{len(data.files)} 帧 · {order}"
         self.file_hint.configure(text=label)
         self.size_unit.set(source_io.spatial_unit(source))
         if hasattr(self, "simple"):
@@ -1326,6 +1363,7 @@ class App:
         self.task = task
         for b in (
             self.browse_btn,
+            self.order_btn,
             self.sequence_btn,
             self.folder_input_btn,
             self.remove_btn,

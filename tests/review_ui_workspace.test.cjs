@@ -86,6 +86,33 @@ function mount(t,{online=true,query="",page="index.html",data=fixture(),variants
   return {w,d,$,event,click,requests,downloads};
 }
 
+test("tail inspection compares saved frames, keeps measurements and exports evidence",async t=>{
+  const data=fixture(),f=data.fields[0];
+  f.frames[2].objects.shift();
+  f.tailAudit={version:1,tracks:{"01_00_G01":{last:2,frame:3,checked:[3],similar:1,status:"other_id",candidateId:"01_00_G03"}}};
+  const {$,click,event,downloads}=mount(t,{data});
+  assert.equal($("inspect-tail").hidden,false);
+  event("open-filter","change","selected");
+  click("inspect-tail");
+  assert.equal($("lookup").value,"01_00_G01");
+  assert.equal($("compare").getAttribute("aria-pressed"),"true");
+  assert.equal($("reference-frame").value,"1");
+  assert.equal($("frame-number").value,"3");
+  assert.match($("tail-text").textContent,/换号.*G03/);
+  assert.equal($("tail-note").hidden,false);
+  click("back");
+  click("tail-jump");
+  assert.equal($("frame-number").value,"3");
+  click("tail-download");
+  assert.match(await downloads[0].file.text(),/01_00_G01.*换号.*01_00_G03/);
+  assert.equal(f.frames[2].objects.length,2);
+});
+
+test("tail controls stay hidden without a saved audit",t=>{
+  const {$}=mount(t);
+  for(const id of ["inspect-tail","tail-note","tail-download"])assert.equal($(id).hidden,true);
+});
+
 test("brightfield-only fields label intensities as gray levels, never change multi-channel quantification",t=>{
   const data=fixture(),bf=data.fields[0];
   bf.brightfield=0;
@@ -510,6 +537,136 @@ test("undo refreshes saved status and a size filter never turns the remove list 
   assert.match($("selection-object").textContent,/未入选/);
   click("next");assert.equal($("tracks").dataset.tab,"kept");
   click("candidates");assert.equal($("tracks").dataset.tab,"candidates");
+});
+
+test("adding a searched or unselected row follows that ID to the kept list and can be undone",async t=>{
+  const data=fixture();
+  data.smartAnalysis.clearOnly=true;
+  for(const f of data.fields[0].frames){
+    const weak=f.objects[1];
+    weak[0]="01_00_G134";
+    f.objects.push([...weak]);
+    f.objects.at(-1)[0]="01_00_G135";
+  }
+  const {$,click,event,d,requests}=mount(t,{data});
+  const add=()=>d.querySelector('#tracks [data-id="01_00_G135"] .include').click();
+  const selected=()=>{
+    assert.equal($("selected").textContent,"01_00_G135");
+    assert.equal($("tracks").dataset.tab,"kept");
+    assert.equal(d.querySelector("#tracks .active").dataset.id,"01_00_G135");
+    assert.equal($("frame-in").textContent,"2");
+    assert.match($("trackInfo").textContent,/手动加入 · 3 \/ 3 帧/);
+    assert.equal($("include-track").hidden,true);
+  };
+  click("candidates");add();selected();
+  click("undo");
+  assert.equal($("frame-in").textContent,"1");
+  assert.equal($("tracks").dataset.tab,"candidates");
+  event("lookup","input","G135");event("search","submit");add();selected();
+  click("undo");
+  for(const mode of ["visible","all"]){
+    event("open-filter","change",mode);event("lookup","input","G135");event("search","submit");
+    assert.equal($("tracks").hidden,true);
+    assert.equal($("include-track").hidden,false);
+    assert.equal($("include-track").disabled,false);
+    click("include-track");selected();
+    if(mode==="visible")click("undo");
+  }
+  click("flow-confirm");await sleep(30);
+  const payload=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(payload.action,"confirm");
+  assert.deepEqual(payload.includedIds,{"01_00":["01_00_G135"]});
+  await sleep(680);
+});
+
+test("extending a partial selection includes remaining measurements once and preserves a masked frame",t=>{
+  const data=fixture();
+  data.smartAnalysis.ranges.px=[32,0];
+  const {$,click,event}=mount(t,{data});
+  event("lookup","input","G01");event("search","submit");
+  assert.equal($("frame-in").textContent,"0");
+  assert.equal($("include-track").textContent,"补入其余 1 帧");
+  click("next");click("mask-frame");
+  assert.equal($("frame-in").textContent,"0");
+  click("include-track");
+  assert.match($("trackInfo").textContent,/手动加入 · 2 \/ 3 帧 · 本帧已排除/);
+  assert.equal($("frame-in").textContent,"0");
+  click("next");assert.equal($("frame-in").textContent,"1");
+  click("back");click("back");assert.equal($("frame-in").textContent,"1");
+  click("undo");assert.equal($("frame-in").textContent,"0");
+  click("next");assert.equal($("mask-frame").textContent,"恢复本帧");
+});
+
+test("manual add explains identity, time window and pending analysis restrictions at the point of use",t=>{
+  const data=fixture({scope:"anchor"});
+  data.smartAnalysis.clearOnly=true;
+  data.fields[0].openIdentity=[{id:"01_00_G02",provisional:true}];
+  const {$,click,event}=mount(t,{data});
+  click("candidates");
+  for(const [id,reason] of [["G02",/身份待定/],["G03",/对照第 1 帧没有/]]){
+    event("lookup","input",id);event("search","submit");
+    assert.equal($("include-track").hidden,false);
+    assert.equal($("include-track").disabled,true);
+    assert.match($("trackInfo").textContent,reason);
+  }
+  click("flow-tune");event("area_boundary","change","rim");
+  click("candidates");
+  assert.equal($("include-track").disabled,true);
+  assert.match($("trackInfo").textContent,/先应用或撤销/);
+});
+
+test("an added ID with no observation here keeps the current frame and only counts real observations",t=>{
+  const data=fixture();
+  data.smartAnalysis.ranges.px=[25,0];
+  const {$,click,event}=mount(t,{data});
+  event("open-filter","change","all");
+  event("lookup","input","G03");event("search","submit");
+  click("include-track");
+  assert.equal($("frame-in").textContent,"1");
+  assert.match($("trackInfo").textContent,/手动加入 · 2 \/ 3 帧 · 本帧缺测/);
+  assert.equal($("inspect-missing").hidden,false);
+  assert.match($("inspect-missing").textContent,/第 2 帧的 G03/);
+  click("next");
+  assert.equal($("frame-in").textContent,"2");
+});
+
+test("a fully masked candidate requires restoring an observation before manual inclusion",t=>{
+  const data=fixture();
+  data.smartAnalysis.clearOnly=true;
+  data.simpleAnalysis.excludedObservations={"01_00":data.fields[0].frames.map(f=>f.sourceFrame+":01_00_G02")};
+  const {$,click}=mount(t,{data});
+  click("candidates");
+  assert.match($("trackInfo").textContent,/实测帧已全部排除/);
+  assert.equal($("include-track").disabled,true);
+  assert.equal($("mask-frame").textContent,"恢复本帧");
+  click("mask-frame");
+  assert.equal($("include-track").disabled,false);
+  click("include-track");
+  assert.equal($("frame-in").textContent,"2");
+  assert.match($("trackInfo").textContent,/手动加入 · 1 \/ 3/);
+  click("next");assert.equal($("frame-in").textContent,"2");
+  assert.match($("trackInfo").textContent,/本帧已排除/);
+});
+
+test("single shape never silently exports a different ID outside the analysis window",async t=>{
+  const data=fixture();
+  for(const fr of data.fields[0].frames.slice(1))fr.objects.splice(1,1);
+  for(const fr of data.fields[0].frames)for(const o of fr.objects)o[27]=[90,32,31,1.03,.97,.99];
+  const {d,$,click,event,downloads}=mount(t,{data});
+  click("next");click("flow-start-here");click("back");
+  event("lookup","input","G02");event("search","submit");
+  assert.equal($("selected").textContent,"01_00_G02");
+  click("shape-single");
+  assert.equal($("m-id").value,"01_00_G02");
+  assert.match(d.querySelector(".morph-dialog").textContent,/G02 在当前统计时段没有实测记录/);
+  assert.equal($("m-export").disabled,true);
+  click("m-export");assert.equal(downloads.length,0);
+  event("m-metric","change","4");assert.equal($("m-id").value,"01_00_G02");
+  event("m-id","change","01_00_G01");
+  assert.equal($("m-export").disabled,false);
+  click("m-export");
+  const csv=await downloads.at(-1).file.text();
+  assert.match(csv,/01_00_G01/);assert.doesNotMatch(csv,/01_00_G02/);
 });
 
 test("simple table shares live filters, masks and numeric precision without modifying full exports",async t=>{

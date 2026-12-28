@@ -33,6 +33,15 @@ test("paired values align on the ID, exclude uncertain observations and retain a
   set("#m-id","C");
   assert.equal(el('tr[data-frame="0"]').cells[4].textContent,"—");
 });
+test("formal report labels follow the signal type when the field changes",t=>{
+  const gray=field("A",[[["A",10]]]);gray.brightfieldOnly=true;
+  const {el,set}=view(t,[gray,field("B",[[["B",12]]])]);
+  set("#m-metric","12");
+  assert.match(el("#m-metric").selectedOptions[0].textContent,/平均灰度/);
+  set("#m-field","1");
+  assert.match(el("#m-metric").selectedOptions[0].textContent,/平均荧光/);
+});
+
 test("group analysis averages fields within repeat first, skips incompatible units",t=>{
   const {el,set}=view(t,[field("A",[[["A",10],["B",20],["C",30]]]),field("B",[[["D",40]]]),field("C",[[["E",90]]]),field("D",[[["F",300]]],"px")]);
   set("#m-metric","4");el('[data-tab="4"]').click();

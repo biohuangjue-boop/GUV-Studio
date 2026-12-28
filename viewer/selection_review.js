@@ -19,7 +19,7 @@
     let lastScope=null;
     const panel=el("details");
     el("kept").dataset.tip="本视野全段至少有一帧入选的编号。深色圆点表示本帧入选。";
-    el("candidates").dataset.tip="本视野全段未入选的编号。加入会纳入该编号的全部实测帧。";
+    el("candidates").dataset.tip="本视野全段未入选的编号。手动加入统计范围内的实测帧，保留已排除的单帧。";
     el("removed").dataset.tip="手动移除的自动入选编号。恢复后，原入选记录会重新计入。";
     panel.hidden=el("undo").hidden=el("download").hidden=el("download-single").hidden=false;
     el("viewer").classList.add("unified");
@@ -65,9 +65,13 @@
         change.textContent = track.removed ? "恢复" : track.candidate ? "加入" : "移除";
         change.setAttribute("aria-label", change.textContent + " " + shortName(track.id));
         const blocked = track.candidate ? track.addBlock : !track.removable ? "身份待定，无法按编号整段移除" : "";
+        if(track.candidate&&(blocked||locked)){
+          info.textContent=locked?(saving?"保存中":"先处理参数修改"):blocked;
+          info.title=info.textContent;
+        }
         change.disabled = !!blocked || locked;
-        change.title = locked ? "请先应用或撤销参数修改" : blocked || (track.candidate ? "加入该编号的全部实测帧，可超过自动入选上限" :
-          track.added ? "移除后，该编号将回到未入选" : change.textContent + "当前视野中 " + track.id + " 的入选帧");
+        change.title = locked ? lockReason() : blocked || (track.candidate ? includeHint(track) :
+          track.added && !track.automatic ? "移除后，该编号将回到未入选" : change.textContent + "当前视野中 " + track.id + " 的入选帧");
         line.append(pick, change);
         rowCache.set(track,{line,locked});
         items.append(line);
@@ -83,8 +87,6 @@
       }
       list.replaceChildren(items);
       list.scrollTop=scroll;
-      el("roster-scope").textContent=(currentOnly()?"第 "+view.frames[frameIndex].n+" 帧":"全段")+
-        (query?" · 匹配 "+listButtons.size+" 个编号":" · "+listButtons.size+" 个编号");
       highlightTrack(false);
     }
 
@@ -102,6 +104,9 @@
         old.firstChild.removeAttribute("aria-current");
       }
       const active = listButtons.get(selected?.id);
+      el("roster-scope").textContent=(currentOnly()?"第 "+view.frames[frameIndex].n+" 帧":"全段")+
+        (query?" · 匹配 ":" · ")+listButtons.size+" 个编号"+
+        (active&&selected.added?" · "+shortName(selected.id)+" 已加入 "+selected.count+" 帧":"");
       if (!active) return;
       active.classList.add("active");
       active.firstChild.setAttribute("aria-current","true");
@@ -477,13 +482,35 @@
       const current=selected&&matches(selected)?selected:null;
       choose(current||candidates.find(t=>t.rows.has(frameIndex))||candidates[0],true);
     }
+    function lockReason(){
+      return saving?"正在保存，请稍候。":"请先应用或撤销参数修改，再调整名单。";
+    }
+    function includeHint(track){
+      return "加入 "+shortName(track.id)+" 在统计范围内的其余 "+track.extra+
+        " 个实测帧。可超过自动筛选条件和数量上限，保留手动排除的帧，缺测不补值。";
+    }
+    function addToRoster(track){
+      if(locked||!track||track.addBlock&&!track.removed)return;
+      stop();
+      const changed=track.removed?model.restore(field,track.id):model.include(field,track.id);
+      if(!changed)return;
+      // Follow this ID into the kept list, including when a different row was
+      // selected. Changing the inspected frame would hide missing observations.
+      state.id=track.id;
+      explicitPick=true;
+      query="";
+      el("lookup").value=track.id;
+      el("search-status").textContent="";
+      const updated=model.view(field).byId.get(track.id);
+      if(!inList()||currentOnly()&&!updated.rows.has(frameIndex))scope.value="roster";
+      refresh();
+    }
     function change(track){
       if(locked||!track)return;
+      if(track.candidate||track.removed)return addToRoster(track);
       stop();
       const ids=[...listButtons.keys()],i=ids.indexOf(track.id);
-      if(track.candidate)model.include(field,track.id);
-      else if(track.removed)model.restore(field,track.id);
-      else model.remove(field,track.id);
+      model.remove(field,track.id);
       if(track===selected)state.id=ids[i+1]||ids[i-1]||track.id;
       if(ids.length===1)query=el("lookup").value="";
       refresh();
@@ -500,6 +527,7 @@
       query=el("lookup").value.trim().toUpperCase();
       if(inList())renderList();
     });
+    el("include-track").onclick=()=>addToRoster(selected);
     el("mask-frame").onclick=()=>{
       if(!selected||locked)return;
       model.toggleFrame(field,frameIndex,selected.id);
@@ -511,10 +539,11 @@
       if(!undo)return;
       if(undo.fieldKey!==field.key)setField(undo.fieldKey);
       scope.value="roster";
-      query="";
+      query=el("lookup").value="";
+      explicitPick=true;
       // Undo changes the membership as well as the focused ID. Refresh the
       // confirmation banner, charts and exports in one pass.
-      choose(model.view(state.field).byId.get(undo.id),true,true);
+      choose(model.view(state.field).byId.get(undo.id),false,true);
     };
     el("channel").onchange=()=>{
       el("trace-channel").value=el("channel").value;
@@ -547,6 +576,34 @@
     new ResizeObserver(()=>{
       if(view&&panel.clientWidth){renderMeasurements();drawCounts();}
     }).observe(panel);
+    function renderActions(){
+      const add=el("include-track"),mask=el("mask-frame"),info=el("trackInfo");
+      const masked=selected&&model.excludedFrame(field,frameIndex,selected.id);
+      const present=selected?.all.has(frameIndex);
+      const partial=selected?.extra>0&&!selected.candidate;
+      const blocked=locked?lockReason():selected?.addBlock||"";
+      add.hidden=!(selected?.candidate||selected?.removed||partial);
+      add.disabled=add.hidden||locked||!!(selected.candidate&&blocked);
+      if(!add.hidden){
+        add.textContent=selected.removed?"恢复入选":partial?"补入其余 "+selected.extra+" 帧":"加入整条轨迹";
+        add.title=blocked||(selected.removed?"恢复原来自动入选的帧。":includeHint(selected));
+      }
+      mask.hidden=!selected||!masked&&(selected.candidate||selected.removed);
+      mask.disabled=locked||!present||!masked&&(mask.hidden||!selected.rows.has(frameIndex));
+      mask.textContent=masked?"恢复本帧":"排除本帧";
+      let status="";
+      if(selected){
+        const total=view.frames.filter(fr=>fr.count!==null).length;
+        status=selected.removed?"已移除 · 原入选帧":selected.candidate?"未入选 · "+(blocked||"当前显示候选轨迹"):
+          (selected.added?"手动加入":"入选")+" · "+selected.count+" / "+total+" 帧";
+        if(view.frames[frameIndex].count===null)status+=" · 统计前";
+        else if(!present)status+=" · 本帧缺测";
+        else if(masked)status+=" · 本帧已排除";
+        else if(partial&&!selected.rows.has(frameIndex))status+=" · 本帧未入选";
+      }
+      if(info.textContent!==status)info.textContent=status;
+      info.dataset.tip=selected?.candidate?(blocked||selected.explanation):"图中的点是单球实测值。悬停读数，点击跳到对应原始帧，缺测处断开。";
+    }
     function update(pick,pending){
       const previous=selected,oldView=view,oldFrame=frameIndex,wasLocked=locked,tab=activeTab;
       const changedField=field!==state.field;
@@ -630,13 +687,7 @@
       el("shape-single").hidden=!selected;
       const shape=selected?.all.get(frameIndex)?.raw[27];
       el("shape-single").textContent=shape?"圆度 "+format(shape[4],3)+" · 长宽比 "+format(shape[3],2)+"　单球形状 ↗":"单球形状 ↗ · 本帧无有效轮廓";
-      const masked=selected&&model.excludedFrame(field,frameIndex,selected.id);
-      el("mask-frame").hidden=!selected;
-      el("mask-frame").disabled=locked||!selected?.all.has(frameIndex)||!masked&&(selected.candidate||selected.removed||!selected.rows.has(frameIndex));
-      el("mask-frame").textContent=masked?"恢复本帧":"排除本帧";
-      el("trackInfo").textContent=!selected?"":selected.removed?"已移除 · 原入选帧":
-        selected.candidate?"未入选 · 当前显示候选轨迹":(selected.added?"手动加入":"入选")+" · "+selected.count+" / "+view.frames.filter(fr=>fr.count!==null).length+" 帧";
-      el("trackInfo").dataset.tip=selected?.candidate?(selected.addBlock||selected.explanation):"图中的点是单球实测值。悬停读数，点击跳到对应原始帧，缺测处断开。";
+      renderActions();
       el("count").textContent=pick.pending?"—":(view.frames[frameIndex].count??"未入组");
       if(previous!==selected||view!==oldView||changedChannel)renderMeasurements();
       else markMeasurements(frameIndex);
@@ -651,6 +702,7 @@
       el("shape-group").disabled=locked;
       el("shape-single").disabled=locked||!selected;
       if(custom)custom.disabled=locked;
+      if(view)renderActions();
       if(view&&inList())renderList();
     }};
   };

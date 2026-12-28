@@ -41,7 +41,7 @@ window.GUVStability=(()=>{
   }
   function ringChange(field,settings){
     if(field.candidateMode==="free_outline"||!field.localRecovery)return false;
-    return (field.localRecovery.ringGap?.maxGap??0)!==(settings.enabled?Math.min(2,settings.max_gap):0);
+    return (field.localRecovery.ringGap?.maxGap??0)!==(settings.enabled?Math.min(12,settings.max_gap):0);
   }
   function bracketHint(field,mode,relink){
     const request=strengthNumber(relink)>=10;
@@ -77,7 +77,7 @@ window.GUVStability=(()=>{
       slider.value=shown??5;
       slider.title=(shown===null?"当前为自定义参数。移动滑杆改用 0–12 级。":"力度越高，允许接回的差异越大。")+
         " "+GUVRelink.summary(relink)+
-        (relink.enabled?"。启用局部补找时，非自由轮廓可核对最多 "+Math.min(2,relink.max_gap)+" 帧的原图环边。":"")+
+        (relink.enabled?"。启用局部补找时，非自由轮廓可核对最多 "+Math.min(12,relink.max_gap)+" 帧的原图环边。":"")+
         (shown>=10?"。前后同号而中间漏一帧时，从两侧回到原图补测。":"");
       render(shown);
     };

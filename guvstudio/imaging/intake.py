@@ -73,8 +73,17 @@ class SourceInfo:
 
     def detail(self, source):
         if len(self.files) > 1:
-            order = f"{self.files[0].name} → {self.files[-1].name}"
-            return f"{order} · {self.sequence_note}" if self.sequence_note else order
+            files = source.files or self.files
+            original = self.source.files or self.files
+            if files == original:
+                label = "自然升序"
+            elif tuple(reversed(original)) == files:
+                label = "自然降序"
+            else:
+                label = "自定义顺序"
+            order = f"{label} · {Path(files[0]).name} → {Path(files[-1]).name}"
+            note = "未识别帧号" if self.needs_order_confirmation else self.sequence_note
+            return f"{order} · {note}" if note else order
         if self.sequence_note:
             return self.sequence_note
         return f"{self.kind} · {len(self.scenes)} 个视野 · {len(self.channels)} 个通道"
@@ -82,9 +91,10 @@ class SourceInfo:
     def tooltip(self, source):
         order = ""
         if len(self.files) > 1:
-            lines = [f"{n} · {p.name}" for n, p in enumerate(self.files[:8], 1)]
-            if len(self.files) > 8:
-                lines.append(f"… {len(self.files)} · {self.files[-1].name}")
+            files = source.files or self.files
+            lines = [f"{n} · {Path(p).name}" for n, p in enumerate(files[:8], 1)]
+            if len(files) > 8:
+                lines.append(f"… {len(files)} · {Path(files[-1]).name}")
             order = "\n" + "\n".join(lines)
         return f"{self.path}{order}\nZ 层 {source.z} · 强度单位 {self.signal_unit}"
 

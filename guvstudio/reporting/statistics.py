@@ -213,31 +213,12 @@ def inclusions_in_window(mapping, fields, cohort, excluded):
 
 
 def validate_rescreen_inclusions(study, mapping, check):
-    """Existing overrides keep all observations even if a new filter admits some."""
+    """An explicit inclusion can extend a partially selected track without reranking."""
+    check()
     fields = study["fields"]
     options = study["simpleAnalysis"]
     cohort = normalize_cohort(options.get("cohort"), fields)
-    requested = normalize_inclusions(mapping, fields, cohort, {})
-    previous = options.get("includedIds", {})
-    top_n = validate_limit(options.get("topN"))
-    for field in fields:
-        key = field["key"]
-        new = set(requested.get(key, ())) - set(previous.get(key, ()))
-        if new:
-            _write_field(
-                analysis_window(field, cohort),
-                study["smartAnalysis"]["clearOnly"],
-                None,
-                None,
-                check,
-                membership_frame(cohort, key),
-                top_n,
-                saved_clarity(study),
-                saved_stability(study),
-                included=new,
-                quality=options.get("quality"),
-            )
-    return requested
+    return normalize_inclusions(mapping, fields, cohort, {})
 
 
 def validate_rescreen_exclusions(study, mapping, check):
@@ -281,7 +262,6 @@ def _write_field(
     excluded=frozenset(),
     prior_excluded=(),
     included=frozenset(),
-    prior_included=(),
     quality=None,
 ):
     # With no output writers, reuse the exact membership rules for a draft's
@@ -369,7 +349,6 @@ def _write_field(
     if fixed is not None:
         fixed = [id_ for id_ in fixed if id_ in retained] + sorted(included - members)
     unseen = excluded.difference(prior_excluded)
-    new_included = included.difference(prior_included)
     unit = field["spatialUnit"]
     common = [field["key"], field.get("source", ""), field["label"]]
     channels = field["channels"]
@@ -413,7 +392,7 @@ def _write_field(
         counts = Counter()
         sizes[t] = {"selected": [], "stable": []}
         for i, o in enumerate(observations):
-            if validating and o.id not in unseen and o.id not in new_included:
+            if validating and o.id not in unseen:
                 continue
             in_size = _in_range(o, spec)
             counts["sizeEligible"] += int(in_size)
@@ -461,8 +440,6 @@ def _write_field(
                     else "入选"
                 )
                 writers["reasons"].setdefault(key, {}).setdefault(t, []).append(why)
-            if automatic and o.id in new_included:
-                raise ValueError(f"{o.id} 已有自动入选观测，无需手动加入。")
             if (
                 not manual
                 and deferred
@@ -476,11 +453,13 @@ def _write_field(
                 counts["inScope"] += 1
             if not manual and clear_only and not o.clear and not supported:
                 counts["shapeExcluded"] += 1
+            # A track can pass automatic screening in only some frames. Combine
+            # both decisions once per observation, then honor frame exclusions.
             if not (automatic or manual):
                 continue
             if o.id in excluded:
                 unseen.discard(o.id)
-                if validating and not unseen and not new_included:
+                if validating and not unseen:
                     return
                 counts["manuallyExcluded"] += 1
                 continue
@@ -916,7 +895,6 @@ def write_results(
     progress=lambda n, total, msg: None,
     cancel=lambda: None,
     prior_exclusions=None,
-    prior_inclusions=None,
     sheet_roster=None,
 ):
     """Write the current smart run's automatic report to a new, atomic directory."""
@@ -949,8 +927,6 @@ def write_results(
     cohort = normalize_cohort(options.get("cohort"), fields)
     included = normalize_inclusions(options.get("includedIds", {}), fields, cohort, excluded)
     fields = [analysis_window(field, cohort) for field in fields]
-    if prior_inclusions is None:
-        prior_inclusions = {}
     final = Path(output_dir).resolve()
     if final.exists():
         raise FileExistsError("统计目录已存在，请选择新目录")
@@ -1026,7 +1002,6 @@ def write_results(
                     set(excluded.get(key, ())),
                     prior_exclusions.get(key, ()),
                     set(included.get(key, ())),
-                    prior_inclusions.get(key, ()),
                     quality=options.get("quality"),
                 )
                 reports.append(r)
@@ -1132,7 +1107,11 @@ def write_results(
                         if events
                         else {}
                     ),
-                    manualSelection="手动加入保留该编号所有已有观测，可超过自动名额，不补缺测。手动移除按整个编号排除，不递补。两项均不改变自动排名。",
+                    manualSelection=(
+                        "手动加入保留统计窗口内该编号的已有观测，单帧排除仍生效。"
+                        "已入选的观测不重复计数，缺测不补。手动加入可超过自动名额，"
+                        "手动移除按整个编号排除，不递补。两项均不改变自动排名。"
+                    ),
                     clearOnly=clear_only,
                     clearStrictness=clear_strictness,
                     stability=stability,

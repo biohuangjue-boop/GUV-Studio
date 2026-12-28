@@ -1,4 +1,4 @@
-"""Recover short stationary gaps from independently visible native rims.
+"""Recover bracketed gaps from independently visible native rims.
 
 This pass runs after association. It cannot assign an existing detection to
 another identity or use a recovered frame as the endpoint of another gap.
@@ -12,15 +12,31 @@ import numpy as np
 
 from guvstudio.core.geometry import SIDE
 from guvstudio.segmentation.edge_circle import DIRECTIONS
-from guvstudio.tracking.bracket_recovery import _attach, _continuity, _independent
+from guvstudio.tracking.bracket_recovery import (
+    _anchor,
+    _attach,
+    _continuity,
+    _global_times,
+    _validated_relinks,
+)
 from guvstudio.tracking.open_recovery import _exclude_background, _Index
 from guvstudio.tracking.scale_tracking import _observed_edge, _xy
 
-VERSION = 1
+VERSION = 2
+# Gap length, maximum endpoint shift (radii), maximum fractional endpoint
+# size change, and maximum residual local displacement (radii).
+_SEARCH_BOUNDS = (
+    (1, 0.40, 0.15, 0.22),
+    (2, 0.60, 0.25, 0.32),
+    (3, 0.80, 0.35, 0.36),
+    (6, 1.00, 0.40, 0.40),
+    (12, 1.20, 0.45, 0.45),
+)
+MAX_GAP = _SEARCH_BOUNDS[-1][0]
 
 
 def gap_limit(settings):
-    return min(2, settings.get("max_gap", 0)) if settings.get("enabled") else 0
+    return max(0, min(MAX_GAP, settings.get("max_gap", 0))) if settings.get("enabled") else 0
 
 
 def enabled(plan, options):
@@ -49,6 +65,8 @@ def _blocked(index, point, r, skip=None):
 
 
 def _rim(raw, seed, radius, membrane, sign=None):
+    if raw is None:
+        return None
     # Suppress independent photon noise on sparse fluorescence rings.
     sigma = max(0.85, min(2.75, 0.07 * radius)) if membrane else 0
     edge = _observed_edge(raw, seed, radius, sign, blur_sigma=sigma)
@@ -75,160 +93,249 @@ def _rim(raw, seed, radius, membrane, sign=None):
     return center, r, poly, polarity, support, patch / length
 
 
-def _measure(t, a, b, left, right, raw, index, scale, unit, times, membrane):
-    # A predicted center and size are search hints only, never measurements.
-    fraction = (t - a) / (b - a)
-    p = (_xy(left) + 0.5) * scale - 0.5
-    q = (_xy(right) + 0.5) * scale - 0.5
-    seed = p + (q - p) * fraction
-    radius = (left["r"] * (1 - fraction) + right["r"] * fraction) * scale
-    if _blocked(index(t), (seed + 0.5) / scale - 0.5, radius / scale):
+def _panel(image, xy, radius, pad=0):
+    # Bounded, scale-normalized search window. Its pixels only locate the
+    # second search seed; all measurements come from native edges in _rim.
+    half = 25 + pad
+    axis = np.arange(-half, half + 1, dtype=np.float32) * (radius / 20)
+    # A NumPy float64 radius promotes the coordinates even with float32 axes.
+    grid = (np.stack(np.meshgrid(axis, axis), axis=-1) + xy).astype(np.float32, copy=False)
+    patch = cv2.remap(image, grid, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    patch = patch.astype("float32")
+    return patch - cv2.GaussianBlur(patch, (0, 0), 2.5)
+
+
+def _refind(image, seed, radius, panels, allowance):
+    """Require the earlier and later image templates to point to the same local shift."""
+    pad = int(np.ceil(20 * allowance))
+    window = _panel(image, seed, radius, pad)
+    if not np.any(window):
         return None
-    target = _rim(raw(t), seed, radius, membrane)
-    if target is None:
-        return None
-    center, r, poly, sign, support, signature = target
-    pos = (center + 0.5) / scale - 0.5
-    if _blocked(index(t), pos, r / scale):
-        return None
-    similarities, supports = [], []
-    for ref, obj, xy in ((a, left, p), (b, right, q)):
-        endpoint = _rim(raw(ref), xy, obj["r"] * scale, membrane, sign)
-        if endpoint is None:
+    shifts = []
+    for template in panels:
+        if template is None or not np.any(template):
             return None
-        origin, size, _, _, coverage, pattern = endpoint
-        similarity = float(np.clip(np.sum(pattern * signature), 0, 1))
-        if (
-            abs(r / size - 1) > 0.11
-            or np.linalg.norm(center - origin) > max(2.0, 0.22 * size)
-            or similarity < 0.75
-        ):
+        score = cv2.matchTemplate(window, template, cv2.TM_CCOEFF_NORMED)
+        _, peak, _, xy = cv2.minMaxLoc(score)
+        if peak < 0.55:
             return None
-        similarities.append(similarity)
-        supports.append(coverage)
-    return dict(
-        x=float(pos[0]),
-        y=float(pos[1]),
-        r=float(r / scale),
-        d=float(2 * r * unit),
-        area=float(cv2.contourArea(poly) * unit**2),
-        poly=((poly + 0.5) / scale - 0.5).astype("float32"),
-        quality=100 * min(similarities),
-        source="原图局部补找",
-        recovery_evidence=dict(
-            method="bracketed_native_edges",
-            ringGapVersion=VERSION,
-            gradientPolarity=int(sign),
-            edgeSupport=support,
-            leftRimSimilarity=similarities[0],
-            rightRimSimilarity=similarities[1],
-            leftEdgeSupport=supports[0],
-            rightEdgeSupport=supports[1],
-            anchorFrame=times[a] + 1,
-            anchorCandidate=left["_review_index"] + 1,
-            anchorX=float(p[0]),
-            anchorY=float(p[1]),
-            rightAnchorFrame=times[b] + 1,
-            rightAnchorCandidate=right["_review_index"] + 1,
-            rightAnchorX=float(q[0]),
-            rightAnchorY=float(q[1]),
-        ),
-    )
+        shifts.append(np.array(xy) - pad)
+    if np.linalg.norm(shifts[0] - shifts[1]) > 2.5:
+        return None
+    shift = np.mean(shifts, axis=0) / 20
+    if np.linalg.norm(shift) > allowance + 0.03:
+        return None
+    return seed + radius * shift
+
+
+class _Search:
+    """Field-local, memory-bounded caches; no images survive the recovery pass."""
+
+    def __init__(self, frames, plan, allowance):
+        from guvstudio.core.runtime import tracking_plane
+        from guvstudio.imaging.sources import spatial_scale
+
+        self.scale = plan["size"] / SIDE
+        self.unit = spatial_scale(plan["source"])
+        self.membrane = membrane = plan["source"].membrane == plan["locator"]
+        self.times = plan["times"]
+        self.allowance = allowance
+
+        @lru_cache(maxsize=4)
+        def raw(t):
+            return tracking_plane(plan, t, plan["locator"])
+
+        @lru_cache(maxsize=4)
+        def index(t):
+            return _Index(frames[t]["objects"])
+
+        @lru_cache(maxsize=512)
+        def reference(t, x, y, radius, sign):
+            return _rim(raw(t), np.array([x, y]), radius, membrane, sign)
+
+        @lru_cache(maxsize=128)
+        def panel(t, x, y, radius):
+            image = raw(t)
+            return _panel(image, np.array([x, y]), radius) if image is not None else None
+
+        self.raw, self.index = raw, index
+        self.reference, self.panel = reference, panel
+
+    def measure(self, t, a, b, left, right, polarity):
+        scale, unit = self.scale, self.unit
+        # A predicted center and size are search hints only, never measurements.
+        fraction = (t - a) / (b - a)
+        p = (_xy(left) + 0.5) * scale - 0.5
+        q = (_xy(right) + 0.5) * scale - 0.5
+        seed = p + (q - p) * fraction
+        radius = (left["r"] * (1 - fraction) + right["r"] * fraction) * scale
+        if _blocked(self.index(t), (seed + 0.5) / scale - 0.5, radius / scale):
+            return None
+        image = self.raw(t)
+        if image is None:
+            return None
+        refs = ((a, *p, left["r"] * scale), (b, *q, right["r"] * scale))
+        target = _rim(image, seed, radius, self.membrane, polarity)
+        shifted = target is None
+        if shifted:
+            # One cheap second look for lateral jitter. No radius/position grid
+            # or recursive use of recovered frames, even for long gaps.
+            retry = _refind(image, seed, radius, (self.panel(*ref) for ref in refs), self.allowance)
+            if retry is None:
+                return None
+            target = _rim(image, retry, radius, self.membrane, polarity)
+            if target is None:
+                return None
+        center, r, poly, sign, support, signature = target
+        pos = (center + 0.5) / scale - 0.5
+        if _blocked(self.index(t), pos, r / scale):
+            return None
+        similarities, supports = [], []
+        expected = np.zeros(2)
+        expected_size = 0
+        for args, weight in zip(refs, (1 - fraction, fraction), strict=True):
+            endpoint = self.reference(*args, sign)
+            if endpoint is None:
+                return None
+            origin, size, _, _, coverage, pattern = endpoint
+            similarity = float(np.clip(np.sum(pattern * signature), 0, 1))
+            if not np.isfinite(similarity) or similarity < 0.75:
+                return None
+            similarities.append(similarity)
+            supports.append(coverage)
+            expected += weight * origin
+            expected_size += weight * size
+        residual = np.linalg.norm(center - expected)
+        if abs(r / expected_size - 1) > 0.11 or residual > max(2.0, self.allowance * expected_size):
+            return None
+        return dict(
+            x=float(pos[0]),
+            y=float(pos[1]),
+            r=float(r / scale),
+            d=float(2 * r * unit),
+            area=float(cv2.contourArea(poly) * unit**2),
+            poly=((poly + 0.5) / scale - 0.5).astype("float32"),
+            quality=100 * min(similarities),
+            source="原图局部补找",
+            recovery_evidence=dict(
+                method="bracketed_native_edges",
+                ringGapVersion=VERSION,
+                templateRefined=shifted,
+                centerResidualPx=float(residual),
+                radiusResidual=float(abs(r / expected_size - 1)),
+                gradientPolarity=int(sign),
+                edgeSupport=support,
+                leftRimSimilarity=similarities[0],
+                rightRimSimilarity=similarities[1],
+                leftEdgeSupport=supports[0],
+                rightEdgeSupport=supports[1],
+                anchorFrame=self.times[a] + 1,
+                anchorCandidate=left["_review_index"] + 1,
+                anchorX=float(p[0]),
+                anchorY=float(p[1]),
+                rightAnchorFrame=self.times[b] + 1,
+                rightAnchorCandidate=right["_review_index"] + 1,
+                rightAnchorX=float(q[0]),
+                rightAnchorY=float(q[1]),
+            ),
+        )
 
 
 def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
-    """Add one or two complete exposures only if the entire gap passes."""
-    from guvstudio.core.runtime import tracking_plane
-    from guvstudio.imaging.sources import spatial_scale
-
+    """Search each missing exposure independently between two verified detections."""
     limit = gap_limit(plan["relinkSettings"])
     times = plan["times"]
-    audit = dict(version=VERSION, maxGap=limit, considered=0, measured=0, competing=0, added=0)
+    audit = dict(
+        version=VERSION,
+        maxGap=limit,
+        considered=0,
+        measured=0,
+        competing=0,
+        added=0,
+        partialGaps=0,
+        completeGaps=0,
+        relinkAnchors=0,
+        templateRefined=0,
+    )
     plan["localRecovery"]["ringGap"] = audit
     if not limit or len(times) < 3:
         return 0
-    scale = plan["size"] / SIDE
-    unit = spatial_scale(plan["source"])
-    membrane = plan["source"].membrane == plan["locator"]
+    # The cache key is the gap limit. Keep identical behavior within each
+    # level group and cap the search to a fraction of the observed radius.
+    _, shift, change, allowance = next(row for row in _SEARCH_BOUNDS if limit <= row[0])
+    search = _Search(frames, plan, allowance)
+    scale = search.scale
 
-    @lru_cache(maxsize=4)
-    def raw(t):
-        return tracking_plane(plan, t, plan["locator"])
-
-    @lru_cache(maxsize=4)
-    def index(t):
-        return _Index(frames[t]["objects"])
-
+    relinks = _validated_relinks(plan)
     requests = defaultdict(list)
     for tr in tracks:
         cancel()
         if tr.tentative:
             continue
-        observed = sorted(tr.hits)
+        observed = _global_times(tr)
         for a, b in zip(observed, observed[1:]):
             if not 1 <= b - a - 1 <= limit:
                 continue
-            if any(times[t] != times[a] + t - a or frames[t].get("reg") is None for t in range(a, b + 1)):
+            if all(t in tr.hits for t in range(a + 1, b)):
+                continue
+            if any(times[t] != times[a] + t - a for t in range(a + 1, b + 1)):
                 continue
             left, right = tr.hits[a], tr.hits[b]
-            if not (_independent(left) and _independent(right)):
-                continue
-            r = min(left["r"], right["r"])
-            if r * scale < 7 or r < 0.83 * max(left["r"], right["r"]):
-                continue
-            if np.linalg.norm(_xy(left) - _xy(right)) > 0.32 * r:
-                continue
-            requests[a].append((tr, b, left, right))
-
-    proposals = []
-    competing = defaultdict(list)
-    for a in sorted(requests):
-        cancel()
-        if progress:
-            progress(times[a + 1] + 1)
-        for tr, b, left, right in requests[a]:
-            cancel()
-            if any(
-                _blocked(index(t), _xy(o), o["r"], o["_review_index"]) for t, o in ((a, left), (b, right))
+            if not all(
+                _anchor(o, tr, relinks) and frames[t].get("reg") is not None
+                for t, o in ((a, left), (b, right))
             ):
                 continue
-            audit["considered"] += b - a - 1
-            group = {}
-            for t in range(a + 1, b):
-                obj = _measure(t, a, b, left, right, raw, index, scale, unit, times, membrane)
-                if obj is None:
-                    break
-                if (
-                    group
-                    and group[t - 1]["recovery_evidence"]["gradientPolarity"]
-                    != obj["recovery_evidence"]["gradientPolarity"]
-                ):
-                    break
-                group[t] = obj
-            else:
-                for t, obj in group.items():
-                    competing[t].append((len(proposals), obj))
-                audit["measured"] += len(group)
-                proposals.append((tr, b, group))
+            r = min(left["r"], right["r"])
+            if r * scale < 7 or r < (1 - change) * max(left["r"], right["r"]):
+                continue
+            if np.linalg.norm(_xy(left) - _xy(right)) > shift * r:
+                continue
+            requests[a, b].append((tr, left, right))
 
-    # Veto both complete gaps when they claim the same site, regardless of
-    # processing order. Never assemble a two-frame gap from partial evidence.
-    blocked = set()
-    for row in competing.values():
+    # Process one plane per gap group; cache tiny endpoint signatures instead
+    # of retaining a whole long sequence of original images in memory.
+    competing = defaultdict(list)
+    for a, b in sorted(requests):
         cancel()
-        if len(row) < 2:
-            continue
-        neighbors = _Index([obj for _, obj in row])
-        for j, (i, obj) in enumerate(row):
-            if neighbors.occupied(_xy(obj), obj["r"], skip=j):
-                blocked.add(i)
+        group = [
+            (tr, left, right)
+            for tr, left, right in requests[a, b]
+            if not any(
+                _blocked(search.index(t), _xy(o), o["r"], o["_review_index"])
+                for t, o in ((a, left), (b, right))
+            )
+        ]
+        signs = {}
+        for t in range(a + 1, b):
+            cancel()
+            if not group or frames[t].get("reg") is None:
+                continue
+            if progress:
+                progress(times[t] + 1)
+            for tr, left, right in group:
+                cancel()
+                if t in tr.hits:
+                    continue
+                audit["considered"] += 1
+                obj = search.measure(t, a, b, left, right, signs.get(tr.number))
+                if obj is not None:
+                    signs[tr.number] = obj["recovery_evidence"]["gradientPolarity"]
+                    competing[t].append((tr, a, b, obj))
+                    audit["measured"] += 1
+
+    # Veto both claims to the same site in this exposure. A blank or
+    # contested exposure must not erase valid measurements in other frames.
     changed = {}
-    for i, (tr, b, group) in enumerate(proposals):
+    starts = {}
+    for t in sorted(competing):
         cancel()
-        if i in blocked:
-            audit["competing"] += len(group)
-            continue
-        for t, obj in group.items():
+        row = competing[t]
+        neighbors = _Index([obj for _, _, _, obj in row]) if len(row) > 1 else None
+        for i, (tr, a, b, obj) in enumerate(row):
+            if neighbors is not None and neighbors.occupied(_xy(obj), obj["r"], skip=i):
+                audit["competing"] += 1
+                continue
             pool = frames[t]["objects"]
             j = len(pool)
             obj["_review_index"] = j
@@ -236,8 +343,15 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
             _exclude_background(frames[t].get("exterior"), obj, scale)
             _attach(t, j, obj, tr, plan, channel)
             audit["added"] += 1
-        changed[tr.number, b] = tr
+            audit["templateRefined"] += int(obj["recovery_evidence"]["templateRefined"])
+            if any("original_open_number" in tr.hits[end] for end in (a, b)):
+                audit["relinkAnchors"] += 1
+            changed[tr.number, b] = tr
+            starts[tr.number, b] = a
     if changed:
+        for key, tr in changed.items():
+            complete = all(t in tr.hits for t in range(starts[key] + 1, key[1]))
+            audit["completeGaps" if complete else "partialGaps"] += 1
         _continuity(plan, changed, channel)
     plan["localRecovery"]["added"] += audit["added"]
     return audit["added"]

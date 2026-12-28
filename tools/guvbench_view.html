@@ -1,0 +1,122 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GUV Studio · 追踪验证</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#18323c;font:14px/1.58 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1270px;margin:auto;padding:20px 28px 32px}header,.bar,.intro,footer,.spec,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.intro,.spec{justify-content:space-between}
+h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:.015em}h2{font-size:18px}p,small,.muted{color:#526a75}small{font-size:13px}
+strong{color:#036856}button,select{font:inherit;color:inherit;cursor:pointer;border:1px solid #c3d2d3;border-radius:7px;padding:6px 12px;background:white;min-height:36px}button:hover,select:hover{border-color:#147868}button.on,.strong{background:#116458;color:white;border-color:#116458}
+.chip{background:#e2eeeb;padding:4px 10px;border-radius:6px;color:#076656;font-weight:650}.intro{margin:12px 0 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+article,.intro section{background:white;border:1px solid #d7e2e2;border-radius:12px;padding:16px}
+.intro section{padding:12px 18px}.intro b{display:block;font-size:23px;line-height:1.5}.intro section:last-child b{color:#ad472e}
+.layout{display:grid;grid-template-columns:234px 1fr;gap:14px}aside{padding:6px 0;align-self:start}aside small{padding-left:10px}
+aside button{display:flex;width:100%;align-items:center;justify-content:space-between;background:transparent;border:1px solid transparent;border-radius:8px;padding:9px 10px;margin-top:2px;text-align:left}
+aside button b{font-weight:600}aside button span{font-size:13px}aside button.on{background:#dcece8;border-color:#c2e0d9;color:#075749}
+.spec{margin:0 0 10px}.images{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.panel{border-radius:9px;overflow:hidden;background:#0d222b;color:#ecf5f5}.panel div{display:flex;justify-content:space-between;padding:7px 12px;gap:8px;flex-wrap:wrap}
+canvas{display:block;width:100%;height:auto;background:#091622}.timeline{display:flex;align-items:center;gap:10px;margin:10px 0}input[type=range]{min-width:50px;flex:1;accent-color:#137160}
+label{cursor:pointer}input[type=checkbox]{accent-color:#087564}
+.legend span{display:inline-flex;align-items:center;font-size:12px;gap:5px}.legend i{width:10px;height:10px;border-radius:3px}
+#explain{margin-top:10px;background:#f2f7f7;border-radius:7px;padding:8px 12px}#explain strong{color:#15534f}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:7px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid #e0e8e8}td:first-child,th:first-child{text-align:left}th{color:#4a646e;font-weight:500}.picked{background:#e3f3ee;font-weight:600}.scroll{overflow:auto}
+summary{font-weight:600;cursor:pointer}details{margin-top:10px}article+article,.layout+article{margin-top:14px}
+details p,article>p{margin:8px 0}#frame{white-space:nowrap;min-width:74px;text-align:center;font-weight:650}
+.call{border-left:3px solid #cc6e39;padding:4px 12px;background:#fff8f2;margin-top:10px;font-size:13px}footer{font-size:12px;color:#677b81;margin-top:12px}
+@media(max-width:880px){.layout{display:block}aside{display:flex;overflow:auto;gap:4px}aside small{display:none}aside button{white-space:nowrap;width:auto;gap:12px}main{padding:12px}.intro{grid-template-columns:1fr 1fr}.spec{justify-content:start}.timeline{gap:5px}.bar{gap:5px}article{padding:10px}}
+@media(max-width:580px){.images{grid-template-columns:1fr}.intro b{font-size:19px}button,select{padding:5px 8px}.timeline{flex-wrap:wrap}.intro section{padding:8px 12px}.timeline input{min-width:112px}}
+</style></head><body><main>
+<header><h1>GUV 追踪验证 <small> / 1.57.3</small></h1><div class="bar"><span class="chip">合成数据 · 已知身份</span><small id="meta"></small></div></header>
+<div class="intro" id="cards"></div>
+<div class="layout"><aside id="scenes"><small>场景 · 自动推荐的 IDF1</small></aside>
+<article><div class="spec"><h2 id="scene"></h2><div class="bar"><select id="seed" aria-label="选择合成批次"></select><select id="channel" aria-label="图像通道"><option value="0">定位通道</option><option value="1">内部 EGFP</option></select><label><input id="marks" type="checkbox" checked>标注</label></div></div>
+<div class="images"><div class="panel"><div><b>模拟真值</b><span id="left"></span></div><canvas id="gt" width="864" height="640"></canvas></div><div class="panel"><div><b id="pname">自动推荐</b><span id="right"></span></div><canvas id="pd" width="864" height="640"></canvas></div></div>
+<div class="timeline"><button id="play" class="strong">播放</button><button id="prev" aria-label="上一帧">‹</button><input type="range" aria-label="选择帧" id="slider" min="1" value="8" max="15"><button id="next" aria-label="下一帧">›</button><div id="frame"></div></div>
+<div class="legend" id="key"></div>
+<div class="bar" id="methods" style="margin:12px 0"></div>
+<div class="scroll"><table><thead><tr><th>当前序列</th><th>匹配 / 可见</th><th>IDF1</th><th>换号</th><th>串号</th><th>完整轨迹</th></tr></thead><tbody id="single"></tbody></table></div>
+<div id="explain"></div>
+<details><summary>查看自动推荐的依据</summary><p id="reason"></p></details></article></div>
+<article><h2>三种匹配策略的全段对照</h2>
+<p id="lead"></p>
+<div class="scroll"><table><thead><tr><th>策略</th><th>IDF1</th><th>匹配率</th><th>漏检</th><th>多检</th><th>身份待定</th><th>换号</th><th>串号</th><th>完整轨迹</th></tr></thead><tbody id="global"></tbody></table></div>
+<p>前三种固定策略和自动推荐使用相同的输入与找球设置。另测的「按实际轮廓」改变了分割方法，继续自动推荐追踪策略，单独列出供诊断。</p>
+<div class="call" id="area"></div>
+<details open><summary>怎样读这些数字</summary>
+<p>左侧青线是模拟膜中线内的像素边界，T 是生成时的真实身份。右侧十字是软件候选中心，彩线为软件保存的测量边界预览。没有有效面积时只画中心。G 是软件分配的编号。两套编号不需要数字相等。绿色表示本次配对没有观察到身份冲突，无法保证全程正确。× 表示可见却未配对。负编号表示身份待定。</p>
+<p>先按中心距离和半径一对一配对，再用全段一对一的身份对应计算 IDF1。高分代表检出与身份保持的综合表现。待定身份不得分。换号按真实对象统计，串号按软件编号统计，两者可以发生在同一处。完整轨迹要求每个可见帧都配对到同一明确编号，且该编号从未转给其他真球。</p>
+<p>场景列表按同类序列汇总，图下表格仅对应当前批次。完全隐去的目标不计入该帧真值。两条轨迹交叉时保留生成身份，完全重叠可能无法仅凭图像分辨。所有结果限于这套模拟参数，不能当成真实显微数据的准确率。</p></details>
+</article><footer>数值来自 16 位 OME-TIFF · 图中为固定亮度范围的压缩预览 · 查看 EGFP 不改变定位通道</footer>
+</main><script>
+const pack=/*PAYLOAD*/;
+const $=id=>document.getElementById(id),pct=v=>(v*100).toFixed(2)+'%',names={fade:'内部 GFP 衰减',scales:'大小球混合',growth:'渐变大小',drift:'视野漂移',gaps:'短时不可见',motion:'快速移动',late_jump:'局部突跳',crowd:'密集邻接',cross:'交叉重叠',shapes:'杆状与异形',brightfield:'明场定位'};
+const labels={auto:'自动推荐',legacy:'传统基线',conservative:'保守匹配',adaptive:'自适应',outline:'按实际轮廓',oracle:'事后逐段最高分'};
+const methods=['auto','legacy','conservative','adaptive','outline'],colors=['#55efba','#ffc358','#ff6f63','#cbabff','#7d9cff','#e5e9ec'];
+const sceneNotes={fade:'膜信号保持，内部 EGFP 渐暗至背景。切换内部通道观察。',scales:'同一视野同时放置大球与小球。',growth:'相邻对象分别渐大、渐小。',drift:'所有对象叠加共同的平移。',gaps:'部分对象完全隐去 1–4 帧，重新出现时仍沿用原始身份。',motion:'不同相位的快速运动可导致频繁换号。',late_jump:'第 9 到 10 帧分别向不同方向突跳约 24 px。',crowd:'成对的球靠近、分开，部分出现轻微投影重叠。',cross:'多对球在第 8 帧附近投影重叠。试着在第 7–10 帧之间切换。',shapes:'依次为圆、圆头杆、椭圆和三叶形。切换「按实际轮廓」查看漏检差异。',brightfield:'用模拟亮暗双边界作为定位通道，EGFP 独立记录。'};
+const cases=pack.data, g=pack.groups, count=cases.length, draws=cases.filter(c=>c.info.best.length===3).length;
+let scene=cases.some(o=>o.info.scene==='cross')?'cross':cases[0].info.scene,method='auto',cur,timer=null,rev=0;
+$('meta').textContent=count+' 段 · '+cases.reduce((n,x)=>n+x.truth.length,0)+' 帧 · '+g.auto.tracks+' 条轨迹';
+$('cards').innerHTML=[['检出匹配率',pct(g.auto.recall)],['自动推荐 IDF1',pct(g.auto.idf1)],['完整保号',g.auto.consistent+' / '+g.auto.tracks],['换号 / 串号',g.auto.switches+' / '+g.auto.wrong_links]].map(([a,b])=>'<section><small>'+a+'</small><b>'+b+'</b></section>').join('');
+$('key').innerHTML=['配对无冲突','换号','串号','身份待定','多检','漏检'].map((s,i)=>'<span><i style="background:'+colors[i]+'"></i>'+s+'</span>').join('');
+function btn(el,txt,fn,attr){let b=document.createElement('button');b.textContent=txt;b.dataset.key=attr;b.onclick=fn;$(el).append(b);return b}
+for(let m of methods)btn('methods',labels[m],()=>{method=m;select()},m);
+for(let k in names){
+ const a=pack.summary.find(r=>r.scene===k&&r.method==='auto');if(!a)continue;
+ const b=btn('scenes','',()=>{stop();scene=k;$('slider').value=k==='late_jump'?10:k==='fade'?15:8;batch()},k);
+ b.innerHTML='<b>'+names[k]+'</b><span>'+pct(a.idf1)+'</span>';
+}
+function batch(){
+ const prior=$('seed').value;
+ $('seed').replaceChildren(...cases.filter(c=>c.info.scene===scene).map(c=>new Option('批次 '+c.info.case.split('_')[0],c.info.case.split('_')[0])));
+ if([...$('seed').options].some(o=>o.value===prior))$('seed').value=prior;
+ for(const b of $('scenes').querySelectorAll('button'))b.classList.toggle('on',b.dataset.key===scene);
+ select();
+}
+function tableRow(values,pick){return '<tr class="'+(pick?'picked':'')+'">'+values.map(v=>'<td>'+v+'</td>').join('')+'</tr>'}
+const effective=m=>m==='auto'?cur.info.choice:m;
+function select(){
+ cur=cases.find(c=>c.info.case===$('seed').value+'_'+scene);
+ if(!cur.results[effective(method)])method='auto';
+ $('scene').textContent=names[scene];$('slider').max=cur.truth.length;
+ for(const b of $('methods').children){b.classList.toggle('on',b.dataset.key===method);b.hidden=!cur.results[effective(b.dataset.key)]}
+ $('single').innerHTML=methods.slice(1).filter(m=>cur.results[m]).map(m=>{let r=cur.results[m].score;return tableRow([labels[m]+(m===cur.info.choice?' · 推荐':''),r.matched+' / '+r.gt,pct(r.idf1),r.switches,r.wrong_links,r.consistent+' / '+r.tracks],m===effective(method))}).join('');
+ let e=cur.evidence;
+ $('explain').innerHTML='<strong>'+sceneNotes[scene]+'</strong><br>自动选择了'+labels[cur.info.choice]+'。'+(cur.info.best.length===3?'三种追踪方案的 IDF1 相同。':'本段最高 IDF1 来自'+cur.info.best.map(k=>labels[k]).join('、')+'。');
+ $('reason').textContent=cur.reason+' 抽查 '+e.sourcePairs.length+' 对相邻帧，双向匹配 '+e.mutualPairs+' 对，候选竞争率 '+pct(e.competitionFraction)+'，位移第 90 百分位为 '+(e.displacementP90R??'—')+' 个半径。';
+ draw();
+}
+function draw(){
+ const n=+$('slider').value-1,layer=cur.truth[n],v=cur.results[effective(method)],a=v.frames[n],image=new Image(),stamp=++rev;
+ $('left').textContent=layer.length+' 个可见';$('right').textContent=a[0].length+' 个检出';$('pname').textContent=labels[method]+(method==='auto'||method==='outline'?' · '+labels[v.profile]:'');
+ $('frame').textContent='第 '+(n+1)+' / '+cur.truth.length+' 帧';
+ image.onload=()=>{if(stamp!==rev)return;
+ for(let k of ['gt','pd']){
+ const ctx=$(k).getContext('2d');ctx.drawImage(image,0,0,864,640);if(!$('marks').checked)continue;
+ ctx.font='bold 20px Segoe UI, sans-serif'; ctx.textAlign='center';ctx.lineJoin='round';
+ const occupied=[];
+ const mark=(x,y,s,col)=>{
+ const py=2*y-9; let h=py;
+ for(const offset of [0,-31,38,-59,65]){
+  const proposed=py+offset;
+  if(proposed>17&&proposed<637&&!occupied.some(([a,b])=>Math.abs(a-x)<31&&Math.abs(b-proposed)<24)){h=proposed;break}
+ }
+ occupied.push([x,h]);if(h!==py){ctx.beginPath();ctx.lineWidth=1.7;ctx.strokeStyle=col;ctx.moveTo(x*2,y*2);ctx.lineTo(x*2,h-5);ctx.stroke()}
+ ctx.strokeStyle='#0c141b';ctx.lineWidth=5;ctx.strokeText(s,x*2,h);ctx.fillStyle=col;ctx.fillText(s,x*2,h)};
+ if(k==='gt')for(const [id,x,y,poly] of layer){
+ ctx.beginPath();ctx.strokeStyle='#64ddec';ctx.lineWidth=2;for(let i=0;i<poly.length;i+=2)ctx.lineTo(poly[i]*2,poly[i+1]*2);ctx.closePath();ctx.stroke();mark(x,y,'T'+id,'#b4faff')
+ }else{
+ for(const [id,x,y,r,tid,c,poly] of a[0]){
+ if(poly?.length){ctx.beginPath();ctx.lineWidth=2.4;ctx.strokeStyle=colors[c];for(let k=0;k<poly.length;k+=2)ctx.lineTo(poly[k]/5,poly[k+1]/5);ctx.closePath();ctx.stroke()}
+ ctx.lineWidth=3;ctx.strokeStyle=colors[c];ctx.beginPath();ctx.moveTo(x*2-6,y*2);ctx.lineTo(x*2+6,y*2);ctx.moveTo(x*2,y*2-6);ctx.lineTo(x*2,y*2+6);ctx.stroke();mark(x,y,'G'+id,colors[c])}
+ for(const i of a[1]){const [id,x,y]=layer[i];mark(x,y,'× T'+id,colors[5])}
+ }
+ }};image.src='data:image/jpeg;base64,'+cur.images[n][+$('channel').value];
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function step(d){$('slider').value=(+$('slider').value-1+d+cur.truth.length)%cur.truth.length+1;draw()}
+$('play').onclick=()=>{if(timer)return stop();$('play').textContent='暂停';timer=setInterval(()=>step(1),500)};
+$('prev').onclick=()=>{stop();step(-1)};$('next').onclick=()=>{stop();step(1)};
+$('seed').onchange=select;$('channel').onchange=draw;$('marks').onchange=draw;$('slider').oninput=()=>{stop();draw()};
+$('lead').textContent=count+' 段中有 '+draws+' 段三种方案同分。在有分差的 '+(count-draws)+' 段中，自动推荐有 '+(cases.filter(c=>c.info.win).length-draws)+' 段达到或并列最高分。';
+$('global').innerHTML=methods.filter(m=>g[m]).map(m=>{let r=g[m];return tableRow([labels[m],pct(r.idf1),pct(r.recall),r.fn,r.fp,r.pending,r.switches,r.wrong_links,r.consistent+' / '+r.tracks],m==='auto')}).join('');
+$('area').textContent=pack.note;
+batch();
+</script></body></html>

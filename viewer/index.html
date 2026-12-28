@@ -200,6 +200,7 @@
         <button id="download-single" type="button" hidden data-tip="仅导出当前选中编号的原始实测，标明每帧是否入选。">导出当前单球 CSV</button>
         <button id="download" type="button" hidden data-tip="导出所有视野内每个入选编号的逐帧、逐通道实测数据。">导出入选明细 CSV</button>
         <button id="primary" type="button" hidden data-tip="按当前名单汇总每个视野、每帧和每个通道的实测值。">导出入选组汇总 CSV</button>
+        <button id="tail-download" type="button" hidden data-tip="导出本视野提前结束的原始轨迹、已检查的帧和可疑编号。包含未入选轨迹，不改变统计。">轨迹末端核查 CSV</button>
         <a id="acquisition-download" href="results/成像参数.csv" download hidden data-tip="按视野、原始帧、Z 层和定量通道导出。未记录的参数留空。">成像参数 CSV</a>
         <a id="candidate-history" href="候选与版本.html" hidden>候选与版本</a>
         <a id="sync-review" href="参数与追踪复核.html" target="_blank" rel="noopener" hidden data-tip="使用此版本已保存的测量和编号，比较两套筛选与追踪设置。">并排回放两套设置 ↗</a>
@@ -296,6 +297,10 @@
         <label id="open-filter-label" hidden><span class="sr-only">显示编号</span>
           <select id="open-filter"><option value="visible">当帧实测</option><option value="selected">只看当帧入选</option><option value="uncertain">当帧身份待定</option><option value="all">全段全部编号</option></select>
         </label>
+        <div class="gap-actions">
+        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="点击逐个定位补测结果。只保留原图上有边界支持且没有编号冲突的帧。环边补测范围取决于接回力度。">查看缺口补测</button>
+        <button id="inspect-tail" type="button" class="soft" hidden data-tip="逐条并排查看最后实测和后续画面。优先显示疑似漏检或换号。核查覆盖本视野全部提前结束的可核查编号，不受入选名单限制。">检查提前结束</button>
+        </div>
         <div id="roster" hidden>
             <div class="tabs">
               <button id="kept" type="button" aria-pressed="true">入选编号 <b></b></button>
@@ -306,7 +311,6 @@
           <div id="tracks" class="tracks" aria-label="入选名单"></div>
         </div>
         <p id="track-list-status" class="hint" aria-live="polite" hidden></p>
-        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="点击逐个定位补测结果。仅当前后同号且原图边界吻合时，才保留缺口内 1–2 帧的实测。">查看缺口补测</button>
         <button id="inspect-missing" type="button" class="soft" hidden>对照原图查看</button>
         <div id="track-list" class="track-list" aria-label="GUV 列表"></div>
         <div class="list-legend"><span><i class="dot cyan"></i> 当帧可见</span><span><i class="dot gray"></i> 当帧缺测</span><span><i class="dot amber"></i> 补样</span></div>
@@ -410,7 +414,12 @@
             <div>
               <p class="eyebrow">单球数据</p>
               <h2 id="selected"></h2>
-              <button type="button" id="mask-frame" class="soft" title="只调整这一帧是否计入统计，保留原始观测和整条轨迹。" hidden>排除本帧</button><p id="trackInfo" tabindex="0" class="meta"></p>
+              <button type="button" id="include-track" class="soft" hidden>加入整条轨迹</button>
+              <button type="button" id="mask-frame" class="soft" title="只调整这一帧是否计入统计，保留原始观测和整条轨迹。" hidden>排除本帧</button>
+              <p id="trackInfo" role="status" tabindex="0" class="meta"></p>
+              <div id="tail-note" hidden><span id="tail-text" role="status"></span>
+                <button type="button" id="tail-jump" class="text-button" data-tip="并排显示最后一次实测与有代表性的后续帧。仅对照画面，不修改统计对照帧或实际测量值。">对照画面</button>
+              </div>
             </div>
             <a class="jump-data" href="#current-title">回到图像 ↑</a><a id="profile-link" href="#profile">逐帧数据 ↓</a>
           </div>

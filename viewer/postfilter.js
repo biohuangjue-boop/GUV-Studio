@@ -201,7 +201,7 @@
     if (s.clear && kind==="summary") h.push("大小入围数","严格合格数","形态排除数","入组当帧形态排除数","对照帧形态未入组当帧有定位数");
     if (s.clear && kind==="values") h.push("严格统计状态","形态原因代码","形态原因");
     const cell=v=>'"'+String(v??"").replaceAll('"','""')+'"';
-    const parts=["\uFEFF",common.concat(h,"清晰单球严格度").map(cell).join(",")+"\r\n"];
+    const parts=["\uFEFF",common.concat(h,"清晰单球严格度").map(cols.labelFor([field])).map(cell).join(",")+"\r\n"];
     for (let t=0;t<frames.length;t++) {
       const r=current(t,p);
       const meta=[study.study,field.key,frames[t].sourceFrame,s.fixed?"对照帧固定编号":"逐帧",s.fixed?frames[s.ref].sourceFrame:null,field.circleSize?"实测等效直径（拟合圆）":"实测等效直径（轮廓）",s.lo||null,s.hi||null,field.spatialUnit,s.keepUnknown?"是":"否"];

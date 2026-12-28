@@ -20,6 +20,30 @@ def _independent(obj):
     )
 
 
+def _validated_relinks(plan):
+    """Only an accepted, unique, recorded mapping may certify an original detector row."""
+    by_fragment = defaultdict(list)
+    for p in plan.get("relinkAudit", {}).get("proposals", ()):
+        if p.get("accepted"):
+            by_fragment[p["fragment"]].append(p.get("savedTarget", p["old"]))
+    return {(fragment, targets[0]) for fragment, targets in by_fragment.items() if len(targets) == 1}
+
+
+def _global_times(owner):
+    # Earlier one-sided local recovery can occupy some of a gap. Keep those
+    # observations, but never let them replace the two independent endpoints.
+    return sorted(t for t, obj in owner.hits.items() if "recovery_evidence" not in obj)
+
+
+def _anchor(obj, owner, relinks):
+    return _independent(obj) or (
+        obj.get("open_status") == "relink"
+        and obj.get("_review_index", -1) >= 0
+        and "recovery_evidence" not in obj
+        and (obj.get("original_open_number"), owner.number) in relinks
+    )
+
+
 def _clear(raw, obj, scale, unit):
     """Apply the standard shape screen in a native-resolution crop."""
     center = (_xy(obj) + 0.5) * scale - 0.5
@@ -102,7 +126,7 @@ def _attach(t, j, obj, owner, plan, channel, possible=()):
     from guvstudio.core.geometry import native_center
 
     status = "ambiguous" if owner.tentative else "local_recovery"
-    kind = "短缺口环边双端实测" if obj["recovery_evidence"].get("ringGapVersion") else "双端实测"
+    kind = "环边双端实测" if obj["recovery_evidence"].get("ringGapVersion") else "双端实测"
     hit = dict(obj, source=channel + " · 原图局部补找（" + kind + "）", open_status=status)
     if possible:
         hit["open_possible_numbers"] = possible
@@ -134,7 +158,17 @@ def _attach(t, j, obj, owner, plan, channel, possible=()):
 def _continuity(plan, changed, channel):
     for e in plan["open_events"]:
         tr = changed.get((e["number"], e["t"]))
-        if tr is None or e["event"] != "reappear":
+        if tr is None or e["event"] not in ("reappear", "relink") or not e.get("gap"):
+            continue
+        # A partially measured interval remains a reappearance. Preserve
+        # the original missing count for auditing and report the remainder.
+        remaining = sum(t not in tr.hits for t in range(e["t"] - e["gap"], e["t"]))
+        if remaining:
+            e.update(gapBeforeRecovery=e["gap"], gap=remaining)
+            continue
+        if e["event"] == "relink":
+            e.update(gapBeforeRecovery=e["gap"], gap=0)
+            plan["open_frame_counts"][e["t"]]["reappeared"] -= 1
             continue
         e.update(event="local_continuity", gap=0)
         tr.hits[e["t"]] = dict(
@@ -228,13 +262,16 @@ def add_bracketed(frames, plan, tracks, channel, cancel, progress=None):
 def attach_bracketed(rows, tracks, plan, channel, cancel):
     """Replay a shared physical pool. Require both global endpoints to own the same ID."""
     from guvstudio.tracking.open_tracking import Identity
+    from guvstudio.tracking.ring_gap import MAX_GAP
 
     times = plan["times"]
+    time_indices = {frame + 1: t for t, frame in enumerate(times)}
+    relinks = _validated_relinks(plan)
     by_end = {
         (times[t] + 1, o["_review_index"] + 1): tr
         for tr in tracks
         for t, o in tr.hits.items()
-        if _independent(o)
+        if _anchor(o, tr, relinks)
     }
     # Offline review can restore retired segment numbers when replaying a looser or tighter fit.
     used_numbers = {tr.number for tr in tracks}
@@ -242,14 +279,14 @@ def attach_bracketed(rows, tracks, plan, channel, cancel):
         used_numbers.update((proposal["fragment"], proposal["old"]))
     next_number = max(used_numbers, default=0) + 1
     changed = {}
-    # Snapshot which endpoints are still separated by a completely empty
-    # interval. An alternate fit may already claim one of two missing frames.
+    # Snapshot gaps before replay. An alternate fit may already have a global
+    # detection in the interval, making reuse of the old evidence unsafe.
     gaps = {
         (tr.number, times[a] + 1, times[b] + 1)
         for tr in tracks
-        for seq in [sorted(tr.hits)]
+        for seq in [_global_times(tr)]
         for a, b in zip(seq, seq[1:])
-        if b - a in (2, 3) and times[b] - times[a] == b - a
+        if 2 <= b - a <= MAX_GAP + 1 and times[b] - times[a] == b - a
     }
     for t, row in enumerate(rows):
         cancel()
@@ -278,7 +315,8 @@ def attach_bracketed(rows, tracks, plan, channel, cancel):
                 next_number += 1
             else:
                 possible = []
-                changed[owner.number, t + 1] = owner
+                right = obj["recovery_evidence"]["rightAnchorFrame"]
+                changed[owner.number, time_indices[right]] = owner
             _attach(t, j, obj, owner, plan, channel, possible)
     if changed or any(rows):
         _continuity(plan, changed, channel)

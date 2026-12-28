@@ -313,7 +313,9 @@ class ImageSeries(Media):
     def __init__(self, path, files=()):
         self.path = path
         if files:
-            chosen = {Path(file).resolve() for file in files}
+            # Intake has already sorted the sequence or the user has reordered it.
+            # Keep this exact order when reopening projects and in worker processes.
+            chosen = list(dict.fromkeys(Path(file).resolve() for file in files))
             for file in chosen:
                 if not is_single_picture(file):
                     raise CziError(f"{file.name} 无法作为单张图片加入序列")
@@ -321,7 +323,7 @@ class ImageSeries(Media):
             chosen = {file.resolve() for file in path.iterdir() if is_single_picture(file)}
         else:
             chosen = {path.resolve()}
-        self.files = sorted(chosen, key=natural_path)
+        self.files = chosen if files else sorted(chosen, key=natural_path)
         if not self.files:
             raise CziError("没有找到支持的图片")
         preview = read_picture(self.files[0])

@@ -111,6 +111,34 @@ test("group and custom exports weight each valid observation equally, keep true 
   assert.match(detail.hints[detail.headers.indexOf(net+" (ADU)")],/P20/);
 });
 
+test("pure brightfield exports use gray levels without changing pixel values or positional columns",async t=>{
+  const {model,w,field,rows}=fixture(t);
+  field.brightfield=field.primary=0;
+  field.signalUnit="明场灰度（ADU）";field.channels[0].name="明场";
+  for(const download of [()=>model.download(),()=>model.downloadSingle(field,"A_G1"),()=>w.document.getElementById("values").click()]){
+    download();
+    const [first]=await rows();
+    assert.equal(first["固定核心平均灰度（原始）"],"20");
+    assert.equal(first["全轮廓内平均灰度（原始）"],"0");
+    assert.equal(first["膜区减内部平均灰度差（原始）"],"75");
+    assert.equal(first[core],undefined);
+  }
+  model.downloadGroup();
+  assert.equal((await rows())[0]["全轮廓内平均灰度（原始）均值"],"40");
+  const spec={mode:"object",columns:["raw","whole","difference"],valid:true};
+  const sheet=model.sheetForExport(false);
+  const set=w.GUVMetricExport.plan(sheet,spec);
+  assert.match(set.headers.join(" "),/固定核心平均灰度/);
+  assert.doesNotMatch(set.headers.concat(set.hints).join(" "),/荧光/);
+  const other={...field,key:"B",brightfield:1,signalUnit:"ADU",channels:[{id:0,name:"GFP"}]};
+  const mixed={...sheet,fields:[field,other]};
+  const both=w.GUVMetricExport.plan(mixed,spec);
+  assert.ok(both.headers.includes("强度单位"));
+  assert.ok(both.headers.includes("固定核心平均信号强度（原始）"));
+  const fluor=w.GUVMetricExport.plan(mixed,{...spec,channel:JSON.stringify([0,"GFP"])});
+  assert.ok(fluor.headers.includes(core+" (ADU)"));
+});
+
 test("the custom spreadsheet menu previews and exports both raw and corrected whole-contour values",async t=>{
   const {model,w,rows}=fixture(t);
   const root=w.document.createElement("div");

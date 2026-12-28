@@ -323,11 +323,17 @@ class SimplePanel(ttk.Frame):
         )
         calibration.pack(anchor="w", pady=(4, 0))
         hint(calibration, "有标定时，直径用 µm，面积用 µm²。点「通道与标定」可手动填写、恢复自动标定或改用 px。")
-        detail = ttk.Label(
-            self.sources_frame, textvariable=self.source_detail, style="Hint.TLabel", wraplength=315
+        detail_row = ttk.Frame(self.sources_frame, style="Card.TFrame")
+        detail_row.pack(fill="x", pady=(2, 0))
+        self.order_button = ttk.Button(
+            detail_row, text="帧顺序…", width=0, command=self.edit_order, style="Action.TButton"
         )
-        detail.pack(anchor="w", pady=(2, 0))
-        hint(detail, lambda: self.source_help)
+        hint(self.order_button, "查看每一帧的文件名，按自然升降序排列或手动移动。只影响选中序列的新分析。")
+        self.detail_label = ttk.Label(
+            detail_row, textvariable=self.source_detail, style="Hint.TLabel", wraplength=315
+        )
+        self.detail_label.pack(side="left")
+        hint(self.detail_label, lambda: self.source_help)
         self.return_trial = ttk.Button(self.input, text="返回试跑画面", command=self.show_preview_card)
         self.preview = ttk.Frame(left, style="Card.TFrame")
         self.build_preview()
@@ -601,9 +607,21 @@ class SimplePanel(ttk.Frame):
         if busy:
             self.elapsed_job = self.after(1000, lambda: self.show_elapsed(started, True))
 
+    def edit_order(self):
+        keys = self.source_tree.selection()
+        if keys:
+            self.app.edit_order(keys[0])
+
     def show_locator_channel(self, event=None):
         keys = self.source_tree.selection()
         source = self.app.sources.get(keys[0]) if keys else None
+        if source and len(source.files or ()) > 1:
+            self.order_button.configure(state="disabled" if self.app.busy else "normal")
+            self.order_button.pack(side="right", before=self.detail_label, padx=(4, 0))
+            self.detail_label.configure(wraplength=220)
+        else:
+            self.order_button.pack_forget()
+            self.detail_label.configure(wraplength=315)
         if source is None:
             self.source_detail.set("")
             self.source_calibration.set("")

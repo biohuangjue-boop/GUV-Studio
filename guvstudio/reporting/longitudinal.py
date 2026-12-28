@@ -174,6 +174,7 @@ def write_changes(stage, fields, writers, cohort, check, options):
                     key=key,
                     unit=f["spatialUnit"],
                     signalUnit=f.get("signalUnit", ""),
+                    brightfieldOnly=f.get("brightfield") is not None and f.get("brightfield") == f.get("primary"),
                     channels=names,
                     anchor=anchor,
                     locked=sorted(locked),

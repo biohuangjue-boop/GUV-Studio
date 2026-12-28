@@ -83,15 +83,11 @@ class RingGapTests(unittest.TestCase):
                 self.assertIs(frames[1]["objects"][0], neighbor)
                 self.assertEqual(len(frames[1]["objects"]), expected + 1)
 
-    def test_blank_or_missing_rejects_entire_pair(self):
-        for bad in ("blank", "missing", "jump", "cut", "tentative", "relinked", "local", "skipped"):
+    def test_reject_invalid_anchors_or_timeline(self):
+        for bad in ("jump", "cut", "tentative", "relinked", "local", "skipped"):
             with self.subTest(bad=bad):
                 frames, plan, tr, planes = setup(2)
-                if bad == "blank":
-                    planes[2][:] = 0
-                elif bad == "missing":
-                    frames[2]["reg"] = None
-                elif bad == "jump":
+                if bad == "jump":
                     tr.hits[3]["x"] = 103
                 elif bad == "cut":
                     tr.hits[3]["r"] = 13
@@ -107,8 +103,90 @@ class RingGapTests(unittest.TestCase):
                 self.assertEqual(set(tr.hits), {0, 3})
                 self.assertFalse(frames[1]["objects"])
 
+    def test_blank_or_missing_frame_does_not_discard_real_measurements(self):
+        for bad in ("blank", "missing", "noise", "conflict"):
+            with self.subTest(bad=bad):
+                frames, plan, tr, planes = setup(2)
+                if bad == "blank":
+                    planes[1][:] = 0
+                elif bad == "missing":
+                    frames[1]["reg"] = None
+                elif bad == "noise":
+                    planes[1] = np.random.default_rng(14).integers(0, 200, planes[1].shape, dtype=np.uint16)
+                else:
+                    frames[1]["objects"].append(dict(x=84, y=72, r=21))
+                self.assertEqual(recover(frames, plan, tr, planes), 1)
+                self.assertEqual(set(tr.hits), {0, 2, 3})
+                self.assertEqual(plan["localRecovery"]["ringGap"]["partialGaps"], 1)
+                self.assertEqual(plan["open_events"][-1]["gap"], 1)
+                self.assertEqual(plan["open_frame_counts"][-1]["reappeared"], 1)
+                rows = [[], [], [(0, frames[2]["objects"][0])], []]
+                _, alternate, owner, _ = setup(2)
+                attach_bracketed(rows, [owner], alternate, "C1", lambda: None)
+                self.assertEqual(set(owner.hits), {0, 2, 3})
+                self.assertEqual(alternate["open_events"][-1]["gap"], 1)
+                self.assertEqual(alternate["open_frame_counts"][-1]["reappeared"], 1)
+
+    def test_moving_and_growing_and_long_intervals(self):
+        for gap, level in ((2, 5), (3, 8), (6, 11), (12, 12)):
+            with self.subTest(gap=gap):
+                frames, plan, tr, planes = setup(gap, level)
+                for t, im in enumerate(planes):
+                    x = 80 + round(12 * t / (gap + 1))
+                    r = 24 + round(5 * t / (gap + 1))
+                    im[:] = 0
+                    cv2.circle(im, (x, 72), r, 3000, 2)
+                tr.hits[gap + 1].update(x=x, r=r)
+                self.assertEqual(recover(frames, plan, tr, planes), gap)
+                self.assertEqual(plan["localRecovery"]["ringGap"]["completeGaps"], 1)
+                self.assertEqual(plan["open_frame_counts"][-1]["reappeared"], 0)
+                rows = [[(0, f["objects"][0])] if 0 < t <= gap else [] for t, f in enumerate(frames)]
+                _, alternate, owner, _ = setup(gap, level)
+                attach_bracketed(rows, [owner], alternate, "C1", lambda: None)
+                self.assertEqual(set(owner.hits), set(range(gap + 2)))
+                self.assertEqual(alternate["open_frame_counts"][-1]["reappeared"], 0)
+                for t in range(1, gap + 1):
+                    self.assertAlmostEqual(tr.hits[t]["x"], 80 + round(12 * t / (gap + 1)), delta=0.6)
+                    self.assertAlmostEqual(tr.hits[t]["r"], 24 + round(5 * t / (gap + 1)), delta=2.5)
+
+    def test_template_retry_accepts_numpy_float64_detector_values(self):
+        frames, plan, tr, planes = setup()
+        for o in tr.hits.values():
+            for key in ("x", "y", "r"):
+                o[key] = np.float64(o[key])
+        planes[1][:] = 0
+        cv2.circle(planes[1], (86, 72), 24, 700, 2)
+        self.assertEqual(recover(frames, plan, tr, planes), 1)
+        self.assertEqual(plan["localRecovery"]["ringGap"]["templateRefined"], 1)
+
+    def test_template_retry_uses_jittered_rim_only(self):
+        for shift, expected in ((6, 1), (15, 0)):
+            frames, plan, tr, planes = setup()
+            planes[1][:] = 0
+            cv2.circle(planes[1], (80 + shift, 72), 24, 700, 2)
+            self.assertEqual(recover(frames, plan, tr, planes), expected)
+            if expected:
+                self.assertEqual(plan["localRecovery"]["ringGap"]["templateRefined"], 1)
+                self.assertAlmostEqual(tr.hits[1]["x"], 86, delta=0.6)
+
+    def test_only_verified_relinks_may_anchor_recovery(self):
+        for accepted, target, expected in ((True, 17, 2), (False, 17, 0), (True, 18, 0)):
+            frames, plan, tr, planes = setup(2)
+            tr.hits[3].update(original_open_number=31, open_status="relink")
+            plan["open_events"][-1].update(event="relink")
+            plan["relinkAudit"] = dict(
+                proposals=[dict(fragment=31, old=17, savedTarget=target, accepted=accepted)]
+            )
+            self.assertEqual(recover(frames, plan, tr, planes), expected)
+            self.assertEqual(plan["localRecovery"]["ringGap"]["relinkAnchors"], expected)
+            self.assertEqual(tr.hits[3]["original_open_number"], 31)
+            self.assertEqual(plan["open_events"][-1]["event"], "relink")
+            self.assertEqual(plan["open_events"][-1]["gap"], 2 - expected)
+
     def test_level_and_cache(self):
-        self.assertEqual([gap_limit(relink_settings(i)) for i in range(13)], [0, 1, 1] + [2] * 10)
+        self.assertEqual(
+            [gap_limit(relink_settings(i)) for i in range(13)], [0, 1, 1] + [2] * 5 + [3] * 3 + [6, 12]
+        )
         self.assertEqual(recover(*setup(1, 0)), 0)
         self.assertEqual(recover(*setup(2, 1)), 0)
         self.assertEqual(recover(*setup(1, 1, True)), 1)
@@ -137,6 +215,42 @@ class RingGapTests(unittest.TestCase):
         self.assertEqual(set(alternate[0]), {0, 1, 2})
         self.assertEqual(len(frames[1]["objects"]), 1)
         self.assertEqual(plan["localRecovery"]["added"], 1)
+
+    def test_full_pipeline_replay_leaves_hidden_frame_blank_and_retains_id(self):
+        frames, plan, _, planes = setup(6, 11)
+        planes[2][:] = 0
+        opts = Options(cohort_mode="all_frames", tracking_profile="recommended", smart_bridge=False)
+        with patch("guvstudio.core.runtime.tracking_plane", side_effect=lambda p, t, c: planes[t]):
+            primary, _, _ = track_field(frames, plan, opts, lambda: None, lambda: None)
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(set(primary[0]), set(range(8)) - {2})
+        self.assertEqual(plan["localRecovery"]["ringGap"]["added"], 5)
+        alternate = dict(plan)
+        with patch("guvstudio.core.runtime.tracking_plane", side_effect=AssertionError):
+            replay = open_tracks(frames, alternate, opts, lambda: None, primary_recovery=True)
+        self.assertEqual(alternate["cohort_numbers"], plan["cohort_numbers"])
+        self.assertEqual(len(replay), 1)
+        self.assertEqual(set(replay[0]), set(primary[0]))
+        self.assertEqual([len(f["objects"]) for f in frames], [1, 1, 0, 1, 1, 1, 1, 1])
+        self.assertEqual(alternate["open_frame_counts"][-1]["reappeared"], 1)
+
+    def test_one_sided_local_row_is_preserved_but_cannot_be_an_anchor(self):
+        frames, plan, tr, planes = setup(2)
+        local = dict(tr.hits[0], x=82, recovery_evidence={"anchorFrame": 1})
+        frames[1]["objects"].append(local)
+        tr.hits[1] = local
+        self.assertEqual(recover(frames, plan, tr, planes), 1)
+        self.assertEqual(len(frames[1]["objects"]), 1)
+        self.assertIs(tr.hits[1], local)
+        self.assertEqual(tr.hits[2]["recovery_evidence"]["anchorFrame"], 1)
+        self.assertEqual(tr.hits[2]["recovery_evidence"]["rightAnchorFrame"], 4)
+        rows = [[], [], [(0, frames[2]["objects"][0])], []]
+        _, alternate, owner, _ = setup(2)
+        owner.hits[1] = local
+        attach_bracketed(rows, [owner], alternate, "C1", lambda: None)
+        self.assertEqual(set(owner.hits), {0, 1, 2, 3})
+        self.assertIs(owner.hits[1], local)
+        self.assertEqual(alternate["open_frame_counts"][-1]["reappeared"], 0)
 
     def test_alternate_fit_cannot_force_a_join_across_two_ids_or_partial_gap(self):
         frames, plan, tr, planes = setup(2)

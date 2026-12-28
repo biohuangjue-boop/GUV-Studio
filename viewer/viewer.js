@@ -53,6 +53,65 @@ function start(study) {
   let windowPreview,expert,bands,topTable,topControls,showStrength,unfinishedRange=null,updateFlow=()=>{};
   const activeIdentities=new WeakMap(),originalTracks=new WeakMap();let activeSelection=null;
   let bracketRows=[];
+  const tailLabels={
+    visible:"原位仍有相似结构，可能漏检",
+    other_id:"相似位置出现其他编号，需核对是否换号",
+    crowded:"邻近目标干扰，身份难确认",
+    edge:"靠近视野边缘，可能移出",
+    quiet:"原位多帧未见信号，无法区分消失、移开或变暗",
+    field_loss:"后续画面缺少有效参照，请检查通道或对焦",
+    uncertain:"证据不足，无法判断"
+  };
+  const tailOrder=Object.keys(tailLabels);
+  let tailRows=[];
+  function prepareTails(field){
+    const frames=new Map(field.frames.map((f,i)=>[f.sourceFrame,i]));
+    const audit=field.tailAudit;
+    tailRows=Object.entries(audit?.version===1?audit.tracks:{}).map(([id,row])=>
+      ({...row,id,a:frames.get(row.last),b:frames.get(row.frame)}))
+      .filter(r=>r.a<r.b&&Object.hasOwn(tailLabels,r.status)&&(originalTracks.get(field)?.series||field.series).has(r.id))
+      .sort((a,b)=>tailOrder.indexOf(a.status)-tailOrder.indexOf(b.status)||(b.observed||0)-(a.observed||0)||a.a-b.a||a.id.localeCompare(b.id));
+  }
+  function updateTails(pending){
+    const ready=tailRows.length>0&&!pending&&!activeSelection?.identityPreview;
+    $("inspect-tail").hidden=!ready;
+    $("tail-download").hidden=!ready||!model;
+    const row=ready&&tailRows.find(r=>r.id===state.id);
+    $("tail-note").hidden=!row;
+    if(!ready)return;
+    $("inspect-tail").textContent="检查提前结束（"+tailRows.length+" 条）";
+    if(row){
+      const hint=row.candidateId?" · "+row.candidateId:"";
+      $("tail-text").textContent="最后实测第 "+row.last+" 帧 · "+tailLabels[row.status]+hint+
+        (row.checked.length?"。"+(row.native?"按原图局部":"按定位预览图")+"核查后续 "+row.checked.length+" 帧，外观相似 "+row.similar+" 帧。":
+          "。缺少可比较的图像证据，请对照原图。");
+      $("tail-jump").textContent="对照第 "+row.last+" 和 "+row.frame+" 帧";
+    }
+  }
+  function inspectTail(row){
+    if(!row||$("inspect-tail").hidden)return;
+    stopPlayback();
+    $("open-filter").value=roster?"roster":"all";
+    $("follow").checked=true;
+    state.ref=row.a;
+    state.compare=true;
+    state.time=row.b;
+    sizePage=Math.floor(state.time/PAGE_SIZE);
+    selectTrack(row.id,true);
+  }
+  $("inspect-tail").onclick=()=>{
+    const i=tailRows.findIndex(r=>r.id===state.id&&state.compare&&state.time===r.b&&state.ref===r.a);
+    inspectTail(tailRows[i<0?0:(i+1)%tailRows.length]);
+  };
+  $("tail-jump").onclick=()=>inspectTail(tailRows.find(r=>r.id===state.id));
+  $("tail-download").onclick=()=>{
+    if(!model||$("tail-download").hidden)return;
+    const {write,save}=model.csvFile(state.field.key+"_轨迹末端核查.csv");
+    write(["视野","原始编号","最后实测帧","对照帧","定位通道核查提示（非消失判定）","候选编号","核查帧号","外观相似帧数","结束前实测帧数","核查图像"]);
+    for(const r of tailRows)write([state.field.key,r.id,r.last,r.frame,tailLabels[r.status],r.candidateId,r.checked.join(" "),r.similar,r.observed,r.checked.length?(r.native?"原分辨率局部":"定位预览图"):"未核查"]);
+    save();
+  };
+
   const publicId=o=>activeSelection?.label.get(o)||o[0];
   function refreshIdentityView(){
     const f=state.field,pick=activeSelection=flow.selection(f),ids=pick.replay.ids,previous=activeIdentities.get(f);
@@ -155,7 +214,10 @@ function start(study) {
     const button=$("inspect-missing");
     button.hidden=!id;
     button.dataset.track=id||"";
-    if(id)button.textContent="对照原图查看 "+short(id);
+    if(id){
+      const t=nearestObservation(id,state.time);
+      button.textContent=t>=0&&t!==state.time?"对照第 "+state.field.frames[t].sourceFrame+" 帧的 "+short(id):"对照原图查看 "+short(id);
+    }
   }
   const isCompare = () => state.compare && state.field.frames.length > 1;
   const channels = field => field.channels ?? [{id:0,name:field.egfpLabel || "EGFP"}];
@@ -375,6 +437,7 @@ function start(study) {
     $("fit-circle").checked = Boolean(state.field.circleSize);
     $("auto-review-link").hidden = !state.field.autoReview;
     const openField=state.field.cohortMode==="all_frames";
+    prepareTails(state.field);
     bracketRows=[];
     if(state.field.bracketRecovery?.added||state.field.localRecovery?.ringGap?.added){
       state.field.frames.forEach((fr,t)=>fr.objects.forEach(o=>{
@@ -423,7 +486,7 @@ function start(study) {
     if(calibration?.decision==="recalibrated") methods.push("校准 · 已重新校准");
     if(state.field.localRecovery?.positionSearch?.added)methods.push("按已知位置补找 · "+state.field.localRecovery.positionSearch.added+" 条候选");
     if(state.field.localRecovery?.added)methods.push("原图局部补找 · 全段新增 "+state.field.localRecovery.added+" 条实测");
-    if(state.field.localRecovery?.ringGap?.added)methods.push("其中短缺口环边补测 "+state.field.localRecovery.ringGap.added+" 条实测");
+    if(state.field.localRecovery?.ringGap?.added)methods.push("其中环边双端补测 "+state.field.localRecovery.ringGap.added+" 条实测");
     if(state.field.bracketRecovery?.enabled)methods.push("双端原图补测 · "+(state.field.bracketRecovery.added||0)+" 个球帧");
     $("strategy-info").textContent = methods.join("　");
     $("strategy-info").title=calibration?.reason||"";
@@ -556,9 +619,10 @@ function start(study) {
   function highlightTrack() {
     const frame = state.field.frames[state.time];
     const mode=$("open-filter").value;
+    const missing=state.id&&!frame.lookup.has(state.id)&&state.field.series.has(state.id)?state.id:null;
     if(roster&&(mode==="roster"||mode==="roster-frame")){
       $("track-list-status").hidden=true;
-      offerInspection(null);
+      offerInspection(missing);
       return;
     }
     let fixed = state.field.fixed;
@@ -572,7 +636,7 @@ function start(study) {
     const status=$("track-list-status");
     status.hidden=!onlySelected();
     const skipped=onlySelected()&&preferredTrack&&preferredTrack!==state.id?preferredTrack:null;
-    offerInspection(skipped);
+    offerInspection(onlySelected()?skipped:missing);
     if(onlySelected()){
       const previous=skipped&&frame.lookup.get(skipped);
       const why=skipped?(previous?"已定位，本帧未入选（"+activeSelection.reason(previous)+"）":missingLabel(skipped,state.time)):"";
@@ -649,6 +713,8 @@ function start(study) {
     const priorId=state.id;
     const draft=flow?.read(),pending=!!draft&&!flow.liveFilters(draft);
     roster?.update(activeSelection,pending);
+    updateTails(pending);
+    $("inspect-bracket").hidden=!bracketRows.length||!!activeSelection?.identityPreview;
     if(priorId!==state.id&&$("lookup").value===priorId)$("lookup").value=state.id||"";
     const compareArgs=new URLSearchParams({field:state.field.key,frame:frame.sourceFrame});
     if (state.id) compareArgs.set('guv',state.id);
@@ -663,7 +729,8 @@ function start(study) {
       bars.sync(state.field);
       const settings=flow.previewSettings().relink;
       const gapChange=!flow.same(settings,flow.def.relink)&&GUVStability.ringChange(state.field,settings);
-      const bracket=gapChange?"短缺口环边补测范围有变化。应用后将核对原图，当前显示已有实测。":GUVStability.bracketHint(state.field,mode,settings);
+      const revisit=pick.identityPreview&&state.field.localRecovery?.ringGap?.relinkAnchors;
+      const bracket=revisit?"编号预览已变化。图中补测点仍属原方案，保存新版本后才会按新编号核对原图。":gapChange?"环边双端补测范围有变化。应用后将核对原图，当前显示已有实测。":GUVStability.bracketHint(state.field,mode,settings);
       $("stability-guide").textContent=pick.missingProfile?"此视野没有保存所选匹配档的编号，原图上显示已保存的匹配结果。需在桌面重新试跑。":
         pick.replay.pending?"本视野缺少可重放的接回证据，当前编号沿用已保存的设置。需在桌面重新分析。":
         (mode!=="off"&&!pick.stable.assessable?"单帧仅作形态计数，无法评估跨帧稳定性":GUVStability.hint(mode))+
@@ -699,7 +766,7 @@ function start(study) {
       const row=state.id?ranking?.records.get(Number(state.id.split("_G").at(-1))):null;
       const contact=frame.lookup.get(state.id)?.[24]?.contact;
       const currentRow=frame.lookup.get(state.id),source=currentRow?.[9]||"";
-      const recoveryLabel=(source.includes("短缺口环边")?"短缺口环边补测 · ":
+      const recoveryLabel=(source.includes("环边双端实测")?"环边双端补测 · ":
         source.includes("双端实测")?"双端原图补测 · ":source.includes("弱边缘补检")?"弱边缘补检 · ":"")+
         (pick.stable.code(currentRow)==="track_support"?"同号两侧支持 · 原图弱边缘实测 · ":"");
       $("selection-object").textContent=state.id?state.id+" · "+(contact?contact+" · ":"")+recoveryLabel+(why?why==="这一帧缺测"?why:"本帧未入选 · "+why:"本帧入选")+
@@ -1831,6 +1898,7 @@ function start(study) {
       $("search-status").textContent = "未找到此编号。短编号在当前视野内查找。";
       return;
     }
+    stopPlayback();
     const field = index.get(q);
     if (field.key !== state.field.key) setField(field.key);
     selectTrack(q);

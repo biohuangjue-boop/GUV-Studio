@@ -353,7 +353,6 @@ def confirm(
             progress=progress,
             cancel=check,
             prior_exclusions=excluded if selection else saved,
-            prior_inclusions=included if selection else prior,
             sheet_roster=roster,
         )
         # Archive the selection next to the same immutable measurements. This

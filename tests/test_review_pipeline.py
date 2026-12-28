@@ -644,6 +644,62 @@ class ApplyIntegrationTests(TemporaryProject):
         with (final / "正式统计/逐帧计数与尺寸.csv").open(encoding="utf-8-sig", newline="") as fp:
             self.assertEqual([int(row["入选数"]) for row in csv.DictReader(fp)], [1, 0, 1])
 
+    def test_manual_add_extends_partly_selected_track_with_or_without_filter_draft(self):
+        from guvstudio.reporting.statistics import validate_rescreen_inclusions
+        from guvstudio.selection.best_tracks import AUDIT_NAME
+
+        # G01 measures 11, 12, 13 px. Only frames 2 and 3 pass automatically.
+        filters = dict(ranges={"px": [12, 13]}, topN=1)
+        draft = simple_review_apply.apply(self.root, settings(**filters))
+
+        def rows(path, name):
+            with (path / "正式统计" / name).open(encoding="utf-8-sig", newline="") as fp:
+                return list(csv.DictReader(fp))
+
+        def observations(path):
+            return [(r["原始帧"], r["GUV编号"]) for r in rows(path, "入选逐球观测.csv")]
+
+        def ranking(path):
+            return [(r["GUV编号"], r["名次"], r["综合分(千分)"]) for r in rows(path, AUDIT_NAME)]
+
+        automatic = simple_review_apply.apply(draft, dict(action="confirm"))
+        self.assertEqual(observations(automatic), [("2", A), ("3", A)])
+        wanted = {KEY: [A]}
+        self.assertEqual(validate_rescreen_inclusions(load_project(draft).study, wanted, no_op), wanted)
+        for extra in ({}, dict(selection=selection(**filters))):
+            with self.subTest(extra=extra):
+                request = dict(
+                    action="confirm",
+                    includedIds=wanted,
+                    excludedObservations={KEY: ["2:pixel1-2"]},
+                    **extra,
+                )
+                final = simple_review_apply.apply(draft, request)
+                self.assertEqual(observations(final), [("1", A), ("3", A)])
+                self.assertEqual(ranking(final), ranking(automatic))
+                self.assertEqual(load_project(final).study["simpleAnalysis"]["includedIds"], {KEY: [A]})
+                report = json.loads((final / "正式统计/统计设置.json").read_text("utf8"))["fields"][0]
+                self.assertEqual(report["totals"]["addedObservations"], 1)
+                self.assertEqual(report["selection"]["fixedTrackIds"], [A])
+                self.assertEqual(simple_review_apply.apply(draft, request), final)
+        self.assertEqual(observations(automatic), [("2", A), ("3", A)])
+
+    def test_manual_add_keeps_identity_and_cohort_guards(self):
+        for mode, forbidden in (("since", B), ("anchor", C), ("reference", B)):
+            with self.subTest(mode=mode):
+                data = study()
+                data["simpleAnalysis"]["cohort"] = dict(mode=mode, frames={KEY: 2})
+                save_project(self.root, data)
+                request = dict(action="confirm", includedIds={KEY: [forbidden]})
+                with self.assertRaisesRegex(ValueError, "不能手动加入"):
+                    simple_review_apply.apply(self.root, request)
+        data = study()
+        data["fields"][0]["openIdentity"] = [dict(id=A, provisional=True)]
+        save_project(self.root, data)
+        for ids in ([A], [KEY + "_G99"], [B, B]):
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError, "身份明确|重复编号"):
+                simple_review_apply.apply(self.root, dict(action="confirm", includedIds={KEY: ids}))
+
     def test_changed_scope_updates_manual_eligibility_and_excludes_earlier_frames(self):
         edited = dict(
             action="confirm",

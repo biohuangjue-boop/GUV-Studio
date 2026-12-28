@@ -55,14 +55,19 @@ window.GUVMetricExport=(()=>{
   const coverage=fields=>({regions:fields.some(f=>!!f.regionFluorescence),whole:fields.some(f=>f.regionFluorescence?.version>=3)});
   const available=(m,mode,scope)=>(!m.region||scope.regions)&&(!m.whole||scope.whole)&&(!m.frame||mode==="frame")&&(!m.detail||mode==="object");
   const channelSet=fields=>new Map(fields.flatMap(f=>f.channels.map(ch=>[identity(ch),ch])));
+  function metricsFor(fields){
+    const label=labels.labelFor(fields);
+    return catalog.map(m=>m.unit==="signal"?{...m,title:label(m.title),help:label(m.help)}:m);
+  }
   function plan(model,spec){
     const detail=spec.mode==="object",track=spec.mode==="track";
     const source=model.fields.filter(f=>!spec.field||f.key===spec.field);
     const scope=coverage(source);
-    const metrics=catalog.filter(m=>spec.columns.includes(m.key)&&available(m,spec.mode,scope));
-    const byChannel=metrics.some(signal);
+    const chosen=m=>spec.columns.includes(m.key)&&available(m,spec.mode,scope);
+    const byChannel=catalog.some(m=>chosen(m)&&signal(m));
     const channels=field=>!byChannel?[null]:field.channels.filter(c=>!spec.channel||identity(c)===spec.channel);
     const fields=source.filter(f=>channels(f).length);
+    const metrics=metricsFor(fields).filter(chosen);
     const id=detail||track?spec.id:"";
     // Put constant units on the header. Mixed scales must retain their per-row units.
     const uses=u=>metrics.some(m=>m.unit===u);
@@ -239,14 +244,16 @@ window.GUVMetricExport=(()=>{
         if(ids.has(last))idBox.value=last;
       }
       const scope=coverage(fs);
+      const shown=ch.value?fs.filter(f=>f.channels.some(c=>identity(c)===ch.value)):fs;
+      const label=labels.labelFor(shown);
       el("presets").querySelector('[data-metric="regions"]').hidden=!scope.regions;
-      el("presets").querySelector('[data-metric="signal"]').textContent=scope.whole?"核心与全轮廓":"固定核心荧光";
+      el("presets").querySelector('[data-metric="signal"]').textContent=scope.whole?"核心与全轮廓":label("固定核心荧光");
       const holder=el("columns");holder.replaceChildren();
       const lastSection=new Map();
-      for(const m of catalog.filter(m=>available(m,el("mode").value,scope))){
+      for(const m of metricsFor(shown).filter(m=>available(m,el("mode").value,scope))){
         let part=lastSection.get(m.section);
         if(!part){
-          part=make("fieldset");part.append(make("legend",{},m.section));holder.append(part);lastSection.set(m.section,part);
+          part=make("fieldset");part.append(make("legend",{},m.section==="荧光信号"?label("荧光")+"读数":m.section));holder.append(part);lastSection.set(m.section,part);
         }
         const row=make("label",{title:m.help,className:m.section==="荧光信号"?"mx-signal":""});
         const box=make("input",{type:"checkbox",value:m.key,checked:cols.has(m.key),id:"mx-m-"+m.key});
@@ -295,7 +302,7 @@ window.GUVMetricExport=(()=>{
           const n=set.count(),preview=[];
           for(const row of set.entries()){preview.push(row);if(preview.length===8)break;}
           const head=make("thead"),tr=make("tr"),body=make("tbody");
-          set.headers.forEach((name,i)=>tr.append(make("th",{scope:"col",title:set.hints[i],className:name.includes("平均荧光")?"mx-signal":""},name)));
+          set.headers.forEach((name,i)=>tr.append(make("th",{scope:"col",title:set.hints[i],className:/平均(荧光|灰度|信号强度)/.test(name)?"mx-signal":""},name)));
           head.append(tr);
           for(const row of preview){
             const r=make("tr");
@@ -336,7 +343,8 @@ window.GUVMetricExport=(()=>{
       series();render()
     };
     fields.onchange=()=>{el("id").value="";series();render()};
-    for(const k of ["n","sd","names","time","channel","id"])el(k).onchange=render;
+    el("channel").onchange=()=>{series();render()};
+    for(const k of ["n","sd","names","time","id"])el(k).onchange=render;
     el("empty").onclick=()=>{chosen="";cols.clear();series();render()};
     for(const k of ["first","last"])el(k).oninput=render;
     el("range-reset").onclick=()=>{el("first").value=el("last").value="";render()};

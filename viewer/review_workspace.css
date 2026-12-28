@@ -153,8 +153,14 @@ summary {cursor:pointer}
 #current-title,#details {scroll-margin-top:16px}
 #details .heading {align-items:start;flex-wrap:wrap}
 #details #selected {display:inline-block;margin:2px 8px 5px 0}
-#mask-frame {font-size:12px;padding:4px 7px}
+#mask-frame,#include-track {font-size:12px;padding:4px 7px}
+#include-track:not(:disabled) {background:#116d57;color:white}
+#include-track:not(:disabled):hover {background:#095540}
 #trackInfo {font-variant-numeric:tabular-nums}
+#tail-note {margin-top:5px;padding:6px 9px;border-left:3px solid #bb853c;background:#fff7e8;color:#644319;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#tail-jump {margin-left:6px}
+.gap-actions:has(>button:not([hidden])) {display:flex;flex-wrap:wrap;gap:4px;margin:5px 0}
+.gap-actions>button.soft {padding:5px 7px;white-space:normal;height:auto;line-height:1.4;color:#075e67;background:#edf7f6;border:1px solid #bddedc;font-size:12px}
 #signalCoverage {font-variant-numeric:tabular-nums}
 @media(max-width:1160px){
   .unified .canvases.single figure {max-width:min(100%,max(450px,calc(100vh - 365px)))}

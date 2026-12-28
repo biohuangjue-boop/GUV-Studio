@@ -273,6 +273,12 @@ def _process_field(job: Execution, item, ordinal, pool, writer, multi_writer):
             job, item, label, pool, opts, detected, tracks, writer, multi_writer
         )
         field = field_record(job, item, opts, detected, tracks, summary, report, frames, csv_path, slots)
+        if job.request.review and not job.request.live and len(frames) > 1:
+            from guvstudio.tracking.tail_audit import diagnose
+
+            job.timer.begin("追踪末端核查", item["key"])
+            job.progress(job.done, job.total, "核对提前结束的轨迹 · " + label)
+            field["tailAudit"] = diagnose(item, detected, tracks, frames, job.cancel)
         save_associations(job, item, label, pool, opts, field, detected, tracks, version, on_frame)
         job.fields.append(field)
 

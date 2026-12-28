@@ -3,9 +3,14 @@
 // One vocabulary for the review, single- and multi-object sheets, and custom exports.
 window.GUVSignalColumns=(()=>{
   const zones={core:"固定核心",mem:"膜区",inner:"内部",whole:"全轮廓内"};
-  // Display only. Keep the established, cross-field export schema when no
-  // field is supplied. Channel zero is a valid brightfield index.
+  // Channel zero is a valid brightfield index. A brightfield locator in
+  // a multichannel study does not change its fluorescence measurements.
   const brightfieldOnly=field=>Number.isInteger(field?.brightfield)&&field.primary===field.brightfield;
+  function labelFor(fields){
+    const gray=fields.filter(brightfieldOnly).length;
+    const kind=gray===0?"荧光":gray===fields.length?"灰度":"信号强度";
+    return title=>title.replaceAll("荧光",kind);
+  }
   const name=(zone,reading,field)=>zones[zone]+(brightfieldOnly(field)?"平均灰度":"平均荧光")+
     (reading==="net"?"（扣背景）":reading==="mean"?"（原始）":"");
   const names=zone=>[name(zone,"mean"),name(zone,"net")];
@@ -37,7 +42,7 @@ window.GUVSignalColumns=(()=>{
   function difference(saved){
     return regionValid(saved,0)&&regionValid(saved,5)?saved[0]-saved[5]:null;
   }
-  return {name,names,brightfieldOnly,zones,regions,regionHeaders,regionValues,coreValid,regionValid,delta,difference,unavailable,widthHeaders,widths};
+  return {name,names,brightfieldOnly,labelFor,zones,regions,regionHeaders,regionValues,coreValid,regionValid,delta,difference,unavailable,widthHeaders,widths};
 })();
 
 // Use saved identities and original measurements. Manual removals are applied
@@ -83,7 +88,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(!track)return;
     const added=new Set(current.includedIds[field.key]);
     const removed=new Set(current.excludedIds[field.key]);
-    if(action==="include"&&track.candidate&&!track.addBlock)added.add(id);
+    if(action==="include"&&track.extra>0&&!track.addBlock)added.add(id);
     else if(action==="restore"&&track.removed)removed.delete(id);
     else if(action==="remove"&&track.removable&&!track.candidate&&!track.removed){
       added.delete(id);
@@ -94,6 +99,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
       includedIds:{...current.includedIds,[field.key]:[...added]},
       excludedIds:{...current.excludedIds,[field.key]:[...removed]}
     }));
+    return true;
   }
   function frameMask(field,t,id){
     const fr=field.frames[t],i=fr?.objects.findIndex(o=>o[0]===id)??-1;
@@ -243,7 +249,16 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
         const candidate=!removed&&!added&&!tr.automatic;
         let rows=added&&data.first>0?new Map([...tr.all].filter(([t])=>t>=data.first)):added||!tr.automatic?tr.all:tr.autoRows;
         if(skipped.size&&!candidate)rows=new Map([...rows].filter(([t,o])=>!skipped.has(o.observationKey)));
-        return {...tr,rows,removed,added,candidate,count:rows.size};
+        // Manual inclusion can fill gaps in the automatic selection. Respect
+        // the analysis window and explicit observation exclusions in both cases.
+        let extra=0;
+        if(!removed&&!added&&!tr.addBlock&&tr.autoRows.size<tr.all.size){
+          for(const [t,obs] of tr.all){
+            if(t>=data.first&&!tr.autoRows.has(t)&&!skipped.has(obs.observationKey))extra++;
+          }
+        }
+        const addBlock=tr.addBlock||(candidate&&!extra?"统计范围内的实测帧已全部排除，请先恢复需要的帧。":"");
+        return {...tr,rows,removed,added,candidate,count:rows.size,extra,addBlock};
       });
       const byId=new Map(tracks.map(tr=>[tr.id,tr]));
       data.view={scope:data.scope,tracks,byId,frames:data.frames.map((fr,t)=>{const row=summarize(fr,t,byId);if(t<data.first)row.count=null;return row;})};
@@ -308,7 +323,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   const shapeValues=o=>o?.raw?.[27]?[o.raw[19],...o.raw[27]]:Array(7).fill(null);
   function download(){
     const {write,save}=csvFile("入选明细_所有视野逐球逐帧各通道.csv");
-    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders,...shapeHeaders]);
+    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor(fields)),...shapeHeaders]);
     for(const field of fields){
       for(const frame of view(field).frames){
         for(const o of frame.objects){
@@ -328,7 +343,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(!track)return;
     const {write,save}=csvFile(id+"_逐帧实测.csv");
     write(["视野编号","视野","原始帧","时间(min)","GUV编号","本帧入选","说明","编号状态","检测直径",
-      "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders,...shapeHeaders]);
+      "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor([field])),...shapeHeaders]);
     field.frames.forEach((fr,t)=>{
       const o=track.all.get(t),kept=o&&!track.candidate&&!track.removed&&track.rows.has(t);
       const note=!o?"本帧缺测":track.removed?"已移除":kept?(track.added?"手动加入":"入选"):
@@ -398,7 +413,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
       headers.push(name+"有效数",name+"均值",name+"样本标准差");
     }
     if(hasRegions)headers.push(...widthHeaders);
-    write(headers);
+    write(headers.map(columns.labelFor(fields)));
     for(const field of fields){
       for(const {frame:{n,minute,objects}} of selectedFrames(field)){
         const d=groupValues(objects,o=>o.d),area=groupValues(objects,o=>o.area);

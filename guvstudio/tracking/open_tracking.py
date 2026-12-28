@@ -505,7 +505,7 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
             if on_frame:
 
                 def progress(frame):
-                    on_frame("短缺口环边补测", 0, 0, frame)
+                    on_frame("环边双端补测", 0, 0, frame)
 
             add_ring_gaps(original_frames, plan, tracks, channel, cancel, progress)
     plan["cohort_numbers"] = [tr.number for tr in tracks]
