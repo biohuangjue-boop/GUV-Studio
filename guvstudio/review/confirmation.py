@@ -124,36 +124,9 @@ def _complete_acquisition(study):
     return not study.get("previewOnly") and full.get("allFrames") is True and full.get("allScenes") is True
 
 
-def confirm(
-    project,
-    progress,
-    check,
-    *,
-    excluded_ids=None,
-    included_ids=None,
-    excluded_observations=None,
-    event_detection=None,
-    shape_mode=None,
-    selection=None,
-):
-    events = size_events.settings(event_detection)
-    study = dict(
-        project.study,
-        simpleAnalysis=dict(project.study["simpleAnalysis"]),
-        smartAnalysis=dict(project.study["smartAnalysis"]),
-    )
+def prepare_selection(study, selection, excluded_ids, included_ids, excluded_observations, check):
+    """One selection contract for both confirmation and corrected measurements."""
     opts = study["simpleAnalysis"]
-    saved_mode = opts.get("shapeMode", "basic")
-    if shape_mode is None:
-        shape_mode = saved_mode
-    if shape_mode not in ("off", "basic", "cluster"):
-        raise ValueError("无法识别形状统计设置")
-    opts["shapeMode"] = shape_mode
-    if study.get("previewOnly") or opts.get("stage") == "trial":
-        raise ValueError("试跑只包含部分帧。请先运行全段，再从完整复核页确认统计。")
-    state = opts.get("stage")
-    if state not in (None, "review", "confirmed"):
-        raise ValueError("无法识别此项目的复核阶段")
     original_cohort = normalize_cohort(opts.get("cohort"), study["fields"])
     old_links = opts.get("relink")
     if selection is not None:
@@ -201,6 +174,60 @@ def confirm(
         included = inclusions_in_window(requested, study["fields"], cohort, excluded)
     else:
         included = normalize_inclusions(requested, study["fields"], cohort, excluded)
+    return selection, old_links, previous_masks, masks, saved, excluded, cohort, prior, included
+
+
+def write_official(stage, study, progress, check, prior_exclusions):
+    progress(0, 1, "正在准备正式统计表")
+    roster = {}
+    write_results(
+        stage,
+        stage / "正式统计",
+        clear_only=study["smartAnalysis"]["clearOnly"],
+        study=study,
+        progress=progress,
+        cancel=check,
+        prior_exclusions=prior_exclusions,
+        sheet_roster=roster,
+    )
+    # Archive the selection next to the same immutable measurements. This
+    # preserves the decision even if a later app changes its ranking rules.
+    study["confirmedRoster"] = {"version": 1, "fields": roster}
+
+
+def confirm(
+    project,
+    progress,
+    check,
+    *,
+    excluded_ids=None,
+    included_ids=None,
+    excluded_observations=None,
+    event_detection=None,
+    shape_mode=None,
+    selection=None,
+):
+    events = size_events.settings(event_detection)
+    study = dict(
+        project.study,
+        simpleAnalysis=dict(project.study["simpleAnalysis"]),
+        smartAnalysis=dict(project.study["smartAnalysis"]),
+    )
+    opts = study["simpleAnalysis"]
+    saved_mode = opts.get("shapeMode", "basic")
+    if shape_mode is None:
+        shape_mode = saved_mode
+    if shape_mode not in ("off", "basic", "cluster"):
+        raise ValueError("无法识别形状统计设置")
+    opts["shapeMode"] = shape_mode
+    if study.get("previewOnly") or opts.get("stage") == "trial":
+        raise ValueError("试跑只包含部分帧。请先运行全段，再从完整复核页确认统计。")
+    state = opts.get("stage")
+    if state not in (None, "review", "confirmed"):
+        raise ValueError("无法识别此项目的复核阶段")
+    selection, old_links, previous_masks, masks, saved, excluded, cohort, prior, included = prepare_selection(
+        study, selection, excluded_ids, included_ids, excluded_observations, check
+    )
     if (
         selection is None
         and state in (None, "confirmed")
@@ -343,21 +370,7 @@ def confirm(
 
         refresh_shapes(stage, study["fields"], check)
         write_open_tables(stage, study["fields"])
-        progress(0, 1, "正在准备正式统计表")
-        roster = {}
-        write_results(
-            stage,
-            stage / "正式统计",
-            clear_only=smart["clearOnly"],
-            study=study,
-            progress=progress,
-            cancel=check,
-            prior_exclusions=excluded if selection else saved,
-            sheet_roster=roster,
-        )
-        # Archive the selection next to the same immutable measurements. This
-        # preserves the decision even if a later app changes its ranking rules.
-        study["confirmedRoster"] = {"version": 1, "fields": roster}
+        write_official(stage, study, progress, check, excluded if selection else saved)
         write_study(stage / "data/study.js", study, check)
         if opts.get("topN") is not None:
             shutil.copy2(stage / "正式统计" / AUDIT_NAME, stage / "results" / AUDIT_NAME)

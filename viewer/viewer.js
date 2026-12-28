@@ -24,7 +24,7 @@ function start(study) {
   }
   $("toggle-filters").onclick=()=>expandFilters(filters.hidden);
   if(model)$("profile").open=location.hash==="#profile";
-  let roster=null,eventReview=null;
+  let roster=null,eventReview=null,contourEditor=null;
   const onlySelected=()=>!!flow&&$("open-filter").value==="selected";
   if(!flow)$("open-filter").querySelector('[value="selected"]').remove();
   let preferredTrack=null;
@@ -244,7 +244,7 @@ function start(study) {
   function measuredDiameter(o){return GUVReliable.diameter(o,state.field.circleSize);}
   function measuredArea(o){return GUVReliable.area(o,state.field.circleSize);}
   function circleValue(o, area) {
-    if (state.field.circleSize) return area?measuredArea(o):measuredDiameter(o);
+    if (state.field.circleSize&&o?.[14]!=="原图人工自由轮廓") return area?measuredArea(o):measuredDiameter(o);
     const r = o?.[18]?.[2];
     if (!Number.isFinite(r) || !o[14]?.startsWith("原图")) return null;
     const radius = r*pixelScale(state.field);
@@ -467,8 +467,9 @@ function start(study) {
     $("flow-unit").dataset.tip=scaleNote;
     $("measured-diameter").dataset.tip=scaleNote+"\n等效直径 = 2 × √(实测截面积 ÷ π)。按所选面积边界计算，与大小筛选使用同一数值。";
     $("edit-size-label").textContent = `建议等效直径（${sizes}）`;
-    const diameterName=state.field.circleSize ? "拟合圆直径" : "等效直径";
-    const areaName=state.field.circleSize ? "拟合圆面积" : "面积";
+    const onlyCircle=state.field.circleSize&&!state.field.frames.some(fr=>Object.values(fr.manualContours||{}).some(m=>!m.circle));
+    const diameterName=onlyCircle ? "拟合圆直径" : "等效直径";
+    const areaName=onlyCircle ? "拟合圆面积" : "面积";
     $("trace-diameter-label").textContent = `${diameterName}（${sizes}）`;
     $("trace-area-label").textContent = `${areaName}（${sizes}²）`;
     $("alt-diameter-label").textContent = `${state.field.circleSize ? "轮廓等效直径":"拟合圆直径"}（${sizes}）`;
@@ -713,6 +714,7 @@ function start(study) {
     const priorId=state.id;
     const draft=flow?.read(),pending=!!draft&&!flow.liveFilters(draft);
     roster?.update(activeSelection,pending);
+    contourEditor?.refresh();
     updateTails(pending);
     $("inspect-bracket").hidden=!bracketRows.length||!!activeSelection?.identityPreview;
     if(priorId!==state.id&&$("lookup").value===priorId)$("lookup").value=state.id||"";
@@ -1639,6 +1641,7 @@ function start(study) {
     $("flow-title").textContent=title[flow.stage]||"全段复核";
     $("flow-version").textContent="本版项目 · "+study.study;
     $("flow-settings").textContent=flow.summary();
+    $("contour-audit").hidden=!study.simpleAnalysis.contourRevision;
     const unresolved=study.simpleAnalysis.manualTransfer?.unresolved||0;
     if(unresolved>0){
       $("transfer-audit").hidden=false;
@@ -1650,6 +1653,31 @@ function start(study) {
       Object.values(flow.def.ranges).some(pair=>pair.some(n=>n>0));
     $("size-migration").hidden=!previousSizeRule;
     let saving=false,displayed=null,displayedLists=null;
+    if(model&&window.GUVContourEditor){
+      contourEditor=GUVContourEditor({
+        state,model,stop:stopPlayback,
+        block:()=>saving?"请等待当前任务结束。":flow.read()?.next?"请先打开新版本或返回本版。":
+          model.pending||activeSelection?.identityPreview?"请先保存或撤销需重算的参数，再修改轮廓。":
+          !eventReview.valid()?"请先检查事件参数。":"",
+        snapshot:()=>JSON.stringify([state.field.key,state.id,state.time,flow.read(),GUVManual.current,
+          eventReview.config(),$("shape-mode").value]),
+        async save(contour,progress){
+          if(!current())throw Error("其他窗口已更新复核参数，请重新核对。");
+          begin();
+          try{
+            const url=await model.confirm(progress,eventReview.config(),$("shape-mode").value,contour);
+            const target=new URL(url,location.href);
+            const focus={...roster.focusParams(),field:contour.field,guv:contour.id,frame:contour.frame,image:state.channel};
+            for(const [k,v] of Object.entries(focus))target.searchParams.set(k,v);
+            if(isCompare())target.searchParams.set("ref",state.field.frames[state.ref].sourceFrame);
+            if($("region-settings").open)target.searchParams.set("showBands","1");
+            flow.move(target.href,"full");location.assign(target.href);
+          }catch(e){
+            saving=false;roster.lock(false);eventReview.lock(false);redraw(true);throw e;
+          }
+        }
+      });
+    }
     function redraw(force=false){
       if(saving)return;
       model?.sync();
@@ -1725,6 +1753,7 @@ function start(study) {
       confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!previousSizeRule&&!live&&!edited&&!eventEdit&&model.hasGroup&&!model.needsPaired);
       confirm.textContent=live?"确认当前筛选并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
       confirm.disabled=confirm.hidden||!eventReview?.valid();
+      contourEditor?.refresh();
       $("flow-use-saved").hidden=!pending;
       $("flow-use-saved").disabled=false;
       $("flow-use-saved").textContent=shift?"返回本版":"撤销参数修改";
@@ -1761,6 +1790,7 @@ function start(study) {
       roster?.lock(true);
       eventReview?.lock(true);$("shape-mode").disabled=true;
       saving=true;apply.disabled=confirm.disabled=$("flow-recover").disabled=$("flow-use-saved").disabled=true;
+      contourEditor?.refresh();
       for(const id of ["flow-clear","clear-strictness","tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=true;
       topControls.lock(true);
     }
@@ -1769,6 +1799,8 @@ function start(study) {
       const p=flow.read();
       if(p?.next||p?.incomplete||(searchMissing?!!p:!measureRegions&&!p?.draft&&flow.stage!=="trial"))return;
       if(!$("expert-workers").checkValidity()){expert.open();$("expert-workers").reportValidity();return;}
+      if(!measureRegions&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
+          !window.confirm("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
       begin();
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
       message.textContent=searchMissing?"正在核对原图并另存完整复核…":"正在应用参数并生成完整复核…";
@@ -1837,6 +1869,7 @@ function start(study) {
   const overlays=document.querySelector(".overlay-options");
   document.addEventListener("click",e=>{if(overlays?.open&&!overlays.contains(e.target))overlays.open=false;});
   document.addEventListener("keydown",e=>{
+    if($("contour-editor")?.open)return;
     if(e.key==="Escape"&&overlays?.open){overlays.open=false;overlays.querySelector("summary").focus();}
     if(state.page!=="viewer"||state.draft||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
        e.target.closest?.("input,select,textarea,button,a,summary,[contenteditable],[role=button]"))return;

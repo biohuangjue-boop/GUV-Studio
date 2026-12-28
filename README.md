@@ -1,4 +1,6 @@
-# GUV Studio 1.57.4
+# GUV Studio
+
+**Windows 1.57.5**　从桌面打开全段复核，选原编号和异常帧，在「单球数据」点「修正轮廓」或「补画本帧」。支持沿用上一帧、贴边、画圆、自由勾画和局部重追。[单帧修正与统计更新](viewer/阅读说明.md#补画一帧保留同一编号)
 
 Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
@@ -16,7 +18,7 @@ Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 大小范围使用正式统计的实测等效直径。逐帧统计逐帧检查，固定入组只检查入组帧。带大小限制的旧项目请从新版桌面「打开项目」核对后重新确认，原统计保留。
 
-## Windows 更新到 1.57.4
+## Windows 更新到 1.57.5
 
 - **正在用 1.54.0 或 1.54.1**　这两个版本不会主动提醒。保存复核修改，等任务结束，在首页点 **检查更新 → 下载并更新**。若无法联网，请用[最新版 Windows 安装包](https://github.com/biohuangjue-boop/GUV-Studio-Releases/releases/latest/download/GUVStudio-Setup-x64.exe)覆盖安装。
 - **升级后想收到提醒**　在「检查更新」里勾选「启动时检查 GitHub 更新」。默认关闭。开启后启动时每 24 小时最多查询一次。首页按钮变成 **发现新版** 时，点击查看说明并决定是否下载。软件不会自行安装。

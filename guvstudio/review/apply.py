@@ -158,16 +158,22 @@ def _rescreen(project, settings, progress, check):
 
 
 def apply(
-    project_root, settings, progress=lambda *args: None, stopped=lambda: False, *, workers=None, sources=None
+    project_root, settings, progress=lambda *args: None, stopped=lambda: False, *, workers=None, sources=None,
+    contour_snapshot=None,
 ):
     def check():
         if stopped():
             raise Cancelled("已取消复核")
 
     check()
-    project = load_project(project_root)
+    project = contour_snapshot if contour_snapshot is not None else load_project(project_root)
     if not project.study.get("simpleAnalysis"):
         raise ValueError("请选择一键分析生成的项目")
+    if isinstance(settings, dict) and settings.get("action") == "contour":
+        from guvstudio.review.contour_save import save_contours
+        from guvstudio.review.settings import validate_update
+
+        return save_contours(project, validate_update(settings), progress, check, sources)
     if isinstance(settings, dict) and settings.get("action") == "confirm":
         from guvstudio.review.settings import validate_update
 

@@ -60,6 +60,8 @@ for name in (
     "selection_model.js",
     "region_preview.js",
     "window_preview.js",
+    "contour_editor.js",
+    "contour_editor.css",
 ):
     TEMPLATES[name] = name
 

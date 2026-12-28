@@ -53,7 +53,7 @@ CANCELLABLE = (
     "simple_full",
     "web_review",
 )
-WEB_ACTIONS = {"trial": "复核页试跑", "full": "复核页全跑", "confirm": "复核页确认统计"}
+WEB_ACTIONS = {"trial": "复核页试跑", "full": "复核页全跑", "confirm": "复核页确认统计", "contour": "轮廓修正与重测"}
 
 
 class App:

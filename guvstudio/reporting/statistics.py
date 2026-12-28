@@ -504,6 +504,12 @@ def _write_field(
             stable_text = _yn(stable) if assessable else ""
             main = None
             main_regions = []
+            source_label = []
+            if writers.get("contour_source"):
+                from guvstudio.review.contour_preview import METHODS
+
+                edit = meta[t].get("manualContours", {}).get(o.id)
+                source_label = [METHODS.get(edit.get("method"), "人工修正") if edit else "自动识别"]
             for ch in channels:
                 values = _signal(o, ch["id"])
                 if ch["id"] == primary:
@@ -534,6 +540,7 @@ def _write_field(
                         o.roi_radius,
                         unit,
                         *regions,
+                        *source_label,
                     ]
                 )
             # This index must be written from the exact branch that emits the
@@ -560,12 +567,13 @@ def _write_field(
                     label,
                     main,
                     signal_unit,
-                    size_method,
+                    "人工轮廓等效直径" if o.id in meta[t].get("manualContours", {}) else size_method,
                     *final_size(meta[t]["objects"][i]),
                     clarity_label,
                     STABILITY_LABELS[stability],
                     STABILITY_REASONS[stability_reason],
                     *main_regions,
+                    *source_label,
                 ]
             )
         if validating:
@@ -979,6 +987,11 @@ def write_results(
                             *region_signal.WIDTH_HEADERS,
                         ]
                     )
+                if key in ("observations", "signals") and any(
+                    fr.get("manualContours") for f in fields for fr in f["frames"]
+                ):
+                    writers["contour_source"] = True
+                    extra.append("轮廓来源")
                 writer.writerow([*HEADERS[key], *extra])
                 writers[key] = writer
             if top_n is not None:

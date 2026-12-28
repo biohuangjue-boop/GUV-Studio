@@ -9,6 +9,7 @@ cannot establish whether an image really shows the same vesicle over time.
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import sqlite3
@@ -67,6 +68,8 @@ def read_measurements(root, metadata, totals):
         objects, keys = fr["objects"], fr["candidateKeys"]
         check(len(objects) == len(keys) == len(set(keys)), location + " · 候选号缺失或重复")
         tracks = {}
+        manual = set()
+        edits = fr.get("manualContours", {})
         for obs, candidate in zip(objects, keys):
             track = obs[0]
             where = f"{location} · {track}"
@@ -74,6 +77,18 @@ def read_measurements(root, metadata, totals):
             check(candidate and len(obs) >= 26, where + " · 候选或实测记录不完整")
             check(set(obs[13]) == channel_keys[i] == set(obs[25]), where + " · 核心或膜区通道不完整")
             tracks[track] = (candidate, obs[8])
+            if track in edits:
+                edit = edits[track]
+                check(str(obs[14]).startswith("原图人工"), where + " · 人工轮廓与边界来源不符")
+                points = edit["points"]
+                check(3 <= len(points) <= 1024 and len(obs[10]) == 2 * len(points), where + " · 人工轮廓不完整")
+                if edit["original"] is None:
+                    expected = hashlib.sha256(f"manual/{track}/{t}".encode()).hexdigest()[:32]
+                    check(candidate == expected, where + " · 补画观测的独立候选号不符")
+                    manual.add(track)
+                else:
+                    check(edit["original"][0] == track, where + " · 人工修正改变了编号")
+                totals["manualEdits"] += 1
             row = next_row(detail, len(dh), "逐帧GUV实测明细.csv")
             check(
                 (row[0], int(row[3]), int(row[4]), row[6], row[7], row[8])
@@ -110,7 +125,8 @@ def read_measurements(root, metadata, totals):
             totals["pending"] += int(obs[8] == "身份待定")
         totals["observations"] += len(tracks)
         totals["frames"] += 1
-        return dict(t=t, tracks=tracks, source=fr.get("sourceFile"), candidates=fr["candidates"])
+        check(not edits.keys() - tracks.keys(), location + " · 人工修正缺少观测")
+        return dict(t=t, tracks=tracks, additions=manual, source=fr.get("sourceFile"), candidates=fr["candidates"])
 
     with (
         file_in(root, "results/逐帧GUV实测明细.csv").open(encoding="utf-8-sig", newline="") as d,
@@ -161,7 +177,9 @@ def check_catalog(db, field):
         # Catalog snapshots precede identity assignment. Duplicate candidates
         # can remain in the archive without contributing a measured observation.
         check(len(seen) <= fr["candidates"] <= count, where + " · 候选总数不符")
-        check(seen == expected.keys(), where + " · 候选库缺少轨迹关联")
+        # New hand-drawn observations have provenance in the edit layer only.
+        # Verify the complete immutable automatic catalog independently.
+        check(seen == expected.keys() - fr["additions"], where + " · 候选库与自动轨迹关联不符")
         assigned += len(seen)
     (total,) = db.execute("SELECT COUNT(track) FROM membership WHERE version=?", (version,)).fetchone()
     check(assigned == total, f"{key} · 候选库有额外的轨迹关联")

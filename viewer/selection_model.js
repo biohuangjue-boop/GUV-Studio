@@ -42,7 +42,13 @@ window.GUVSignalColumns=(()=>{
   function difference(saved){
     return regionValid(saved,0)&&regionValid(saved,5)?saved[0]-saved[5]:null;
   }
-  return {name,names,brightfieldOnly,labelFor,zones,regions,regionHeaders,regionValues,coreValid,regionValid,delta,difference,unavailable,widthHeaders,widths};
+  function outlineSource(frame,id){
+    const method=frame?.manualContours?.[id]?.method;
+    if(!method)return "自动识别";
+    const labels={circle:"手动画圆",free:"自由勾画",previous:"沿用上一帧",snap:"智能贴边",propagate:"局部追踪"};
+    return labels[method]||"人工修正";
+  }
+  return {name,names,brightfieldOnly,labelFor,zones,regions,regionHeaders,regionValues,coreValid,regionValid,delta,difference,unavailable,widthHeaders,widths,outlineSource};
 })();
 
 // Use saved identities and original measurements. Manual removals are applied
@@ -150,7 +156,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   }
   function observation(field,o,provisional){
     const ratio=spatialScale(field);
-    const circle=field.circleSize&&o[14]?.startsWith("原图");
+    const circle=field.circleSize&&o[14]?.startsWith("原图")&&o[14]!=="原图人工自由轮廓";
     const diameter=GUVReliable.diameter(o,field.circleSize);
     const area=GUVReliable.area(o,field.circleSize);
     const fit=circle&&o[18]?.[2]>0?o[18]:null;
@@ -323,14 +329,14 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   const shapeValues=o=>o?.raw?.[27]?[o.raw[19],...o.raw[27]]:Array(7).fill(null);
   function download(){
     const {write,save}=csvFile("入选明细_所有视野逐球逐帧各通道.csv");
-    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor(fields)),...shapeHeaders]);
+    write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor(fields)),...shapeHeaders,"轮廓来源"]);
     for(const field of fields){
-      for(const frame of view(field).frames){
+      for(const [t,frame] of view(field).frames.entries()){
         for(const o of frame.objects){
           for(const channel of field.channels){
             const v=o.signals[channel.id];
             write([field.key,field.label,frame.n,frame.minute,o.id,o.provisional?"身份待定":"明确",
-              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o)]);
+              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o),columns.outlineSource(field.frames[t],o.id)]);
           }
         }
       }
@@ -343,7 +349,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(!track)return;
     const {write,save}=csvFile(id+"_逐帧实测.csv");
     write(["视野编号","视野","原始帧","时间(min)","GUV编号","本帧入选","说明","编号状态","检测直径",
-      "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor([field])),...shapeHeaders]);
+      "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor([field])),...shapeHeaders,"轮廓来源"]);
     field.frames.forEach((fr,t)=>{
       const o=track.all.get(t),kept=o&&!track.candidate&&!track.removed&&track.rows.has(t);
       const note=!o?"本帧缺测":track.removed?"已移除":kept?(track.added?"手动加入":"入选"):
@@ -352,7 +358,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
         const v=o?.signals[channel.id];
         write([field.key,field.label,fr.sourceFrame,fr.minute,id,kept?"是":"否",note,
           !o?"缺测":o.provisional?"身份待定":"明确",o?.detectedDiameter,o?.d,o?.area,field.spatialUnit,
-          channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o)]);
+          channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o),o?columns.outlineSource(fr,id):"缺测"]);
       }
     });
     save();
@@ -441,12 +447,13 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     const state=flow.read();
     return !!(state&&!state.next&&(state.draft||state.incomplete)&&!flow.liveFilters(state));
   }
-  async function confirm(progress,eventDetection,shapeMode){
+  async function confirm(progress,eventDetection,shapeMode,contour=null){
     if(pending())throw Error("请先完成参数调整，再确认名单。");
     manual.refresh();
     if(!flow.same(lists(manual.current),current))throw Error("名单已在其他窗口修改，请刷新复核。");
     const selection=flow.liveFilters(flow.read());
-    return flow.run({action:"confirm",...current,eventDetection,...(shapeMode?{shapeMode}:{}),...(selection?{selection}:{})},progress);
+    const request=contour?{action:"contour",contour}:{action:"confirm"};
+    return flow.run({...request,...current,eventDetection,...(shapeMode?{shapeMode}:{}),...(selection?{selection}:{})},progress);
   }
   const sheet={fields,view,selectedFrames,groupValues,csvFile,sync,hasRegions,savedOnly,get pending(){return pending();}};
   if(savedOnly)return Object.freeze(sheet);

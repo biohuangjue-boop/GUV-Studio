@@ -31,6 +31,8 @@
   <script src="review_data.js" defer></script>
   <link rel="stylesheet" href="acquisition.css">
   <script src="acquisition.js" defer></script>
+  <link rel="stylesheet" href="contour_editor.css">
+  <script src="contour_editor.js" defer></script>
   <script src="viewer.js" defer></script>
 </head>
 <body>
@@ -198,6 +200,7 @@
           <summary>导出与更多</summary>
           <div>
         <button id="download-single" type="button" hidden data-tip="仅导出当前选中编号的原始实测，标明每帧是否入选。">导出当前单球 CSV</button>
+        <a id="contour-audit" href="results/人工轮廓修正记录.csv" download hidden>轮廓修正记录 CSV</a>
         <button id="download" type="button" hidden data-tip="导出所有视野内每个入选编号的逐帧、逐通道实测数据。">导出入选明细 CSV</button>
         <button id="primary" type="button" hidden data-tip="按当前名单汇总每个视野、每帧和每个通道的实测值。">导出入选组汇总 CSV</button>
         <button id="tail-download" type="button" hidden data-tip="导出本视野提前结束的原始轨迹、已检查的帧和可疑编号。包含未入选轨迹，不改变统计。">轨迹末端核查 CSV</button>
@@ -416,6 +419,8 @@
               <h2 id="selected"></h2>
               <button type="button" id="include-track" class="soft" hidden>加入整条轨迹</button>
               <button type="button" id="mask-frame" class="soft" title="只调整这一帧是否计入统计，保留原始观测和整条轨迹。" hidden>排除本帧</button>
+              <button type="button" id="edit-contour" hidden>修正轮廓</button>
+              <p id="contour-source" class="meta" hidden></p>
               <p id="trackInfo" role="status" tabindex="0" class="meta"></p>
               <div id="tail-note" hidden><span id="tail-text" role="status"></span>
                 <button type="button" id="tail-jump" class="text-button" data-tip="并排显示最后一次实测与有代表性的后续帧。仅对照画面，不修改统计对照帧或实际测量值。">对照画面</button>
@@ -549,6 +554,59 @@
       </div>
     </section>
   </main>
+  <dialog id="contour-editor" aria-labelledby="contour-title">
+    <div class="ce-bar">
+      <div><h2 id="contour-title">修正轮廓</h2><p id="ce-info"></p></div>
+      <button type="button" id="ce-close" class="soft">关闭</button>
+    </div>
+    <div class="ce-layout">
+      <div class="ce-image">
+        <div class="ce-strip">
+          <select id="ce-channel" aria-label="显示通道"></select>
+          <label><input type="checkbox" id="ce-overlay" checked>轮廓</label>
+          <button type="button" id="ce-minus" aria-label="缩小">−</button>
+          <button type="button" id="ce-plus" aria-label="放大">＋</button>
+          <button type="button" id="ce-center">定位</button>
+        </div>
+        <canvas id="ce-canvas" width="960" height="960" aria-label="在原图上修正单球轮廓"></canvas>
+        <div class="ce-legend"><span id="ce-frame"></span><span id="ce-line"></span><span id="ce-old">虚线 · 原轮廓</span></div>
+      </div>
+      <div class="ce-tools">
+        <div class="ce-pair">
+          <button type="button" id="ce-previous">沿用上一帧</button>
+          <button type="button" id="ce-snap">智能贴边</button>
+        </div>
+        <div id="ce-modes" role="group" aria-label="绘图工具">
+          <button type="button" data-mode="adjust">微调</button>
+          <button type="button" data-mode="circle">画圆</button>
+          <button type="button" data-mode="free">自由勾画</button>
+          <button type="button" data-mode="pan">平移</button>
+        </div>
+        <p id="ce-instruction"></p>
+        <div id="ce-size" hidden></div>
+        <div class="ce-pair">
+          <button type="button" id="ce-undo">撤销一步</button>
+          <button type="button" id="ce-restore" hidden>恢复自动结果</button>
+        </div>
+        <details id="ce-neighbors">
+          <summary>局部重追</summary>
+          <div class="ce-strip">
+            <label>前 <select id="ce-before" aria-label="向前追踪帧数"></select> 帧</label>
+            <label>后 <select id="ce-after" aria-label="向后追踪帧数"></select> 帧</label>
+            <button type="button" id="ce-run">预览</button>
+          </div>
+          <p id="ce-hint">以当前轮廓为起点。先看原图，再勾选要保存的邻帧。</p>
+          <div id="ce-results"></div>
+          <p id="ce-warning"></p>
+        </details>
+        <p id="ce-note"></p>
+      </div>
+    </div>
+    <div class="ce-bar">
+      <p id="ce-progress" role="status"></p>
+      <button type="button" class="primary" id="ce-save">保存新版本并重测</button>
+    </div>
+  </dialog>
   
 </body>
 </html>

@@ -280,6 +280,7 @@ class _Handler(BaseHTTPRequestHandler):
         draft = parts == ["review-api", "draft"]
         marks = parts == ["review-api", "marks"]
         preview = parts == ["review-api", "region-preview"]
+        contour = parts == ["review-api", "contour-preview"]
         window = parts == ["review-api", "window-preview"]
         planning = parts == ["review-api", "plan"]
         cancelling = parts == ["review-api", "cancel"]
@@ -287,6 +288,7 @@ class _Handler(BaseHTTPRequestHandler):
             not marks
             and not draft
             and not preview
+            and not contour
             and not window
             and not planning
             and not cancelling
@@ -348,6 +350,17 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 self._json(200, value)
                 return
+            if contour:
+                if session.active is not None:
+                    self._json(409, dict(message="桌面任务完成后可继续修正轮廓。"))
+                    return
+                try:
+                    value = session.contour_preview.read(project.root, decoded)
+                except Exception as exc:
+                    self._json(422, dict(message="轮廓预览未完成。" + str(exc)))
+                    return
+                self._json(200, value)
+                return
             if preview:
                 try:
                     value = session.region_preview.read(project.root, decoded)
@@ -392,6 +405,9 @@ class DesktopReviewServer:
         from guvstudio.review.region_preview import RegionPreview
 
         self.region_preview = RegionPreview()
+        from guvstudio.review.contour_preview import ContourPreview
+
+        self.contour_preview = ContourPreview()
         from guvstudio.review.window import WindowPreview
 
         self.window_preview = WindowPreview()
@@ -551,11 +567,18 @@ class DesktopReviewServer:
             from guvstudio.review.apply import apply
 
             with self.shared_workers.bind() if self.shared_workers is not None else nullcontext():
-                output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
+                if settings["action"] == "contour":
+                    cached = self.contour_preview.take(project.root)
+                    output = Path(apply(project.root, settings, progress, self.cancelled.is_set,
+                                        contour_snapshot=cached))
+                else:
+                    self.contour_preview.take(None)
+                    output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
             page, message = {
                 "trial": ("GUV预览.html", "试跑完成"),
                 "full": ("单球原图与轨迹.html", "全段测量完成，请复核"),
                 "confirm": ("正式统计/index.html", "已确认并导出正式统计"),
+                "contour": ("单球原图与轨迹.html", "轮廓已保存，已更新测量与统计"),
             }[settings["action"]]
             if output == project.root and settings["action"] != "confirm":
                 message = "参数和名单未变，继续使用当前项目"

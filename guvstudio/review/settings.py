@@ -17,6 +17,14 @@ def review_filters(raw):
 
 def validate_update(raw):
     lists = {"includedIds", "excludedIds", "excludedObservations"}
+    if isinstance(raw, dict) and raw.get("action") == "contour":
+        from guvstudio.review.contour_preview import validate_batch
+
+        edit = raw.get("contour")
+        validate_batch(edit)
+        remaining = {k: v for k, v in raw.items() if k != "contour"}
+        validate_update(dict(remaining, action="confirm"))
+        return raw
     if (
         isinstance(raw, dict)
         and raw.get("action") == "confirm"

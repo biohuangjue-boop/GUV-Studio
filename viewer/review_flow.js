@@ -367,7 +367,8 @@ window.GUVReviewFlow=function(study){
     if(old?.signature===signature)return old;
     if(!savedIds.has(field))savedIds.set(field,GUVReliable.idsFrom(field));
     const fits=field.simpleFits||{},current=field.trackingProfile?.selected,actual=trackingFit==="recommended"?(fits.recommended||current):trackingFit;
-    const mapped=actual!==current?fits.profiles?.[actual]:null,missingProfile=actual!==current&&!mapped;
+    // A manually inserted observation has no identity in precomputed alternate fits.
+    const mapped=actual!==current&&!field.manualGapCount?fits.profiles?.[actual]:null,missingProfile=actual!==current&&!mapped;
     const linkKey=JSON.stringify([relink,actual]);
     const replay=old?.linkKey===linkKey?old.replay:GUVRelink.evaluate(field,mapped||savedIds.get(field),relink,!!mapped,def.relink,actual);
     const result=GUVStability.select(field,replay.ids,range,clearOnly,level,stability,t,topN,

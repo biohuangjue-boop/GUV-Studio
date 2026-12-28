@@ -48,6 +48,7 @@ def main():
             run("node", "--max-old-space-size=64", "--test", "tests/review_data.test.cjs")
             run(
                 "node", "--test", "tests/review_ui_workspace.test.cjs", "tests/manual.test.cjs",
+                "tests/contour_editor.test.cjs",
                 "tests/review_drafts.test.cjs", "tests/signal_exports.test.cjs", "tests/review_stream.test.cjs",
                 "tests/shape_report.test.cjs", "tests/fixed_shape.test.cjs", "tests/morphometry.test.cjs",
             )
