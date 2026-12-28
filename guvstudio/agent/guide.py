@@ -20,7 +20,7 @@ def guidance(scope):
         parts.append("Use guv_inspect only for authorized images relative to the input root.")
     if scope.allow_run:
         parts.append(
-            "Only start jobs on request. Use a stable request_id for retries and poll guv_job with the "
+            "Use a confirmed local record_id from Studio for guv_analyze. Only start jobs on request. Use a stable request_id for retries and poll guv_job with the "
             "returned job until succeeded or another terminal status. Extending a trial requires approval."
         )
     else:
@@ -68,6 +68,7 @@ def guide(scope):
                         "source": "<relative file or series>",
                         "mode": "trial",
                         "trial_frames": 3,
+                        "record_id": "<record_id>",
                         "request_id": "example-trial-01",
                     },
                     "Replace request_id with a unique ID for this request. Read result.job.",

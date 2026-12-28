@@ -245,6 +245,11 @@ class SimplePanel(ttk.Frame):
         title.pack(fill="x")
         ttk.Label(title, text="输入数据", style="Title.TLabel").pack(side="left")
         ttk.Label(title, textvariable=self.summary, style="Badge.TLabel").pack(side="right")
+        self.protocol_button = ttk.Button(
+            self.input, text="提交实验记录 · 选择 PDF", command=app.protocol_dialog, style="Action.TButton"
+        )
+        self.protocol_button.pack(fill="x", pady=(9, 0))
+        hint(self.protocol_button, "分析前提交 PDF，核对条件与分组。自动提取不可用时可离线填写。")
         self.drop_target = tk.Label(
             self.input,
             text="拖入图像、视频或图片文件夹",
@@ -699,6 +704,9 @@ class SimplePanel(ttk.Frame):
             self.pick_points = []
             self.show_input_card()
         self.source_signature = signature
+        ids = {src.record_id for _, src in signature}
+        revision = ids.pop() if len(ids) == 1 else None
+        self.protocol_button.configure(text=("实验记录已提交 · " + revision[:12] + "  /  编辑") if revision else "提交实验记录 · 选择 PDF")
         if signature:
             self.summary.set(f"已载入 {len(signature)} 份")
             self.empty_hint.pack_forget()
@@ -1083,7 +1091,7 @@ class SimplePanel(ttk.Frame):
         title = "运行全段并复核"
         note = "保留所有检出结果，复核后生成正式统计"
         if not app.sources:
-            note = "拖入原图或打开已有项目"
+            note = "添加原图或打开已有项目"
             if self.detached_trial:
                 title = "继续试跑复核"
                 note = "可在试跑复核页调整设置并运行全段"
@@ -1164,7 +1172,7 @@ class SimplePanel(ttk.Frame):
 
     def start(self, trial):
         app = self.app
-        if app.busy or not app.sources:
+        if app.busy or not app.sources or not app.ready():
             return
         if not self.check_trial_draft():
             return

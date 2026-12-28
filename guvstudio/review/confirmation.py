@@ -251,7 +251,9 @@ def confirm(
     source_path = project.root / "data/study.js"
     with source_path.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    source = dict(study=study["study"], sha256=digest)
+    from guvstudio.records.submission import project_id
+
+    source = dict(study=study["study"], sha256=digest, record_id=project_id(project.root))
     name = project.root.name
     if state == "confirmed" and "_已确认" in name:
         name = name.rsplit("_已确认", 1)[0]

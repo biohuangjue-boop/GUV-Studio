@@ -58,6 +58,9 @@ def run(folder):
             (image if n != 1 else image.crop((0, 0, 90, 80))).save(data / f"frame{n}.png")
         app.import_files([data])
         finish()
+        from protocol_fixture import submit_desktop
+
+        submit_desktop(app, folder)
         p.outline_box.current(1)
         p.change_outline_mode()
         p.use_trial.set(True)
@@ -66,6 +69,7 @@ def run(folder):
         assert errors and "尺寸" in str(errors.pop()), (errors, app.status.get())
         assert not p.trial and not list((folder / "results").glob("*.running"))
         image.save(data / "frame1.png")
+        submit_desktop(app, folder)
         p.run_button.invoke()
         finish()
         assert not errors and p.trial, (errors, app.status.get())

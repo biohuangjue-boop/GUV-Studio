@@ -92,6 +92,8 @@ def status(scope, job):
         if data["status"] not in FINISHED and (folder / "cancel").is_file():
             data["status"] = "cancelling"
         data["elapsed_seconds"] = round(max(0, now - data["created"]), 2)
+    if data.get("status") == "succeeded" and data.get("project"):
+        scope.project(data["project"])
     data.pop("pid", None)
     return data
 
@@ -158,7 +160,13 @@ def start(scope, task, args):
     if folder.exists():
         return reuse()
     if task == "guv_analyze":
+        from guvstudio.records.submission import read
+
         scope.source(args["source"])
+        try:
+            read(args["record_id"])
+        except ValueError as exc:
+            raise RequestError(str(exc)) from None
     else:
         require(
             task == "guv_extend_trial" and scope.project(args["project"]).stage == "trial",

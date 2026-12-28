@@ -93,7 +93,13 @@ def exercise(root, folder):
     elif sys.platform == "darwin":
         root.after_cancel(app.drop_timer)
         app.enable_drop()
-        assert app.drop is not None and not hasattr(p, "update_button")
+        from tkinter import TkVersion
+
+        if TkVersion >= 9:
+            assert app.drop is None and not p.drop_available
+        else:
+            assert app.drop is not None
+        assert not hasattr(p, "update_button")
     testdata = folder / "sequence"
     make_sequence(testdata)
     app.import_files(list(reversed(sorted(testdata.glob("*.png")))))
@@ -105,6 +111,9 @@ def exercise(root, folder):
     app.import_files([testdata])
     wait(lambda: not app.busy)
     assert len(app.sources) == 1
+    from protocol_fixture import submit_desktop
+
+    submit_desktop(app, folder)
     p.use_trial.set(True)
     p.detection_box.current(2)
     p.change_detection_policy()

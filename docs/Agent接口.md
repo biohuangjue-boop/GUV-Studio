@@ -130,12 +130,14 @@ $read = @('--projects', '.\results', '--inputs', '.\images')
 
 ## 可选计算
 
+请先在 Studio 或[记录命令行](实验记录Agent.md)提交对应的实验记录，将复制的版本号替换到下方 record_id。
+
 明确指定原图与项目的父目录。默认只允许读取，增加 `--allow-run` 才开放计算。不要将整个磁盘作为授权目录。以下示例的目录和文件名需要换成本地实际值。
 
 ```powershell
 $roots = @('--projects', '.\results', '--inputs', '.\images', '--allow-run', '--max-workers', '4')
 @{source='example.czi'} | ConvertTo-Json -Compress | & $agent @roots call guv_inspect --stdin
-$trial = @{source='example.czi'; mode='trial'; trial_frames=3; request_id='example-run-1'}
+$trial = @{record_id='替换为提交返回的64位版本号'; source='example.czi'; mode='trial'; trial_frames=3; request_id='example-run-1'}
 $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdin | ConvertFrom-Json
 @{job=$r.result.job} | ConvertTo-Json -Compress | & $agent @roots call guv_job --stdin
 ```

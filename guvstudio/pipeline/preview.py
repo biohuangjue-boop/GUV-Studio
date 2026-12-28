@@ -15,6 +15,9 @@ from guvstudio.tracking.enrollment import enrolled_indices
 
 
 def _prepare_preview(source, options, scene):
+    from guvstudio.records.submission import require_sources
+
+    require_sources([source])
     options.validate()
     data = source_io.source_data(source)
     scene = data.scenes[0] if scene is None else scene

@@ -60,6 +60,10 @@ def archive(root, progress=lambda *_: None, stopped=lambda: False):
     from guvstudio.project.templates import TEMPLATES, VIEWER, _uses_simple_viewer
 
     root = Path(root).resolve()
+    from guvstudio.records.submission import LINK, project_id
+
+    if any((root / name).exists() for name in ("分析参数.json", "data/study.js", LINK, "index.html")):
+        project_id(root)
     target = root.with_name(root.name + ".zip")
     tmp = target.with_suffix("." + uuid4().hex + ".tmp")
 
@@ -77,7 +81,11 @@ def archive(root, progress=lambda *_: None, stopped=lambda: False):
     replaced = {*templates, SNAPSHOT_NAME}
     from guvstudio.project.files import project_files
 
-    files = [(path, size) for path, _, size in project_files(root, check, skip=replaced)]
+    files = [
+        (path, size) for path, _, size in project_files(root, check, skip=replaced)
+        if "实验记录" not in path.name and path.name.lower() not in ("key.txt", "link.txt")
+        and not path.name.lower().endswith((".bak", ".pdf", ".local.json"))
+    ]
     unit = 1024 * 1024
     total = max(1, sum(size for _, size in files))
     completed = 0
