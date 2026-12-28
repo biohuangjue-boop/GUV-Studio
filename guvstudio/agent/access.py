@@ -115,6 +115,16 @@ class Scope:
             )
             project_file(folder, MANIFEST)
             project_file(folder, STUDY)
+        from guvstudio.records.submission import project_id
+
+        try:
+            project_id(folder)
+        except ValueError as exc:
+            if require_data:
+                raise RequestError(str(exc)) from None
+            from dataclasses import replace
+
+            return replace(entry, fields=0, frames=None, observations=None, has_report=False, issue=str(exc))
         return entry
 
     def source(self, name):

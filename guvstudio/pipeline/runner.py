@@ -378,6 +378,9 @@ def run(
             sequence_tracking=False,
         )
 
+    from guvstudio.records.submission import require_sources
+
+    require_sources(sources)
     plan, req = _plans(sources, options, first_source_number, req, progress, cancel)
     if not plan:
         raise ValueError("没有可分析的视野。")

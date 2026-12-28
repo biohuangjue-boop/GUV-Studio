@@ -460,6 +460,7 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
         from guvstudio.project.templates import VIEWER as templates
 
         if preview:
+            copy(project.root / "分析参数.json", stage / "分析参数.json")
             (stage / "data").mkdir(parents=True)
             for name in ["参数与追踪复核.html", "track_compare.css", "track_compare.js", "reliable_tracks.js"]:
                 copy(templates / name, stage / name)

@@ -63,7 +63,7 @@ def batch(executable, work, name, payload, *, timeout=240):
     return path
 
 
-def verify_agent(installed, portable, work, microscopy, formal):
+def verify_agent(installed, portable, work, microscopy, formal, record_id):
     def run(exe, args, payload=None):
         data = None if payload is None else json.dumps(payload, ensure_ascii=False).encode("utf8")
         response = call([exe, *args], work, data=data)
@@ -146,6 +146,7 @@ def verify_agent(installed, portable, work, microscopy, formal):
     source = tool("guv_inspect", source=microscopy.name)
     check(source["frames_first_field"] == 5 and source["primary_channel"] == 2, "Agent source")
     job = dict(
+        record_id=record_id,
         request_id="sample-trial",
         source=microscopy.name,
         locator_channel=1,
@@ -365,6 +366,12 @@ def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
         compression="lzw",
     )
     source = dict(path=str(microscopy), egfp=1, membrane=0, locator_channel=0, z=0, pixel_um=0.2)
+    from unittest.mock import patch
+    from protocol_fixture import submitted
+    from guvstudio.core.models import Source
+
+    with patch.dict(os.environ, LOCALAPPDATA=str(work / "profile")):
+        source["record_id"] = submitted(work, Source(**source))
     strategy = dict(candidate_mode="free_outline", detection_policy="quantity")
     ranges = {"µm": [0, 0]}
     trial = batch(
@@ -429,7 +436,7 @@ def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
             check(digest(original) == digest(folder / name), "Missing offline project help")
     check("../数据简表.html" in (formal / "正式统计/index.html").read_text("utf8"), "Missing metrics link")
     check("custom-export" in (full / "单球原图与轨迹.html").read_text("utf8"), "Missing custom export")
-    verify_agent(agent, portable_agent, work, microscopy, formal)
+    verify_agent(agent, portable_agent, work, microscopy, formal, source["record_id"])
     return audit
 
 

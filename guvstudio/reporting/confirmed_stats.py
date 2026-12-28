@@ -879,7 +879,10 @@ def finalize(
     done = 0
     from guvstudio.project.staging import staged_directory
 
+    from guvstudio.records.submission import link, project_id as submitted_id
+
     with staged_directory(final, check) as stage:
+        link(stage, submitted_id(project.root))
         reports, graphs = [], []
         # Variant packages may mix fixed circles with per-observation core apertures.
         baseline_only = all(s["variantKey"] == "baseline" for _, _, s, _ in chosen)

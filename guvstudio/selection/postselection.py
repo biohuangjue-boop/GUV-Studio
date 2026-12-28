@@ -77,6 +77,9 @@ def load_project(path):
     source = folder / STUDY
     if not source.is_file():
         raise ValueError("该目录缺少 data/study.js")
+    from guvstudio.records.submission import project_id
+
+    project_id(folder)
     study = read_study(source)
     fields = study.get("fields", [])
     if not fields or any(f.get("cohortMode") != "all_frames" for f in fields):
@@ -730,6 +733,9 @@ def _write_field(selection, writers, cancel, progress):
 
 def export_selection(project, spec, destination, field_keys=None, progress=None, cancel=None):
     """Export a complete snapshot, atomically publishing it only after all streams close."""
+    from guvstudio.records.submission import link, project_id
+
+    record_id = project_id(project.root)
     requested = None if field_keys is None else set(field_keys)
     fields = [f for f in project.fields if requested is None or f["key"] in requested]
     if not fields or (requested is not None and requested != {f["key"] for f in fields}):
@@ -767,6 +773,7 @@ def export_selection(project, spec, destination, field_keys=None, progress=None,
     from guvstudio.project.staging import staged_directory
 
     with staged_directory(target, lambda: _check_cancel(cancel)) as stage:
+        link(stage, record_id)
         with ExitStack() as stack:
             writers = {}
             for key, (filename, columns) in headers.items():

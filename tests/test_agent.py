@@ -204,7 +204,7 @@ class ToolContracts(unittest.TestCase):
                 {"relink_level": 13},
                 {"max_diameter": 1, "min_diameter": 5},
             ):
-                args = {"source": ".", "request_id": "sample", **extras}
+                args = {"source": ".", "request_id": "sample", "record_id": "0" * 64, **extras}
                 self.assertFalse(call(self.write, "guv_analyze", args)["ok"], extras)
         self.assertFalse(call(self.s, "guv_projects", {"limit": 10000})["ok"])
         self.assertFalse(call(self.s, "guv_job", {"job": ".."})["ok"])
@@ -306,9 +306,12 @@ class TestAgentWorkflow(unittest.TestCase):
         cls.addClassCleanup(cls.env.stop)
         inputs = base / "原图"
         inputs.mkdir()
-        sample(inputs / "sample.ome.tif")
+        from protocol_fixture import submitted
+
+        src = sample(inputs / "sample.ome.tif")
         cls.api = Scope(base / "results", inputs, True, 2)
         cls.options = dict(
+            record_id=submitted(base, src),
             request_id="test-001",
             source="sample.ome.tif",
             candidate_mode="free_outline",

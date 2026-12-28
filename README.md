@@ -10,6 +10,10 @@ Windows x64 / macOS Apple Silicon · Python 3.13 · Tk / HTML
 
 [下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · **[五步入门](docs/quickstart.md)** · [参数、按钮和结果表速查](docs/controls.md) · [报告问题](https://github.com/biohuangjue-boop/GUV-Studio-Releases/issues/new/choose)
 
+## 本地实验记录版
+
+双击 `启动实验记录版.command` 使用此工作区版本。添加显微图像后选择「提交实验记录」，导入 PDF，核对条件与分组后再运行分析。支持自动提取、离线手填和草稿续填。详见[实验记录与分析权限](docs/实验记录Agent.md)。下方公开安装包不包含本地未发布的更改。
+
 在复核里查找编号，可从「单球数据」加入整条轨迹或补入其余实测帧。页面保留当前编号和帧，已排除的单帧仍然排除。详见[名单操作](viewer/阅读说明.md)。
 
 ## 复核时先看本视野的实际设置
@@ -75,6 +79,7 @@ Windows 上遇到拖入文件后退出，可改用「添加文件」。从 NAS �
 | 选入组帧、调接回力度、测量四个区域的平均荧光 | [按用途查参数](docs/controls.md) |
 | 收集反馈和准备新版 | [维护者指南](docs/反馈与更新.md) |
 | 接入本地 Agent 或脚本 | [JSON 命令行与 MCP](docs/Agent接口.md) |
+| 把 protocol 转成结构化实验记录 | [实验记录 Agent](docs/实验记录Agent.md) |
 | 查按钮、查输出文件 | [使用指南](viewer/阅读说明.md) |
 | 确认测量口径 | [分析方法](viewer/分析方法.md) |
 | 查看变化与复查版本 | [版本记录](CHANGELOG.md) · [提交和发布](CONTRIBUTING.md) |

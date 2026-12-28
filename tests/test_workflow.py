@@ -80,6 +80,10 @@ class Workflow(unittest.TestCase):
         cls.addClassCleanup(env.stop)
         cls.addClassCleanup(cls.close_reader)
         cls.src = sample(cls.root / "原图.ome.tif")
+        from dataclasses import replace
+        from protocol_fixture import submitted
+
+        cls.src = replace(cls.src, record_id=submitted(cls.root, cls.src))
         cls.trial = run(
             [cls.src],
             {"µm": [0, 0]},
@@ -153,6 +157,33 @@ class Workflow(unittest.TestCase):
         self.assertEqual(timer["updatePlan"]["kind"], "extend")
         self.assertEqual(timer["fields"][self.key]["replayed"], 3)
         self.assertEqual(plan_update(read_context(self.full), settings()).kind, "filter")
+
+    def test_revision_and_private_archive(self):
+        import shutil
+        from zipfile import ZipFile
+        from guvstudio.project.share import archive
+        from guvstudio.records.submission import attach, project_id
+
+        self.assertEqual(project_id(self.trial), self.src.record_id)
+        self.assertEqual(project_id(self.full), self.src.record_id)
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "legacy"
+            shutil.copytree(self.full, copy)
+            manifest = copy / "分析参数.json"
+            meta = json.loads(manifest.read_bytes())
+            del meta["record_id"], meta["protocol_inputs"]
+            manifest.write_text(json.dumps(meta), "utf8")
+            with self.assertRaises(ValueError):
+                load_project(copy)
+            with self.assertRaises(ValueError):
+                archive(copy)
+            attach(copy, self.src.record_id)
+            self.assertEqual(project_id(copy), self.src.record_id)
+            for name in ("实验记录.json", "实验记录.json.bak", "original.pdf"):
+                (copy / name).write_text("PRIVATE")
+            with ZipFile(archive(copy)) as data:
+                self.assertFalse(any("实验记录" in name or name.endswith(".pdf") for name in data.namelist()))
+                self.assertIn("legacy/分析参数.json", data.namelist())
 
     def test_noop_reuses_only_identical_draft(self):
         before = set(self.root.iterdir())

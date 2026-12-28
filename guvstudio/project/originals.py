@@ -25,6 +25,9 @@ def _attach(project, sources):
         sources = [models.Source(**s) for s in json.loads(file.read_text("utf8"))]
     if len(sources) != len(inputs):
         raise ValueError("原始数据份数与母项目不一致")
+    from guvstudio.records.submission import project_id, require_sources
+
+    record_id = project_id(project.root)
     restored = []
     for metadata, src in zip(inputs, sources, strict=True):
         data = source_io.source_data(src)
@@ -37,6 +40,7 @@ def _attach(project, sources):
         restored.append(
             replace(
                 src,
+                record_id=record_id,
                 egfp=metadata["egfp"],
                 membrane=metadata["membrane"],
                 z=metadata["z"],
@@ -46,6 +50,7 @@ def _attach(project, sources):
                 brightfield=metadata.get("brightfield"),
             )
         )
+    require_sources(restored)
     return restored
 
 

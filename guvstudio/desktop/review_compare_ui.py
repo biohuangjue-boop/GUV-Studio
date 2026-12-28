@@ -433,7 +433,10 @@ class ReviewDialog:
     def load(self):
         old = self.project
         try:
+            from guvstudio.records.submission import project_id
+
             project = project_folder(self.project_var.get())
+            project_id(project)
             if old == project:
                 return True
             self.project = project
