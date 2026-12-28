@@ -20,7 +20,7 @@ from guvstudio.reporting.statistics import (
 )
 from guvstudio.reporting.tables import write_open_tables
 from guvstudio.review.settings import review_filters
-from guvstudio.selection.best_tracks import AUDIT_NAME
+from guvstudio.selection.best_tracks import AUDIT_NAME, METHOD
 from guvstudio.selection.clear_rules import saved as saved_clarity
 from guvstudio.selection.cohort import normalize as normalize_cohort
 from guvstudio.selection.observation_filter import normalize as normalize_frames
@@ -101,6 +101,7 @@ def _matches(root, source, excluded, included, events, selection, masks, shape_m
             and study["smartAnalysis"].get("selection") == SIZE_SELECTION
             and config.get("confirmedFrom") == source
             and config.get("groupSummaryVersion") == _group_version(study)
+            and (config.get("topN") is None or config.get("rankingVersion") == METHOD["version"])
             and config.get("excludedIds", {}) == excluded
             and config.get("excludedObservations", {}) == masks
             and config.get("reviewSelection") == selection
@@ -161,6 +162,10 @@ def prepare_selection(study, selection, excluded_ids, included_ids, excluded_obs
         )
         study["fields"] = [dict(f, smartSizeRange=smart["ranges"][f["spatialUnit"]]) for f in study["fields"]]
         selection = dict(selection, cohort=chosen)
+    if opts.get("topN") is not None:
+        opts["rankingVersion"] = METHOD["version"]
+    else:
+        opts.pop("rankingVersion", None)
     previous_masks = opts.get("excludedObservations", {})
     masks = normalize_frames(
         previous_masks if excluded_observations is None else excluded_observations, study["fields"]
@@ -252,12 +257,21 @@ def confirm(
     with source_path.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     source = dict(study=study["study"], sha256=digest)
+    from guvstudio.library import experiment
+
+    source_record = experiment.load(project.root)
+    record_version = source_record["version"] if source_record else None
     name = project.root.name
     if state == "confirmed" and "_已确认" in name:
         name = name.rsplit("_已确认", 1)[0]
     suffix = ""
-    if masks or excluded or included or state == "confirmed" or events or selection or shape_mode != "basic":
+    if (record_version or opts.get("topN") is not None or masks or excluded or included
+            or state == "confirmed" or events or selection or shape_mode != "basic"):
         identity = [digest, excluded, included, _group_version(study)]
+        if opts.get("topN") is not None:
+            identity.append({"rankingVersion": METHOD["version"]})
+        if record_version:
+            identity.append({"experimentVersion": record_version})
         if shape_mode != "basic":
             identity.append({"shapeMode": shape_mode})
         if shape_mode == "cluster":
@@ -273,23 +287,27 @@ def confirm(
         signature = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf8")
         suffix = "_" + hashlib.sha256(signature).hexdigest()[:12]
     final = project.root.with_name(name + "_已确认" + suffix)
+
+    def equivalent(path):
+        return (_matches(path, source, excluded, included, events, selection, masks, shape_mode)
+                and experiment.load(path) == source_record)
+
     if final.exists():
-        if _matches(final, source, excluded, included, events, selection, masks, shape_mode):
+        if equivalent(final):
             return final
         final = final.with_name(final.name + "_" + digest[:12])
     if final.exists():
-        if _matches(final, source, excluded, included, events, selection, masks, shape_mode):
+        if equivalent(final):
             return final
         raise FileExistsError(
             "确认目录已存在且内容与本草稿不符，原目录已保留。请将草稿复制到其他位置后确认。"
         )
 
-    def equivalent(path):
-        return _matches(path, source, excluded, included, events, selection, masks, shape_mode)
-
     with staged_directory(final, check, accept_existing=equivalent) as stage:
         progress(0, 1, "正在保存本次确认的完整项目副本")
         copy_for_review(project, stage, check)
+        if experiment.load(stage) != source_record:
+            raise ValueError("确认期间实验记录已修改，请核对后再次确认。")
         opts.update(
             version=max(3, opts.get("version", 0)),
             stage="confirmed",

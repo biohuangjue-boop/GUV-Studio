@@ -155,6 +155,9 @@ class _Handler(BaseHTTPRequestHandler):
         if parts == ["review-api", "study"]:
             self._study(project)
             return
+        if parts == ["review-api", "experiment"]:
+            self._experiment(project)
+            return
         if parts == ["review-api", "draft"]:
             self._draft(project)
             return
@@ -230,6 +233,45 @@ class _Handler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError):
             self._json(503, dict(message="暂时读不到项目数据，请确认结果目录仍可访问。"))
 
+    def _experiment(self, project, body=None):
+        from guvstudio.library import experiment
+
+        session = self.server.session
+        if not project.current_templates:
+            self._json(404, dict(message="此项目不支持实验记录。"))
+            return
+        try:
+            if self.command != "POST":
+                self._json(200, dict(record=experiment.load(project.root), canArchive=bool(session.on_library)))
+                return
+            if not isinstance(body, dict):
+                raise ValueError("所提交的记录内容无效。")
+            if body.get("action") == "library" and set(body) == {"action", "base"}:
+                if not session.on_library:
+                    raise ValueError("请在桌面程序中打开项目库。")
+                record = experiment.load(project.root)
+                if (record or {}).get("version") != body["base"]:
+                    raise experiment.StaleExperiment("记录已改变，请先重新载入。")
+                session.on_library(project.root)
+                self._json(200, dict(message="请在桌面选择项目库，并核对要归档的版本。"))
+                return
+            if body.get("action") != "save" or set(body) != {"action", "base", "data"}:
+                raise ValueError("请选择保存实验记录或存入项目库。")
+            if not session.task_lock.acquire(blocking=False):
+                self._json(409, dict(message="分析正在另存版本，请在完成后核对当前项目再保存实验记录。"))
+                return
+            try:
+                record = experiment.save(project.root, body["data"], base=body["base"])
+            finally:
+                session.task_lock.release()
+            self._json(200, dict(record=record))
+        except experiment.StaleExperiment:
+            self._json(409, dict(message="其他窗口已保存新版。当前输入仍保留，请导出草稿后重新载入核对。"))
+        except (ValueError, TypeError) as exc:
+            self._json(422, dict(message=str(exc)))
+        except (OSError, RuntimeError):
+            self._json(503, dict(message="实验记录暂时不可用，请检查项目目录的连接和读写权限。"))
+
     def _draft(self, project, body=None):
         from guvstudio.review import drafts
 
@@ -278,6 +320,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         session, project, parts = route
         draft = parts == ["review-api", "draft"]
+        experiment_request = parts == ["review-api", "experiment"]
         marks = parts == ["review-api", "marks"]
         preview = parts == ["review-api", "region-preview"]
         contour = parts == ["review-api", "contour-preview"]
@@ -286,6 +329,7 @@ class _Handler(BaseHTTPRequestHandler):
         cancelling = parts == ["review-api", "cancel"]
         if (
             not marks
+            and not experiment_request
             and not draft
             and not preview
             and not contour
@@ -314,6 +358,9 @@ class _Handler(BaseHTTPRequestHandler):
             if len(body) != length:
                 raise ValueError("参数未读完")
             decoded = json.loads(body.decode("utf8"))
+            if experiment_request:
+                self._experiment(project, decoded)
+                return
             if draft:
                 self._draft(project, decoded)
                 return
@@ -400,6 +447,7 @@ class DesktopReviewServer:
         self.shared_workers = workers
         self.notify = notify
         self.on_draft = None
+        self.on_library = None
         self.activity = activity
         self.task_lock = task_lock if task_lock is not None else threading.Lock()
         from guvstudio.review.region_preview import RegionPreview

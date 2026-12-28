@@ -533,6 +533,13 @@ class ProjectDock:
             target = self.new() if self.active.busy else self.active
             target.import_files(paths)
 
+    def review_restored(self, project):
+        # Called on the library service thread. Tk interactions stay on the desktop.
+        app = self.active
+        if self.closing or app is None:
+            raise ValueError("请在桌面重新打开取回的项目。")
+        app.messages.put(("library_review", project))
+
     def for_result(self, project):
         # A result never replaces another project's unsaved parameters or its background progress.
         for app in self.cards:

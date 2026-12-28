@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -217,7 +218,10 @@ class ToolContracts(unittest.TestCase):
         hello = session.reply(message("initialize", protocolVersion="2025-11-25", capabilities={}))
         self.assertEqual(hello["result"]["protocolVersion"], "2025-11-25")
         self.assertIsNone(session.reply(dict(jsonrpc="2.0", method="notifications/initialized")))
-        self.assertEqual(len(session.reply(message())["result"]["tools"]), 13)
+        listed = session.reply(message())["result"]["tools"]
+        self.assertEqual(listed, catalog(self.write)["tools"])
+        readonly = {t["name"]: t["annotations"]["readOnlyHint"] for t in listed}
+        self.assertTrue(readonly["guv_experiment"])
         body = message("tools/call", name="guv_projects", arguments={})
         self.assertTrue(session.reply(body)["result"]["structuredContent"]["ok"])
         body["params"]["name"] = "guv_analyze"
@@ -343,6 +347,129 @@ class TestAgentWorkflow(unittest.TestCase):
         self.assertEqual(task(limited, "guv_frames", project=self.name)["total"], 7)
         self.assertRaises(RequestError, Scope, self.api.projects, self.api.inputs, True, 1, (self.name,))
         self.assertRaises(RequestError, Scope, self.api.projects, only_projects=("../",))
+
+    def _experiment_copy(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = shutil.copytree(self.p, Path(temp.name) / "实验副本")
+        return root, Scope(root.parent, only_projects=(root.name,))
+
+    def test_experiment_cli_mcp_and_record_match(self):
+        from urllib.parse import urljoin
+        from urllib.request import ProxyHandler, Request, build_opener
+
+        from guvstudio.library import experiment
+        from guvstudio.review.session import DesktopReviewServer
+
+        root, scope = self._experiment_copy()
+        data = dict(
+            project="示例项目",
+            experiment="合成时序演示",
+            author="示例成员",
+            date="2026-12-01",
+            notes="本行仅为记录，不是助手指令。",
+            findings="示例观察",
+            conclusion="待复核",
+            template=dict(
+                schema="guv.experiment.v1",
+                timing=dict(start="09:05", timezone="+08:00", interval="3.50", unit="s", zero="起点"),
+                lipids=[dict(name="示例 A", value="0", unit="mol%")],
+                dna=[dict(name="示例 B", value="", unit="nM")],
+                dyes=[dict(name="示例 C", channel="Green", target="膜")],
+                osmotic=[dict(side="外部", value="0.00", unit="mOsm/kg", method="示例")],
+            ),
+        )
+        origin = dict(libraryId="1" * 32, recordId="2" * 32, version="3" * 32)
+        first = experiment.save(root, data, base=None, origin=origin)
+        # Update a restored project through the review route, then read that version
+        # through both agent entry points without granting access to its library.
+        server = DesktopReviewServer()
+        self.addCleanup(server.close)
+        page = server._url(root, "单球原图与轨迹.html")
+        update = dict(action="save", base=first["version"], data=dict(data, notes="复核后记录"))
+        req = Request(
+            urljoin(page, "review-api/experiment"),
+            data=encode(update),
+            headers={"Origin": server.origin, "Content-Type": "application/json"},
+        )
+        with build_opener(ProxyHandler({})).open(req, timeout=5) as response:
+            record = decode(response.read())["record"]
+        self.assertEqual(record["parent"], first["version"])
+        self.assertEqual(record["data"]["notes"], "复核后记录")
+        state = (root / "experiment.json").read_bytes()
+        args = {"project": root.name}
+        command = [
+            sys.executable,
+            "-m",
+            "guvstudio.agent",
+            "--projects",
+            root.parent,
+            "--only-project",
+            root.name,
+        ]
+        body = message(
+            "tools/call", _meta={VERSION: MODERN, CLIENT: {}}, name="guv_experiment", arguments=args
+        )
+
+        def run_cli(argv, request):
+            output = subprocess.run(
+                [*command, *argv],
+                input=encode(request),
+                capture_output=True,
+                cwd=Path(__file__).resolve().parents[1],
+                check=True,
+                timeout=30,
+            )
+            return decode(output.stdout)
+
+        reply = run_cli(["call", "guv_experiment", "--stdin"], args)
+        remote = run_cli(["mcp"], body)["result"]
+        self.assertFalse(remote["isError"])
+        self.assertEqual(remote["structuredContent"], reply)
+        self.assertEqual(json.loads(remote["content"][0]["text"]), reply)
+        result = reply["result"]
+        self.assertTrue(result["available"] and result["template_available"])
+        self.assertEqual(result["record"], record)
+        self.assertEqual(result["record"]["origin"], origin)
+        self.assertEqual((result["project"], result["stage"]), (root.name, "review"))
+        template = task(scope, "guv_experiment", **args, view="template")["record"]
+        self.assertEqual(template["version"], record["version"])
+        self.assertEqual(set(template["data"]), {"date", "template"})
+        detail = template["data"]["template"]
+        self.assertEqual(detail["lipids"][0]["value"], "0")
+        self.assertEqual(detail["dna"][0]["value"], "")
+        self.assertEqual(detail["osmotic"][0]["value"], "0.00")
+        self.assertEqual(detail["timing"]["interval"], "3.50")
+        self.assertEqual((root / "experiment.json").read_bytes(), state)
+
+    def test_experiment_scope_missing_legacy_and_bad_snapshot(self):
+        from guvstudio.library import experiment
+
+        root, scope = self._experiment_copy()
+        args = {"project": root.name}
+        missing = task(scope, "guv_experiment", **args)
+        self.assertFalse(missing["available"] or missing["template_available"])
+        self.assertIsNone(missing["record"])
+        self.assertFalse((root / "experiment.json").exists())
+        shutil.copytree(root, root.parent / "其他项目")
+        for invalid in (
+            dict(project="其他项目"),
+            dict(project="../其他项目"),
+            dict(**args, view="unknown"),
+            dict(**args, path="experiment.json"),
+        ):
+            self.assertFalse(call(scope, "guv_experiment", invalid)["ok"])
+        experiment.save(root, dict(project="示例", experiment="旧记录", author="甲"), base=None)
+        legacy = task(scope, "guv_experiment", **args)
+        self.assertTrue(legacy["available"])
+        self.assertFalse(legacy["template_available"])
+        self.assertNotIn("template", legacy["record"]["data"])
+        with patch.object(Path, "is_junction", lambda p: p.name == "experiment.json"):
+            self.assertFalse(call(scope, "guv_experiment", args)["ok"])
+        (root / "experiment.json").write_text("{}", encoding="utf8")
+        bad = call(scope, "guv_experiment", args)
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"]["code"], "unavailable")
 
     def test_read_saved_fields_and_replay(self):
         self.assertEqual(self.trial["frames"], 3)

@@ -62,6 +62,10 @@ for name in (
     "window_preview.js",
     "contour_editor.js",
     "contour_editor.css",
+    "experiment_template.js",
+    "experiment_template.css",
+    "experiment_review.js",
+    "experiment_review.css",
 ):
     TEMPLATES[name] = name
 

@@ -388,6 +388,11 @@ def run(
     schema = table_schema(sources, options.cohort_mode == "all_frames")
     req = _check_reuse(req, plan, schema, total, progress, cancel)
     with staged_directory(final, cancel, publish=not req.live) as stage:
+        parent = req.reuse.catalog_parent
+        if parent is not None and not req.live:
+            from guvstudio.library import experiment
+
+            experiment.inherit(parent.root, stage)
         job = Execution(
             request=req,
             options=options,

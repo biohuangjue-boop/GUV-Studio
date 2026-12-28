@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 
-from guvstudio.agent.access import project_file, require
+from guvstudio.agent.access import checked, project_file, require
 from guvstudio.agent.index import clear_in_range, indexed_study
 from guvstudio.measurement.size import SIZE_SELECTION, final_size
 from guvstudio.measurement.validity import core_valid, region_valid
@@ -94,6 +94,28 @@ def project(scope, project, offset=0, limit=50):
         entry=TRIAL if entry.stage == "trial" else REVIEW,
         review=REVIEW,
         formal=REPORT if entry.has_report else None,
+    )
+
+
+def experiment(scope, project, view="full"):
+    """Read the same saved snapshot as review, without following its library origin."""
+    from guvstudio.library.experiment import FILENAME, load
+
+    entry = scope.project(project)
+    checked(entry.root, FILENAME, optional=True)
+    record = load(entry.root)
+    data = record["data"] if record else {}
+    if record and view == "template":
+        # Provide a small projection for agents that only need structured conditions.
+        record = {**record, "data": {k: data[k] for k in ("date", "template") if k in data}}
+    return dict(
+        project=entry.root.name,
+        stage=entry.stage,
+        source="saved_experiment_record",
+        view=view,
+        available=record is not None,
+        template_available=data.get("template") is not None,
+        record=record,
     )
 
 

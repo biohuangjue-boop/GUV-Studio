@@ -365,8 +365,12 @@ function start(study) {
     return entry;
   }
 
+  const experimentPage=flow&&window.GUVExperimentReview?.(study,flow);
+  if(flow?.confirmed&&study.simpleAnalysis?.topN&&study.simpleAnalysis.rankingVersion!==3
+      &&$("legacy-ranking-notice"))$("legacy-ranking-notice").hidden=false;
   function showPage(page) {
     state.page = page;
+    if(experimentPage)experimentPage.switchPage(page);
     for (const value of ["viewer", "figures", "reviews"]) $(value).hidden = value !== page;
     document.querySelectorAll("[data-page]").forEach(btn => {
       if (btn.dataset.page === page) btn.setAttribute("aria-current", "page");

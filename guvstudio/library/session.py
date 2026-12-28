@@ -6,11 +6,13 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from guvstudio.library import results, store
+from guvstudio.library import experiment, results, store
 from guvstudio.project.templates import VIEWER
 from guvstudio.review.session import TYPES, _Handler, _Loopback
 
-ASSETS = frozenset({"library.html", "library.js", "library.css"})
+ASSETS = frozenset(
+    {"library.html", "library.js", "library.css", "experiment_template.js", "experiment_template.css"}
+)
 
 
 class Cancelled(Exception):
@@ -26,6 +28,7 @@ class Workspace:
         self.destination = Path(destination)
         self.author = author
         self.on_author = on_author
+        self.on_review = None
         self.pending = results.inspect_result(source) if source else None
         self.lock = threading.RLock()
         self.job = 0
@@ -57,6 +60,8 @@ class Workspace:
                 records=records,
                 warnings=list(self.library.warnings),
                 pending=self.pending,
+                pendingRecord=experiment.load(self.source) if self.source else None,
+                canOpenReview=self.on_review is not None,
                 author=self.author,
             )
         with self.lock:
@@ -71,13 +76,29 @@ class Workspace:
                 return self.state.copy()
             if self.running:
                 raise ValueError("请等待当前保存或取回完成。")
-            if action == "save" and set(body) == {"action", "parent", "data", "attach"}:
+            if action == "review" and set(body) == {"action", "job"}:
+                if (
+                    type(body["job"]) is not int
+                    or body["job"] != self.job
+                    or self.state.get("status") != "done"
+                    or not self.state.get("output")
+                    or not self.on_review
+                ):
+                    raise ValueError("请先取回当前分析版本，再从桌面打开复核。")
+                self.on_review(Path(self.state["output"]))
+                return dict(status="done", message="已通知桌面打开取回的复核副本。")
+            if action == "save" and set(body) - {"bindBase"} == {"action", "parent", "data", "attach"}:
                 clean = store._normalize(body["data"])
                 attachment = body["attach"]
                 if attachment not in ("inherit", "pending", "none"):
                     raise ValueError("请选择有效的分析结果。")
                 if attachment == "pending" and not self.pending:
                     raise ValueError("请在桌面选择需要归档的分析项目。")
+                if "bindBase" in body:
+                    if attachment != "pending":
+                        raise ValueError("只可将所选分析项目与本次实验关联。")
+                    if body["bindBase"] is not None:
+                        store._identifier(body["bindBase"])
                 if body["parent"] is not None:
                     store._identifier(body["parent"])
                 request = dict(body, data=clean)
@@ -115,6 +136,10 @@ class Workspace:
                 result = prior["result"] if prior and request["attach"] == "inherit" else None
                 if request["attach"] == "pending":
                     self._progress(0, 0, "正在核对待归档的分析版本")
+                    if "bindBase" in request:
+                        current = experiment.load(self.source)
+                        if (current or {}).get("version") != request["bindBase"]:
+                            raise ValueError("复核页中的记录已改变，请保留编辑内容，刷新后再核对。")
                     if results.inspect_result(self.source) != self.pending:
                         raise ValueError("所选分析结果已变化，请从桌面重新选择后再归档。")
                     result = results.archive_result(
@@ -125,6 +150,14 @@ class Workspace:
                 self._progress(0, 0, "正在保存独立实验版本")
                 data = request["data"]
                 record = self.library.save(data, parent=request["parent"], result=result)
+                warning = ""
+                if "bindBase" in request:
+                    try:
+                        experiment.attach(
+                            self.source, record, self.library.library_id, base=request["bindBase"]
+                        )
+                    except (ValueError, OSError, RuntimeError):
+                        warning = "项目库已保存。本机分析目录不可写或另有修改，未同步本地记录。请取回此版，无需重复提交。"
                 self.author = data["author"]
                 if self.on_author:
                     try:
@@ -132,7 +165,7 @@ class Workspace:
                     except Exception:
                         # Remembering the display name is optional. The version is committed.
                         pass
-                final = dict(status="done", record=record, message="实验版本已保存")
+                final = dict(status="done", record=record, message="实验版本已保存", warning=warning)
             else:
                 record = self.library.get(request["version"])
                 result = record["result"]
@@ -140,7 +173,13 @@ class Workspace:
                     raise ValueError("此版本没有归档分析结果。")
                 self.destination.mkdir(parents=True, exist_ok=True)
                 output = results.restore_result(
-                    self.library.path, result, self.destination, progress=self._progress, check=self._check
+                    self.library.path,
+                    result,
+                    self.destination,
+                    progress=self._progress,
+                    check=self._check,
+                    record=record,
+                    library_id=self.library.library_id,
                 )
                 final = dict(status="done", output=str(output), message="完整结果已取回，请从桌面打开项目")
         except Cancelled:

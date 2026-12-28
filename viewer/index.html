@@ -33,6 +33,10 @@
   <script src="acquisition.js" defer></script>
   <link rel="stylesheet" href="contour_editor.css">
   <script src="contour_editor.js" defer></script>
+  <link rel="stylesheet" href="experiment_template.css">
+  <link rel="stylesheet" href="experiment_review.css">
+  <script src="experiment_template.js" defer></script>
+  <script src="experiment_review.js" defer></script>
   <script src="viewer.js" defer></script>
 </head>
 <body>
@@ -165,6 +169,7 @@
   </header>
   <nav class="navigation" aria-label="页面">
     <button data-page="viewer" aria-current="page">追踪复核</button>
+    <button id="experiment-tab" data-page="experiment" hidden>实验与条件</button>
     <button id="tables-tab" data-page="figures">分析图与结果表</button>
     <button data-page="reviews">复核记录 <span id="note-count"></span></button>
     <span id="frame-hotkeys" class="hint" data-tip="左右方向键切帧，空格播放或暂停。输入参数时保留系统快捷键。" tabindex="0">← → 切帧　空格播放</span>
@@ -174,6 +179,7 @@
     <a class="manual-link" href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a>
   </nav>
   <main>
+    <section id="experiment" aria-label="实验与条件" hidden></section>
     <section id="flow-panel" class="panel flow-panel" hidden aria-labelledby="flow-title">
       <div><h2 id="flow-title" tabindex="0"></h2><button type="button" class="help" data-tip-source="flow-settings" aria-label="已保存的参数">?</button>
         <small id="flow-context" class="hint"></small>
@@ -374,6 +380,7 @@
             <button type="button" hidden id="contact-check" class="soft" title="附近两个轮廓短暂合成一个后重新分开。点击回看接触前的图像，仅提示，不改变入选或打分。"></button>
           </div>
           <details id="top-review" class="top-ranking" hidden><summary>查看轨迹排名与入选依据 <span id="top-badge" class="hint"></span></summary>
+            <p id="legacy-ranking-notice" class="hint" hidden>这是按优选 v3 试算的排名。原先确认的名单请以本版「正式统计」为准，只有重新确认才生成新的统计副本。</p>
             <div id="top-rank-content"></div></details>
           <div id="gallery" class="gallery" hidden></div>
           <div class="imagetools">

@@ -863,7 +863,7 @@ def _write_index(
         ""
         if top_n is None
         else "<details><summary>固定编号的评分与折返检查</summary>"
-        "<p>追踪连续性评分包括合格帧覆盖率（50%）、相邻原始帧对占比（30%）和最长连续段占比（20%）。"
+        "<p>追踪连续性评分包括合格帧覆盖率（50%）、相邻原始帧对占比（30%）和可信连续段中的合格帧占比（20%）。异常位置跳变会降低追踪分。"
         "边缘由平均边缘覆盖率（75%）和一减平均最大缺口比例（25%）组成。"
         f"{quality_rules.describe(quality)}"
         "荧光强度及其变化不参与评分。</p><p>" + escape(METHOD["motion"]) + "</p></details>"

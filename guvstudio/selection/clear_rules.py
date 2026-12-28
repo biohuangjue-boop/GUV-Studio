@@ -4,6 +4,25 @@ import math
 
 LABELS = {"relaxed": "宽松", "standard": "标准", "strict": "严格"}
 LIMITS = {"relaxed": (0.667, 0.25, 0.24), "strict": (0.875, 0.105, 0.18)}
+CONTACT = {
+    "relaxed": (0.75, 0.167, 0.22, 0.5),
+    "standard": (0.833, 0.125, 0.20, 0.625),
+    "strict": (0.917, 0.083, 0.15, 0.75),
+}
+
+
+def contact_failed(evidence, level):
+    if evidence.get("contactVersion") != 2:
+        return False
+    low, gap, spread, side = CONTACT[level]
+    facing = evidence.get("contactSupport", 1)
+    return (
+        evidence["edgeCoverage"] < low
+        or evidence["gapFraction"] > gap
+        or evidence["radialSpread"] > spread
+        or type(facing) not in (int, float)
+        or not side <= facing <= 1
+    )
 
 
 def validate(level):
@@ -39,12 +58,15 @@ def evaluate(evidence, level="standard"):
     ):
         return original
     rejected = [code for code in reasons if level == "strict" or code not in ("weak_edge", "open_arc")]
+    if level == "relaxed" and evidence.get("contactVersion") == 2:
+        rejected = [code for code in rejected if code != "contact_boundary"]
     coverage, gap, spread = values
     low, largest, widest = LIMITS[level]
     for failed, code in (
         (coverage < low, "weak_edge"),
         (gap > largest, "open_arc"),
         (spread > widest, "nonround"),
+        (contact_failed(evidence, level), "contact_boundary"),
     ):
         if failed and code not in rejected:
             rejected.append(code)

@@ -25,6 +25,8 @@ window.GUVQuality=(()=>{
     const boundary=row.goodFrames?rounded(a*(3*row.edgePermille+1000-row.gapPermille)+4*b*coverage,4*(a+b)):0;
     row.boundaryScore=boundary;
     row.score=rounded(t*row.identityScore+(e+m)*boundary,t+e+m);
+    if(Number.isInteger(row.legacyIdentityScore))
+      row.legacyScore=rounded(t*row.legacyIdentityScore+(e+m)*boundary,t+e+m);
   }
   function parts(raw){
     const p=normalize(raw),{tracking:t,edge:e,measurement:m}=p,all=t+e+m;
@@ -52,7 +54,7 @@ window.GUVQuality=(()=>{
     make("b",gates,"能否参选 · 最低比例");
     const inputs={},values={};
     for(const [key,name,info,part] of [
-      ["tracking","追踪连续","合格帧占比、相邻帧对和最长连续段。",weights],
+      ["tracking","追踪连续","合格帧占比、相邻帧对和可信连续段。可跨单帧漏检，异常跳变和折返降分。",weights],
       ["edge","边缘完整","平均边缘覆盖和连续缺口。",weights],
       ["measurement","尺寸实测","合格帧中同时有有效直径和面积的比例。",weights],
       ["minimumCoverage","合格帧 / 窗口","按当前统计窗口向上取整，至少两帧且有相邻原始帧。",gates],

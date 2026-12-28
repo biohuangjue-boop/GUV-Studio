@@ -640,6 +640,7 @@ class App:
                 self.review_server.on_draft = lambda path, value: self.messages.put(
                     ("web_draft", path, value)
                 )
+                self.review_server.on_library = lambda path: self.messages.put(("review_library", path))
             target = page or ("GUV预览.html" if review else "单球原图与轨迹.html")
             if expert:
                 fragment = "expert-controls" if review else "review-expert"
@@ -1893,6 +1894,14 @@ class App:
                 self.poll_timer = self.root.after(80, self.drain)
 
     def receive(self, event):
+        if event[0] == "review_library":
+            self.root.deiconify()
+            self.root.lift()
+            self.open_library(event[1])
+            return
+        if event[0] == "library_review":
+            self.browse_simple_project(event[1])
+            return
         if event[0] == "web_draft":
             try:
                 self.simple.sync_trial_draft(event[1], event[2])

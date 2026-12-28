@@ -79,7 +79,8 @@ def verify_agent(installed, portable, work, microscopy, formal):
     check(guide["available_tools"] == [t["name"] for t in tools["tools"]], "Tool guidance mismatch")
     check(guide["instructions"] == tools["instructions"], "Inconsistent guide")
     check(
-        tools["app_version"] == release_version() and len(tools["tools"]) == 8 and not tools["allow_run"],
+        tools["app_version"] == release_version() and len(tools["tools"]) == 9
+        and "guv_experiment" in guide["available_tools"] and not tools["allow_run"],
         "Agent scope",
     )
     check(all(t["annotations"]["readOnlyHint"] for t in tools["tools"]), "Unexpected compute access")

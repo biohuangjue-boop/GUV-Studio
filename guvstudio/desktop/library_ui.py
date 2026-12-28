@@ -189,6 +189,7 @@ class LibraryDialog(tk.Toplevel):
             from guvstudio.library.session import DesktopLibrary
 
             desk = self.app.desk
+            result.on_review = desk.review_restored
             if getattr(desk, "library_server", None) is None:
                 desk.library_server = DesktopLibrary()
             desk.library_server.open(result)

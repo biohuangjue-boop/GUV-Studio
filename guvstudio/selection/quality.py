@@ -1,4 +1,8 @@
-"""Reproducible fixed-ID ranking. The default is the original 60:40 calculation, bit for bit."""
+"""Reproducible fixed-ID ranking. Keep user weights independent of identity evidence."""
+
+from statistics import median
+
+RANKING_VERSION = 3
 
 DEFAULT = dict(tracking=60, edge=32, measurement=8, minimumCoverage=50, minimumMeasured=0)
 WEIGHTS = ("tracking", "edge", "measurement")
@@ -25,6 +29,24 @@ def rounded(num, den):
     return (2 * num + den) // (2 * den) if den else 0
 
 
+def tracking_score(good, pairs, run, total):
+    return rounded(
+        50 * rounded(1000 * good, total)
+        + 30 * rounded(1000 * pairs, max(total - 1, 0))
+        + 20 * rounded(1000 * run, total),
+        100,
+    )
+
+
+def identity_risk(rates, reversals):
+    """Use only direct transitions. A sustained regular speed is not a jump."""
+    jumps = 0
+    if len(rates) >= 3 and max(rates) > 550:
+        cutoff = max(550, 3 * median(rates))
+        jumps = sum(rate > cutoff for rate in rates)
+    return jumps, min(500, 160 * jumps + 80 * reversals)
+
+
 def scores(profile, tracking, edge, gap, measured, good):
     """Keep the two rounded stages. A zero-weight component is still reported for tie breaks."""
     t, e, m = (profile[key] for key in WEIGHTS)
@@ -45,10 +67,14 @@ def method(base, raw=None):
     ew, mw = (e, m) if e + m else (DEFAULT["edge"], DEFAULT["measurement"])
     return dict(
         base,
-        version=2,
+        version=RANKING_VERSION,
         quality=p,
         compositeWeights={"identity": t, "boundary": e + m},
-        boundaryWeights={"meanEdgeCoverage": 3 * ew, "oneMinusMeanLargestEdgeGap": ew, "measuredSizeFraction": 4 * mw},
+        boundaryWeights={
+            "meanEdgeCoverage": 3 * ew,
+            "oneMinusMeanLargestEdgeGap": ew,
+            "measuredSizeFraction": 4 * mw,
+        },
         normalization="每组权重除以本组权重之和。边界总权重为零时，仍按默认比例显示边界分以处理同分。",
         minimumFrames=(
             f"窗口内至少 max(2, ceil(采集帧数 × {p['minimumCoverage']}%)) 个合格观测，"
@@ -63,4 +89,6 @@ def describe(raw=None):
         f"追踪、边缘和尺寸实测的权重为 {p['tracking']} ∶ {p['edge']} ∶ {p['measurement']}。"
         f"合格帧至少占窗口的 {p['minimumCoverage']}%，且至少有一对相邻原始帧。"
         f"尺寸实测帧至少占合格帧的 {p['minimumMeasured']}%。"
+        "优选 v3 只在位置和实测直径相符时跨单帧漏检计连续段，不补值。"
+        "异常跳变和折返降低追踪分，不改测量或编号。"
     )

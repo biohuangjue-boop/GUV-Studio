@@ -12,6 +12,7 @@ def project_files(root, check, *, skip=()):
     """Yield original files only, with stable ordering and no external link targets."""
     root = Path(root).resolve(strict=True)
     skipped = {Path(name).as_posix().casefold() for name in skip}
+    skipped.add(".experiment-history")
 
     def visit(folder):
         check()
@@ -56,7 +57,10 @@ def copy_for_review(project, stage, check, *, study_id=None, remeasure=False):
     """Copy retained artifacts once. Rebuild only the derived files written below."""
     from guvstudio.measurement.region_signal import CACHE_FILE
 
-    skip = {"正式统计", SNAPSHOT_NAME, "data/study.js", "data/review_context.json", *TEMPLATES}
+    from guvstudio.library import experiment
+
+    skip = {"正式统计", SNAPSHOT_NAME, "data/study.js", "data/review_context.json", experiment.FILENAME, *TEMPLATES}
+    experiment.inherit(project.root, stage)
     if study_id is not None:
         skip.add("results/逐帧全场计数.csv")
     if remeasure:

@@ -36,6 +36,15 @@ _FIELDS = {
 }
 _DETAIL = {"category": 500, "name": 500, "value": 10000, "unit": 200, "note": 10000}
 _KEYS = {"version", "recordId", "parent", "savedAt", "data", "result"}
+TEMPLATE_SCHEMA = "guv.experiment.v1"
+_TIME = dict(start=8, timezone=6, zero=2000, interval=100, unit=3, duration=100, durationUnit=3, note=10000)
+_QUANTITY = dict(value=100, unit=200, note=10000)
+_TABLES = {
+    "lipids": ("脂质", dict(name=500, **_QUANTITY)),
+    "dna": ("DNA", dict(name=500, **_QUANTITY)),
+    "dyes": ("染料", dict(name=500, channel=500, target=500, **_QUANTITY)),
+    "osmotic": ("渗透", dict(side=500, method=2000, **_QUANTITY)),
+}
 
 
 def _identifier(value):
@@ -52,10 +61,72 @@ def _text(value, key, limit, required=False):
     return value
 
 
+def _strings(raw, limits):
+    if not isinstance(raw, dict) or raw.keys() - limits.keys():
+        raise ValueError("实验模板包含无法识别的字段，请检查版本。")
+    return {key: _text(raw.get(key, ""), key, limit) for key, limit in limits.items()}
+
+
+def _quantity(value, unit, label):
+    # Preserve the precision the user entered, and distinguish a blank from zero.
+    if value and not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)", value):
+        raise ValueError(f"{label}请填写非负十进制数，未测请留空。")
+    if value and not unit.strip():
+        raise ValueError(f"{label}需注明单位。")
+
+
+def normalize_template(raw):
+    if (
+        not isinstance(raw, dict)
+        or raw.get("schema") != TEMPLATE_SCHEMA
+        or raw.keys() - _TABLES.keys() - {"schema", "timing"}
+    ):
+        raise ValueError("实验模板格式或版本无效。")
+    timing = _strings(raw.get("timing", {}), _TIME)
+    if timing["start"] and not re.fullmatch(
+        r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?", timing["start"]
+    ):
+        raise ValueError("时间请写成 HH:MM 或 HH:MM:SS。")
+    if timing["timezone"] and not re.fullmatch(
+        r"[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00)", timing["timezone"]
+    ):
+        raise ValueError("时区请填写 UTC 偏移，例如 +08:00。")
+    for key, unit, label in (("interval", "unit", "时间间隔"), ("duration", "durationUnit", "持续时间")):
+        if timing[unit] not in ("", "ms", "s", "min", "h"):
+            raise ValueError(f"{label}单位仅支持 ms、s、min、h。")
+        _quantity(timing[key], timing[unit], label)
+    clean = dict(schema=TEMPLATE_SCHEMA, timing=timing)
+    for table, (label, limits) in _TABLES.items():
+        rows = raw.get(table, [])
+        if not isinstance(rows, list) or len(rows) > 500:
+            raise ValueError(f"{label}记录最多可填写 500 行。")
+        clean[table] = []
+        for i, row in enumerate(rows, 1):
+            item = _strings(row, limits)
+            if table == "osmotic" and not item["side"].strip():
+                raise ValueError(f"渗透记录第 {i} 行需填写位置。")
+            if table == "dyes" and not (item["name"].strip() or item["channel"].strip()):
+                raise ValueError(f"染料第 {i} 行需填写名称或通道。")
+            if table in ("lipids", "dna") and not item["name"].strip():
+                raise ValueError(f"{label}第 {i} 行需填写名称。")
+            _quantity(item["value"], item["unit"], f"{label}第 {i} 行")
+            clean[table].append(item)
+    return clean
+
+
 def _normalize(data):
-    if not isinstance(data, dict) or data.keys() - _FIELDS.keys() - {"members", "conditions", "outcomes"}:
+    if not isinstance(data, dict) or data.keys() - _FIELDS.keys() - {
+        "members",
+        "conditions",
+        "outcomes",
+        "template",
+    }:
         raise ValueError("实验记录包含无法识别的字段。")
     clean = {k: _text(data.get(k, ""), k, limit, k in _REQUIRED) for k, limit in _FIELDS.items()}
+    # A missing template identifies an older record. Never materialize defaults
+    # in it during reads, comparison or integrity verification.
+    if "template" in data:
+        clean["template"] = normalize_template(data["template"])
     if clean["date"]:
         try:
             if date.fromisoformat(clean["date"]).isoformat() != clean["date"]:

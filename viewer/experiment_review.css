@@ -1,0 +1,44 @@
+/* Standard experiment record inside the existing tracking viewer. */
+body.experiment-open main > :not(#experiment){display:none!important}
+.navigation{flex-wrap:wrap}
+#experiment{max-width:1420px;margin:0 auto 42px;line-height:1.55;font-size:14px;color:#18393e}
+#experiment *{box-sizing:border-box;min-width:0}
+#experiment h2,#experiment h3{margin:0;line-height:1.45}
+#experiment h2{font-size:19px}
+#experiment h3{font-size:16px}
+#experiment small{display:block;font-size:13px;color:#526873;overflow-wrap:anywhere}
+#experiment button,#experiment a{font-size:14px;line-height:1.45}
+#experiment button{padding:7px 12px}
+#experiment .ex-toolbar{position:sticky;top:0;background:#f2f7f7;z-index:5;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 0;border-bottom:1px solid #d8e6e4}
+.ex-toolbar>div:first-child{flex:1 1 300px}
+.ex-actions,.ex-counts{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ex-status{color:#206456;font-size:13px}
+#experiment .ex-error{color:#a23920;font-weight:600}
+.ex-body{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:18px;margin-top:14px;align-items:start}
+.ex-body .ex-side{position:sticky;top:94px;max-height:calc(100vh - 110px);overflow:auto}
+.ex-card{background:white;border:1px solid #d7e4e4;border-radius:12px;padding:17px 20px;margin:0 0 14px;display:grid;gap:12px}
+.ex-id{overflow-wrap:anywhere;color:#385560}
+.ex-phase{color:#056359;background:#e1f3ef;border-radius:6px;justify-self:start;padding:3px 8px}
+.ex-counts>div{padding:8px 11px;background:#f2f8f7;border-radius:7px;flex:1}
+.ex-counts b{font-size:20px}
+.ex-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 15px}
+.ex-wide,.ex-grid label:nth-child(10){grid-column:1/-1}
+#experiment :is(.ex-grid,.ex-row) label{display:grid;align-items:start;gap:4px;font-size:13px;color:#304f55}
+#experiment :is(.ex-grid,.ex-row) :is(input,textarea){width:100%;background:#fff;border:1px solid #c1d5d6;border-radius:6px;font:inherit;font-size:14px;color:#16343c;padding:8px;resize:vertical}
+#experiment .ex-grid input:required:invalid:not(:focus){border-color:#c1d5d6!important;background:white!important}
+.ex-row{display:grid;grid-template-columns:1fr 1.4fr 1.5fr .8fr 1.5fr auto;align-items:start;gap:8px;margin-bottom:10px}
+.ex-row button{margin-top:24px}
+.ex-links{display:grid;align-items:start;gap:8px}
+.ex-links a{text-decoration:none;color:#006854;padding:5px}
+@media(max-width:1050px){
+  .ex-body{grid-template-columns:1fr}
+  .ex-body .ex-side{position:static;max-height:none;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .ex-grid,.ex-row{grid-template-columns:1fr 1fr}
+}
+@media(max-width:640px){
+  .ex-grid,.ex-row,.ex-body .ex-side{grid-template-columns:1fr}
+  .ex-card{padding:12px}
+  #experiment .ex-toolbar{position:static}
+  .ex-actions{gap:4px}
+  #experiment .ex-actions button{font-size:13px;padding:6px 8px}
+}

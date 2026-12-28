@@ -31,6 +31,7 @@ class LibrarySessionTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.library = Library(self.root)
         self.source = self.root / "模拟分析"
+        self.source.mkdir()
         self.destination = self.root / "本机取回"
         self.authors = []
         self.server = session.DesktopLibrary()

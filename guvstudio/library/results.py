@@ -514,7 +514,16 @@ def archive_result(source, library_path, *, progress=lambda *_: None, check=lamb
     return dict(summary, archiveId=digest, bytes=size)
 
 
-def restore_result(library_path, result, destination, *, progress=lambda *_: None, check=lambda: None):
+def restore_result(
+    library_path,
+    result,
+    destination,
+    *,
+    progress=lambda *_: None,
+    check=lambda: None,
+    record=None,
+    library_id=None,
+):
     """Verify a library snapshot before safely unpacking it into a new local directory."""
     check()
     digest = result.get("archiveId")
@@ -571,4 +580,10 @@ def restore_result(library_path, result, destination, *, progress=lambda *_: Non
             "summary",
         ):
             _require(restored[key] == result.get(key), "取回的结果与登记信息不一致。")
+        if record is not None:
+            from guvstudio.library import experiment
+
+            _require(record["result"] == result, "实验版本与分析快照不符。")
+            experiment.attach(stage, record, library_id)
+            check()
     return final

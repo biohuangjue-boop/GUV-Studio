@@ -15,16 +15,24 @@ from guvstudio.selection.track_stability import evaluate as evaluate_stability
 from guvstudio.selection.track_stability import signed_numbers
 
 AUDIT_NAME = "固定数量选球排名.csv"
+RANKING_VERSION = quality_rules.RANKING_VERSION
 METHOD = {
-    "version": 1,
+    "version": RANKING_VERSION,
     "scale": 1000,
     "compositeWeights": {"identity": 60, "boundary": 40},
-    "identityWeights": {"eligibleFrameCoverage": 50, "adjacentRawFramePairs": 30, "longestRun": 20},
+    "identityWeights": {"eligibleFrameCoverage": 50, "adjacentRawFramePairs": 30, "continuityRun": 20},
+    "continuityRun": "只跨单帧未检出，前后均至少两帧合格。两端须为直接合格实测，直径小值/大值至少0.8，"
+    "扣漂移后相距至多2 px与较小检测直径的0.25倍中较大者。只计实有帧，不补缺测、不增加相邻对。",
     "boundaryWeights": {"meanEdgeCoverage": 60, "oneMinusMeanLargestEdgeGap": 20, "measuredSizeFraction": 20},
     "minimumFrames": "每视野至少 max(2, ceil(采集帧数/2)) 个合格观测，且至少一对原始帧号相邻。",
     "motion": "相邻原始帧至少有5个可信共同编号才估计全场平移（原生像素，两分量中位数）。"
     "连续三帧中，两次扣漂移后位移均超过3 px与三帧最小检测直径的0.8倍两者中较大者，"
-    "且总位移不超过较短一步的一半时，排除中间观测。",
+    "且总位移不超过较短一步的一半时，排除中间观测。"
+    "优选 v3 对每步位移除以较小检测直径，3 px以内记零，转千分取整。"
+    "有至少3对合格相邻帧时，超过550且超过本轨迹中位数3倍的步数为位置跳变数。"
+    "每次跳变降低追踪基分16%，每次折返降低8%，累计最多50%。权重为零时仅同分比较。"
+    "全窗无漂移估计时使用原位移。有估计时只对可校正的相邻步判断跳变。"
+    "缺口两步的校正不齐时用原位置核对。位置变化只提示风险，不能据此确认换号。",
     "observation": "合格行须身份明确、圆心及检测直径有效、原图边缘覆盖率至少0.65、最大连续边缘缺口比例至多0.25，"
     "且通过形态判定。关闭仅清晰单球时，可接受仅因非圆或轮廓不规则被排除的观测。",
     "sizeRange": "大小范围取正式实测等效直径，按视野单位包含上下限。固定对照帧时只在入组帧检查。",
@@ -85,10 +93,11 @@ def _supported(o, clear_only, strictness="standard"):
     return not clear_only and bool(reasons) and all(r in ("nonround", "irregular_outline") for r in reasons)
 
 
-def _reversals(frames, signed_frames, scale, check):
+def _motion(frames, signed_frames, scale, check):
     suspect = set()
+    shifts = {}
     if len(frames) < 3 or not _positive(scale):
-        return suspect
+        return suspect, shifts
     previous = {}
     older = {}
     prior_t = None
@@ -103,6 +112,7 @@ def _reversals(frames, signed_frames, scale, check):
         drift = None
         if prior_t == t - 1 and len(common) >= 5:
             drift = tuple(median(current[n][axis] - previous[n][axis] for n in common) for axis in (1, 2))
+            shifts[t] = drift
         if drift is not None and prev_drift is not None:
             for n in common & older.keys():
                 a, b, c = older[n], previous[n], current[n]
@@ -119,7 +129,48 @@ def _reversals(frames, signed_frames, scale, check):
         older, previous = previous, current
         prior_t = t
         prev_drift = drift
-    return suspect
+    return suspect, shifts
+
+
+def _continuity(r, t, o, size, previous_seen, previous_t, shifts, scale):
+    """Track a supported run separately from literal detections and adjacent pairs."""
+    previous = r["point"]
+    adjacent = r["lastGood"] == t - 1
+    bridge = False
+    if previous is not None and _positive(scale) and t - r["lastGood"] <= 2:
+        a, old_size = previous
+        dx, dy = shifts.get(t, (0, 0))
+        if not adjacent:
+            if t in shifts and t - 1 in shifts:
+                px, py = shifts[t - 1]
+                dx += px
+                dy += py
+            else:
+                dx = dy = 0
+        step = math.hypot(o[1] - a[1] - dx, o[2] - a[2] - dy)
+        width = min(a[23], o[23]) / scale
+        if adjacent:
+            # Never compare uncorrected steps to the corrected speed baseline.
+            if not shifts or t in shifts:
+                r["rates"].append(math.floor(1000 * step / width + 0.5) if step > 3 else 0)
+        elif (
+            previous_t == t - 1
+            and previous_seen == t - 2
+            and r["run"] >= 2
+            and size
+            and old_size
+            and min(size, old_size) >= 0.8 * max(size, old_size)
+            and step <= max(2, 0.25 * width)
+        ):
+            bridge = True
+    r["point"] = o, size
+    r["span"] = r["span"] + 1 if adjacent or bridge else 1
+    # A tentative bridge is counted only after another adjacent good frame.
+    if adjacent and r["pendingBridge"]:
+        r["bridgedGaps"] += 1
+    r["pendingBridge"] = bridge
+    if not bridge:
+        r["continuityRun"] = max(r["continuityRun"], r["span"])
 
 
 def rank(
@@ -167,7 +218,7 @@ def rank(
     if len(id_frames) != total:
         raise ValueError("追踪编号和采集帧数不一致")
     scale = field.get("pixelScale") or (1 if field.get("spatialUnit") == "px" else None)
-    suspect = _reversals(frames, id_frames, scale, check)
+    suspect, shifts = _motion(frames, id_frames, scale, check)
     circle = field.get("circleSize") is True
     records = {}
     approved = []
@@ -181,7 +232,7 @@ def rank(
         good_rows = []
         if prev_time is not None and t <= prev_time:
             raise ValueError("视野原始帧号必须严格递增")
-        prev_time = t
+        previous_t, prev_time = prev_time, t
         if len(id_frames[j]) != len(objects):
             raise ValueError("追踪编号和观测行数不一致")
         seen = set()
@@ -207,9 +258,17 @@ def rank(
                     gapSum=0,
                     lastGood=None,
                     run=0,
+                    lastSeen=None,
+                    point=None,
+                    rates=[],
+                    span=0,
+                    pendingBridge=False,
+                    continuityRun=0,
+                    bridgedGaps=0,
                 )
                 records[number] = r
             r["seenFrames"] += 1
+            previous_seen, r["lastSeen"] = r["lastSeen"], t
             if t == reference_frame:
                 has_ref.add(number)
             if signed < 0:
@@ -231,6 +290,7 @@ def rank(
             if reference_frame is None and not inside:
                 continue
             consecutive = r["lastGood"] == t - 1
+            _continuity(r, t, o, None if supported else diameter, previous_seen, previous_t, shifts, scale)
             r["adjacentPairs"] += int(consecutive)
             r["run"] = r["run"] + 1 if consecutive else 1
             r["longestRun"] = max(r["longestRun"], r["run"])
@@ -267,12 +327,13 @@ def rank(
         gap = _round_ratio(r.pop("gapSum"), good)
         r.pop("lastGood")
         r.pop("run")
-        identity = _round_ratio(
-            50 * _round_ratio(1000 * good, total)
-            + 30 * _round_ratio(1000 * r["adjacentPairs"], max(0, total - 1))
-            + 20 * _round_ratio(1000 * r["longestRun"], total),
-            100,
-        )
+        for k in ("lastSeen", "point", "span", "pendingBridge"):
+            r.pop(k)
+        jumps, risk = quality_rules.identity_risk(r.pop("rates"), r["motionOutliers"])
+        legacy = quality_rules.tracking_score(good, r["adjacentPairs"], r["longestRun"], total)
+        base = quality_rules.tracking_score(good, r["adjacentPairs"], r["continuityRun"], total)
+        identity = _round_ratio(base * (1000 - risk), 1000)
+        _, legacy_score = quality_rules.scores(profile, legacy, edge, gap, r["measuredFrames"], good)
         boundary, composite = quality_rules.scores(profile, identity, edge, gap, r["measuredFrames"], good)
         r.update(
             reason=reason,
@@ -282,6 +343,11 @@ def rank(
             edgePermille=edge,
             gapPermille=gap,
             identityScore=identity,
+            jumpCount=jumps,
+            riskPermille=risk,
+            baseIdentityScore=base,
+            legacyIdentityScore=legacy,
+            legacyScore=legacy_score,
             boundaryScore=boundary,
             score=composite,
         )
@@ -305,7 +371,7 @@ def rank(
     members = set(selected)
     rejected = sorted((r for r in records.values() if not r["eligible"]), key=lambda r: r["id"])
     return dict(
-        version=1 if profile == quality_rules.DEFAULT else 2,
+        version=RANKING_VERSION,
         quality=profile,
         requested=limit,
         selected=selected,
@@ -355,6 +421,14 @@ AUDIT_HEADERS = [
     "尺寸实测权重",
     "最低合格帧占比(%)",
     "合格帧中最低尺寸实测占比(%)",
+    "优选版本",
+    "可信连续段合格帧数",
+    "跨过的单帧缺口数",
+    "位置跳变数",
+    "追踪分降权(千分比)",
+    "追踪基分(千分)",
+    "旧算法追踪分(千分)",
+    "旧算法综合分(千分)",
 ]
 
 
@@ -415,6 +489,14 @@ def audit_rows(
             CLARITY[clear_strictness] if clear_only else "关闭",
             STABILITY_LABELS[stability],
             *quality_rules.normalize(result.get("quality")).values(),
+            result["version"],
+            r["continuityRun"],
+            r["bridgedGaps"],
+            r["jumpCount"],
+            r["riskPermille"],
+            r["baseIdentityScore"],
+            r["legacyIdentityScore"],
+            r["legacyScore"],
         ]
 
 

@@ -1,8 +1,12 @@
 """Per-observation evidence for a resolved, nearly round single vesicle."""
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
 from scipy.spatial import cKDTree
+
+from guvstudio.selection.clear_rules import contact_failed
 
 REASONS = {
     "missing_image": "没有可用的定位原图",
@@ -14,20 +18,26 @@ REASONS = {
     "nonround": "原图边缘半径变化明显",
     "irregular_outline": "实测轮廓明显拉长或凹陷",
     "contact_split": "黏连处已识别独立轮廓",
+    "contact_boundary": "接触处或整圈边界证据不足，无法确认独立单球",
     "overlap": "与另一候选的投影实质重叠",
     "internal_edge": "中心区域有连续强边界，单球身份不清",
 }
 _ANGLE = np.arange(48) * (2 * np.pi / 48)
 _DIR = np.column_stack((np.cos(_ANGLE), np.sin(_ANGLE))).astype("float32")
-_DIST = np.linspace(0.47, 1.55, 37, dtype="float32")
-_DX = _DIR[:, 0, None] * _DIST
-_DY = _DIR[:, 1, None] * _DIST
-_SEARCH = np.where((_DIST >= 0.62) & (_DIST <= 1.40))[0]
 _ROW = np.arange(len(_DIR))
 _AXIS = np.arange(-12, 13, dtype="float32") / 13
 _IX, _IY = np.meshgrid(_AXIS, _AXIS)
 _CORE = _IX * _IX + _IY * _IY < 0.72**2
 _INNER = _IX * _IX + _IY * _IY < 0.30**2
+
+
+@lru_cache(maxsize=32)
+def _grid(steps):
+    # Keep the old small-object grid, then limit sampling to one native
+    # pixel per step. A fixed percentage skips both flanks of thin large rings.
+    dist = np.linspace(0.47, 1.55, steps + 1, dtype="float32")
+    search = np.flatnonzero((dist >= 0.62) & (dist <= 1.4))
+    return _DIR[:, 0, None] * dist, _DIR[:, 1, None] * dist, dist, search
 
 
 def _coordinates(obj, scale, unit):
@@ -76,22 +86,30 @@ def _overlap_fraction(a, b, distance):
 
 def _neighbors(points):
     overlap = np.zeros(len(points))
+    contacts = [[] for _ in points]
     if len(points) < 2:
-        return overlap
+        return overlap, contacts
     xy, radii = points[:, :2], points[:, 2]
     tree = cKDTree(xy)
     for i, center in enumerate(xy):
         # Query from the larger disk only. This bounds the search for small
         # objects even when the same field contains a few very large vesicles.
-        for j in tree.query_ball_point(center, 2 * radii[i]):
+        for j in tree.query_ball_point(center, 2.04 * radii[i]):
             if j == i or radii[j] > radii[i] or (radii[j] == radii[i] and j < i):
                 continue
-            large, small = _overlap_fraction(radii[i], radii[j], np.linalg.norm(center - xy[j]))
-            if small >= 0.14:
-                overlap[j] = max(overlap[j], small)
-                if large >= 0.065:
-                    overlap[i] = max(overlap[i], large)
-    return overlap
+            vector = xy[j] - center
+            distance = np.linalg.norm(vector)
+            if distance > 1.02 * (radii[i] + radii[j]):
+                continue
+            large, small = _overlap_fraction(radii[i], radii[j], distance)
+            # Equal disks must have equal outcomes, independent of input order.
+            overlap[i] = max(overlap[i], large)
+            overlap[j] = max(overlap[j], small)
+            if distance > 0 and distance > abs(radii[i] - radii[j]):
+                direction = vector / distance
+                contacts[i].append(direction)
+                contacts[j].append(-direction)
+    return overlap, contacts
 
 
 def _gap(valid):
@@ -99,33 +117,34 @@ def _gap(valid):
     return (np.diff(np.r_[good, good[0] + len(valid)]).max() - 1) / len(valid) if len(good) else 1.0
 
 
-def _edge_rays(profile, gx, gy, radius, noise):
+def _edge_rays(profile, gx, gy, radius, noise, dist, search):
     # One polarity per object. Luminous and dark disks, as well as either flank
     # of a membrane, can supply evidence. Each ray must locate its own edge.
     radial = gx * _DIR[:, 0, None] + gy * _DIR[:, 1, None]
     magnitude = np.hypot(gx, gy)
     local_range = np.percentile(profile, 95, axis=1) - np.percentile(profile, 5, axis=1)
-    offset = int(np.clip(round(max(1.0, 0.065 * radius) / (0.03 * radius)), 2, 6))
+    step = 1.08 * radius / (len(dist) - 1)
+    offset = int(np.clip(round(max(1.0, min(2.0, 0.065 * radius)) / step), 2, 6))
     best = None
     for polarity in (1.0, -1.0):
         signed = polarity * radial
         # A light positional preference breaks ties between adjacent edges.
-        j = _SEARCH[np.argmax(signed[:, _SEARCH] / (1.0 + 0.8 * abs(_DIST[_SEARCH] - 1.0)), axis=1)]
+        j = search[np.argmax(signed[:, search] / (1.0 + 0.8 * abs(dist[search] - 1.0)), axis=1)]
         strength = signed[_ROW, j]
         contrast = polarity * (
-            profile[_ROW, np.minimum(j + offset, len(_DIST) - 1)] - profile[_ROW, np.maximum(j - offset, 0)]
+            profile[_ROW, np.minimum(j + offset, len(dist) - 1)] - profile[_ROW, np.maximum(j - offset, 0)]
         )
         valid = (
             (strength > 0.95 * noise)
             & (strength >= 0.72 * magnitude[_ROW, j])
             & (contrast > 2.8 * noise)
             & (contrast >= 0.32 * local_range)
-            & (j > _SEARCH[0])
-            & (j < _SEARCH[-1])
+            & (j > search[0])
+            & (j < search[-1])
         )
         rank = (int(valid.sum()), float(np.median(strength[valid])) if valid.any() else 0.0)
         if best is None or rank > best[0]:
-            best = rank, valid, _DIST[j], strength
+            best = rank, valid, dist[j], strength
     _, valid, distances, strength = best
     return valid, distances, strength
 
@@ -186,7 +205,7 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
         return rows
     points = np.array([p for _, p in indexed])
     other = [p for o in neighbours if (p := _coordinates(o, scale, unit_scale)) is not None]
-    overlaps = _neighbors(np.vstack([points, other]) if other else points)
+    overlaps, contacts = _neighbors(np.vstack([points, other]) if other else points)
     raw = np.asarray(raw)
     h, w = raw.shape
     shared = _maps(raw) if raw.size <= 5_000_000 else None
@@ -198,13 +217,13 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
         row = rows[idx]
         reasons = row["reasons"]
         x, y, radius = point
-        if objects[idx].get("contactSplit"):
-            reasons.append("contact_split")
-        if objects[idx].get("nearContact") or objects[idx].get("contactSplit"):
+        if contacts[local] or objects[idx].get("nearContact") or objects[idx].get("contactSplit"):
             row["contact"] = "已识别独立轮廓" if objects[idx].get("contactSplit") else "与邻球接触"
+            row["contactVersion"] = 2
         if overlaps[local]:
-            reasons.append("overlap")
             row["overlapFraction"] = round(float(overlaps[local]), 3)
+            if overlaps[local] >= 0.065:
+                reasons.append("overlap")
         if min(x, y, w - 1 - x, h - 1 - y) < radius + 1.0:
             reasons.append("border")
         if radius < 4.5:
@@ -215,7 +234,8 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
             (clean, gx, gy, residual, grad), x, y, radius = _local_maps(raw, x, y, radius)
         else:
             clean, gx, gy, residual, grad = shared
-        xx, yy = np.float32(x + radius * _DX), np.float32(y + radius * _DY)
+        dx, dy, dist, search = _grid(max(36, 12 * int(np.ceil(1.08 * radius / 12))))
+        xx, yy = np.float32(x + radius * dx), np.float32(y + radius * dy)
         profile = sample(clean, xx, yy)
         hf = sample(residual, xx[::3, ::3], yy[::3, ::3])
         if not np.isfinite(profile).all() or not np.isfinite(hf).all():
@@ -224,7 +244,7 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
         # Local native-pixel noise, not the fluorescence mean or absolute brightness.
         noise = max(1e-12, 1.48 * float(np.median(abs(hf - np.median(hf)))))
         valid, distances, strength = _edge_rays(
-            profile, sample(gx, xx, yy), sample(gy, xx, yy), radius, noise
+            profile, sample(gx, xx, yy), sample(gy, xx, yy), radius, noise, dist, search
         )
         support, gap = float(valid.mean()), float(_gap(valid))
         row.update(edgeCoverage=round(support, 3), gapFraction=round(gap, 3))
@@ -244,6 +264,17 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
             row["radialSpread"] = round(spread, 3)
             if spread > 0.24 or np.linalg.norm(fitted[1:]) > 0.31:
                 reasons.append("nonround")
+            if contacts[local]:
+                # A bright neighbour can win a ray. Count only locally aligned
+                # edges in the sector facing each neighbour, taking the worst.
+                aligned = valid & (
+                    np.abs(distances - _DIR @ fitted[1:] - fitted[0]) <= max(0.12, 1.25 / radius)
+                )
+                row["contactSupport"] = round(
+                    min(float(aligned[_DIR @ n >= 0.866].mean()) for n in contacts[local]), 3
+                )
+            if contact_failed(row, "standard"):
+                reasons.append("contact_boundary")
             core_gradient = sample(grad, np.float32(x + radius * _IX), np.float32(y + radius * _IY))
             if _divided(core_gradient, np.median(strength[valid]), noise):
                 reasons.append("internal_edge")
