@@ -558,7 +558,7 @@ window.GUVBands=(()=>{
     set(initial);
     box.ontoggle=()=>{describe();repaint();};
     const draw=overlay(()=>valid(values())?widths:null,repaint);
-    return {set,draw,get(){if(selector?.value!==shownField)describe();return widths;},
+    return {set,draw,suggest(w){if(valid(w)){set(w,true);update()}},get(){if(selector?.value!==shownField)describe();return widths;},
       valid:()=>valid(values()),focus(){box.open=true;(fields.find(e=>!e.checkValidity())||fields[0]).focus();},
       lock(v){unit.disabled=v||!common;for(const e of [...fields,reset,previous])e.disabled=v;}};
   }

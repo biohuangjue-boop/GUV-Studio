@@ -17,6 +17,20 @@ class RegionPreview:
         self.raw = None
 
     def read(self, root, request):
+        return self._request(root, request, None)
+
+    def profile(self, root, request):
+        if (
+            not isinstance(request, dict)
+            or request.get("scope") not in ("single", "frame")
+            or "widths" in request
+        ):
+            raise ValueError("请选择当前球或当前帧多球。")
+        query = dict(request)
+        mode = query.pop("scope")
+        return self._request(root, dict(query, widths=region_signal.DEFAULT), mode)
+
+    def _request(self, root, request, mode):
         expected = {"field", "frame", "id", "channel", "widths"}
         if not isinstance(request, dict) or set(request) != expected:
             raise ValueError("请选择视野、帧、编号、通道和膜区宽度。")
@@ -33,9 +47,9 @@ class RegionPreview:
             raise ValueError("本帧的预览参数无效。")
         widths = region_signal.normalize(request["widths"])
         with self.lock:
-            return self._read(root, key, number, track, channel, widths)
+            return self._read(root, key, number, track, channel, widths, mode=mode)
 
-    def _read(self, root, key, number, track, channel, widths):
+    def _read(self, root, key, number, track, channel, widths, *, mode=None):
         from guvstudio.core import geometry
         from guvstudio.imaging import sources as source_io
         from guvstudio.project.originals import _attach, _restore_plan
@@ -62,17 +76,23 @@ class RegionPreview:
                 rows, field["frames"][idx].get("neighbourOutlines", ()), plan, geometry.SIDE
             )
             self.plan, self.idx = plan, idx
+            self.field = field
             self.frame_key = frame_key
             self.masks_key = self.channel = self.raw = None
         o = self.observations.get(track)
         if o is None or channel not in self.plan["channels"]:
             raise ValueError("该帧没有此编号或通道的观测。")
+        if mode and (
+            self.field.get("brightfield") == channel
+            or getattr(self.plan["source"], "brightfield", None) == channel
+        ):
+            raise ValueError("明场的明暗边缘不能作为膜染料。请切换到能看到膜峰的荧光通道。")
         # 1.42 measured before rounding its display contours. Recover its exact
         # saved default values under the same rule as a full-project remeasurement.
         saved = None
         if widths == region_signal.DEFAULT and len(o) > 26 and isinstance(o[26], dict):
             saved = o[26].get(str(channel))
-        if self.masks_key != (track, widths):
+        if not mode and self.masks_key != (track, widths):
             self.aperture = self.contours.aperture(track, widths)
             self.masks_key = (track, widths)
         status = self.plan["availability"][self.idx][channel]
@@ -86,6 +106,24 @@ class RegionPreview:
                 )
             )
             self.raw, self.channel = raw, channel
+        if mode:
+            from guvstudio.review.region_calibration import calibrate
+
+            if status or self.raw is None:
+                raise ValueError("所选参考通道在当前帧没有可用原图。")
+            name = next(
+                (c["name"] for c in self.field.get("channels", []) if c["id"] == channel), str(channel)
+            )
+            result = calibrate(self.raw, self.contours, track, mode)
+            return dict(
+                result,
+                channelName=name,
+                channel=channel,
+                field=key,
+                frame=number,
+                id=track,
+                study=self.project.study["study"],
+            )
         return region_signal.measure(
             self.raw, self.aperture, o[13][str(channel)][2], status, saved_pair=saved
         )

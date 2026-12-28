@@ -51,6 +51,7 @@ function start(study) {
   };
   let updateRegionSample=()=>{},applyRegionSettings=()=>{},regionBlocked=false;
   let windowPreview,expert,bands,topTable,topControls,showStrength,unfinishedRange=null,updateFlow=()=>{};
+  let regionEvidence=null;
   const activeIdentities=new WeakMap(),originalTracks=new WeakMap();let activeSelection=null;
   let bracketRows=[];
   const tailLabels={
@@ -1449,10 +1450,16 @@ function start(study) {
     $("selection-review").hidden=false;$("selection-trend").hidden=false;
     $("top-review").hidden=false;
     bands=GUVBands.panel(model?$("measurement"):$("top-review"),flow.def.regionWidths,(w,ok)=>{
+      if(!ok||!flow.same(w,regionEvidence?.widths))regionEvidence=null;
       flow.setRegions(w);applyControls();
     },paintAll,!!model);
     if(model){
-      updateRegionSample=GUVRegionPreview($("region-settings"),{online:flow.online,onApply:()=>applyRegionSettings(),context:()=>{
+      updateRegionSample=GUVRegionPreview($("region-settings"),{online:flow.online,onApply:()=>applyRegionSettings(),
+        onSuggest:(w,reply)=>{
+          regionEvidence=reply;
+          bands.suggest(w);
+          updateRegionSample();
+        },context:()=>{
         const field=state.field,frame=field?.frames[state.time];
         if(!frame)return null;
         const widths=bands.get(),missing=!field.regionFluorescence;
@@ -1805,11 +1812,13 @@ function start(study) {
       if(!$("expert-workers").checkValidity()){expert.open();$("expert-workers").reportValidity();return;}
       if(!measureRegions&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
           !window.confirm("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
-      begin();
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
+      const calibrated=!searchMissing&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
+      if(calibrated&&study.fields.length>1&&!confirm("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。请确认各视野的标定和成像条件可比。继续？"))return;
+      begin();
       message.textContent=searchMissing?"正在核对原图并另存完整复核…":"正在应用参数并生成完整复核…";
       try{
-        const url=await flow.run({...settings,...(measureRegions?{measureRegions:true}:{}),action:"full",trialFrames:null,workers:$("expert-workers").valueAsNumber},s=>{message.textContent=s;});
+        const url=await flow.run({...settings,...(measureRegions?{measureRegions:true}:{}),...(calibrated?{regionProfileToken:regionEvidence.token}:{}),action:"full",trialFrames:null,workers:$("expert-workers").valueAsNumber},s=>{message.textContent=s;});
         const target=new URL(eventReview?.projectURL(url)||url,location.href);
         if(roster){
           const focus=roster.focusParams();

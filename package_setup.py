@@ -82,6 +82,7 @@ def check_environment():
         PROJECT / "viewer/experiment_template.css",
         PROJECT / "viewer/experiment_review.js",
         PROJECT / "viewer/experiment_review.css",
+        PROJECT / "viewer/membrane_profile.css",
         PROJECT / "viewer/阅读说明.md",
         PROJECT / "viewer/使用说明.html",
         PROJECT / "viewer/给AI的说明.md",

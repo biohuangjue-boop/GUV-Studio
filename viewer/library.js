@@ -265,6 +265,7 @@
     return div("trail",button("‹ "+text,fn,null,"link"));
   }
   const settingNames={trackingFit:"追踪拟合",trackingStrength:"追踪力度",shapeMode:"形状统计",regionWidths:"膜区宽度",
+    regionCalibration:"智能分界依据",
     cohort:"入组范围",stability:"稳定程度",relink:"断轨接回",clearStrictness:"单球筛选力度",clearOnly:"仅清晰单球",
     eventDetection:"事件识别",quality:"质量偏好",topN:"优选数量",strategy:"识别策略",ranges:"大小范围"};
   const fieldSettings={key:"视野编号",format:"格式",locator:"定位通道",strategy:"分割模式",boundary:"面积边界",

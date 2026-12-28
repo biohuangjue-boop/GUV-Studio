@@ -59,6 +59,7 @@ for name in (
     "selection_review.css",
     "selection_model.js",
     "region_preview.js",
+    "membrane_profile.css",
     "window_preview.js",
     "contour_editor.js",
     "contour_editor.css",

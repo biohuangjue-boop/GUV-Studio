@@ -159,7 +159,7 @@ def _rescreen(project, settings, progress, check):
 
 def apply(
     project_root, settings, progress=lambda *args: None, stopped=lambda: False, *, workers=None, sources=None,
-    contour_snapshot=None,
+    contour_snapshot=None, region_calibration=None,
 ):
     def check():
         if stopped():
@@ -196,6 +196,13 @@ def apply(
     settings = update.settings
     progress(0, 1, update.label + " · " + update.reason)
     original = project.study["simpleAnalysis"]
+    from guvstudio.review.region_calibration import audit as calibration_record
+
+    calibration = calibration_record(original, settings["regionWidths"], region_calibration)
+    if calibration is not None:
+        original["regionCalibration"] = calibration
+    else:
+        original.pop("regionCalibration", None)
     preview = bool(project.study.get("previewOnly"))
     n, workers, widths = settings["trialFrames"], settings["workers"], tuple(settings["regionWidths"])
     strategy, cohort, fit = settings["strategy"], settings["cohort"], settings["trackingFit"]
@@ -231,6 +238,7 @@ def apply(
             original.update(includedIds=added, excludedIds=removed)
         if (
             update.kind == "filter"
+            and region_calibration is None
             and not update.changed
             and not settings["replayLinks"]
             and original.get("stage") in ("trial", "review")

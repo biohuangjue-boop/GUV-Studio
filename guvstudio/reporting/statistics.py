@@ -1162,6 +1162,7 @@ def write_results(
                         else "本帧入选且身份明确，至少一侧相邻原始帧同号、身份亦明确，邻帧适用相同形态条件、允许大小变化。"
                     ),
                     regionFluorescence=fields[0].get("regionFluorescence"),
+                    **({"regionCalibration": options["regionCalibration"]} if options.get("regionCalibration") else {}),
                     signals="固定核心平均荧光取母项目首次观测确定的中心圆。分区取各自掩膜内的像素均值。扣背景值为原始值减同帧同通道的外部背景P20。饱和、缺测或未保存时留空。",
                 ),
                 handle,

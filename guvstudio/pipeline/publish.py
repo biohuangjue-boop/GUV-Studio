@@ -170,6 +170,13 @@ def write_payload(job: Execution, schema: TableSchema):
             clearStrictness=req.selection.clear_strictness,
         )
         payload["previewOnly"] = bool(options.frame_limit)
+        if req.reuse.catalog_parent:
+            from guvstudio.review.region_calibration import audit
+
+            previous=req.reuse.catalog_parent.study.get("simpleAnalysis", {})
+            evidence=audit(previous, options.region_widths)
+            if evidence is not None:
+                payload["simpleAnalysis"]["regionCalibration"]=evidence
         if req.reuse.saved_fields:
             cfg = payload["simpleAnalysis"]
             cfg["reusedFields"] = list(req.reuse.saved_fields.fields)

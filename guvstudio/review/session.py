@@ -61,6 +61,8 @@ class _Project:
     status: dict = field(default_factory=lambda: dict(status="idle", message="", completed=0, total=0))
     settings: dict | None = None
     current_templates: bool = False
+    profiles: dict = field(default_factory=dict, repr=False)
+    experiment_stamp: tuple | None = None
     output: Path | None = None
     output_page: str = ""
     # One initial index per project. The notes and bookmarks requests arrive
@@ -323,6 +325,7 @@ class _Handler(BaseHTTPRequestHandler):
         experiment_request = parts == ["review-api", "experiment"]
         marks = parts == ["review-api", "marks"]
         preview = parts == ["review-api", "region-preview"]
+        profile = parts == ["review-api", "region-profile"]
         contour = parts == ["review-api", "contour-preview"]
         window = parts == ["review-api", "window-preview"]
         planning = parts == ["review-api", "plan"]
@@ -332,6 +335,7 @@ class _Handler(BaseHTTPRequestHandler):
             and not experiment_request
             and not draft
             and not preview
+            and not profile
             and not contour
             and not window
             and not planning
@@ -408,6 +412,27 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 self._json(200, value)
                 return
+            if profile:
+                if not project.current_templates:
+                    self._json(404, dict(message="请从桌面打开全段复核。"))
+                    return
+                if session.active is not None:
+                    self._json(409, dict(message="请等待当前分析完成后再估计膜区。"))
+                    return
+                try:
+                    result = session.region_preview.profile(project.root, decoded)
+                except (ValueError, OSError, KeyError, IndexError, TypeError, RuntimeError) as exc:
+                    self._json(422, dict(message="无法估计膜区。" + str(exc)))
+                    return
+                if result.get("ok"):
+                    token = secrets.token_urlsafe(20)
+                    with session.lock:
+                        if len(project.profiles)>=32:
+                            project.profiles.pop(next(iter(project.profiles)))
+                        project.profiles[token] = result
+                    result = dict(result, token=token)
+                self._json(200, result)
+                return
             if preview:
                 try:
                     value = session.region_preview.read(project.root, decoded)
@@ -421,7 +446,14 @@ class _Handler(BaseHTTPRequestHandler):
                     raise ValueError("复核修改格式无效")
                 self._marks(project, decoded)
                 return
+            proof = decoded.pop("regionProfileToken", None) if isinstance(decoded, dict) else None
             params = _settings(decoded)
+            if proof is not None:
+                with session.lock:
+                    result = project.profiles.get(proof) if isinstance(proof,str) else None
+                if (not result or params.get("action")!="full" or params.get("regionWidths")!=result["widths"]):
+                    raise ValueError("膜区建议已失效，请在原图重新估计或改用手动参数。")
+                params = dict(params, _regionCalibration=result)
         except (
             UnicodeError,
             OverflowError,
@@ -556,6 +588,11 @@ class DesktopReviewServer:
         return plan_update(view, settings).describe()
 
     def submit(self, project, settings):
+        try:
+            meta = (project.root / "experiment.json").stat()
+            stamp = (meta.st_size, meta.st_mtime_ns)
+        except OSError:
+            stamp = None
         with self.lock:
             if self.closed.is_set():
                 return 503, dict(message="桌面复核会话已结束")
@@ -565,6 +602,7 @@ class DesktopReviewServer:
                 return 409, dict(message="已有复核任务正在计算，请稍后再应用")
             if (
                 project.settings == settings
+                and project.experiment_stamp == stamp
                 and project.status["status"] == "done"
                 and project.result_available()
             ):
@@ -575,6 +613,7 @@ class DesktopReviewServer:
             self.job += 1
             self.cancelled.clear()
             project.settings = settings
+            project.experiment_stamp = stamp
             project.status = dict(
                 status="running", message="正在准备任务", completed=0, total=0, countLabel="", job=self.job
             )
@@ -621,7 +660,13 @@ class DesktopReviewServer:
                                         contour_snapshot=cached))
                 else:
                     self.contour_preview.take(None)
-                    output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
+                    if "_regionCalibration" in settings:
+                        request = dict(settings)
+                        evidence = request.pop("_regionCalibration")
+                        output = Path(apply(project.root, request, progress, self.cancelled.is_set,
+                                            region_calibration=evidence))
+                    else:
+                        output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
             page, message = {
                 "trial": ("GUV预览.html", "试跑完成"),
                 "full": ("单球原图与轨迹.html", "全段测量完成，请复核"),

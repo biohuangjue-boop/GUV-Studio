@@ -1,0 +1,18 @@
+#region-settings .chart-toolbar input[id^="band-"] {width:72px!important;min-width:72px;padding:5px 4px;box-sizing:border-box}
+#region-settings .mp-applied {font-size:11px;color:#165861;background:#e7f3f2;border-radius:6px;padding:6px 8px;line-height:1.5;overflow-wrap:anywhere}
+.mem-profile { min-width:0; margin:8px 0; border-top:1px solid #cddfde; padding-top:8px; font-size:12px; line-height:1.5; color:#274c55; overflow-wrap:anywhere }
+.mem-profile .mp-options,.mem-profile .mp-actions { display:flex; align-items:end; flex-wrap:wrap; gap:6px }
+.mem-profile .mp-options label { flex:1 1 86px; min-width:0; font-weight:550 }
+.mem-profile .mp-options label:first-child { flex-grow:2 }
+.mem-profile .mp-options select { display:block; width:100%; min-width:0; font-size:12px; padding:5px; margin:3px 0 0; background:white; height:31px }
+.mem-profile .mp-options button { min-height:31px }
+.mem-profile .mp-status:not(:empty) { color:#144f55; font-weight:600; margin:5px 0 }
+.mem-profile .mp-help { font-size:11px; color:#50686f; margin-top:5px }
+.mem-profile .mp-actions button { margin-top:6px }
+#region-profile-plot { border:1px solid #dbe8e8; border-radius:7px; padding:6px 8px; background:#fff; font-size:11px; line-height:1.55 }
+#region-profile-plot svg { display:block; width:100%; max-width:445px; height:auto; margin:6px auto 0; background:#fff }
+#region-profile-plot .mp-title { color:#235362; font-weight:600; font-size:12px }
+#region-profile-plot .mp-band { font-weight:600; margin:2px 0 }
+#region-profile-plot details { margin:4px 0 0; padding:0; background:none; border:0; color:#50656c }
+#region-profile-plot details summary { font-size:11px; color:#246367; cursor:pointer; padding:0 }
+.mem-profile [hidden] { display:none!important }
