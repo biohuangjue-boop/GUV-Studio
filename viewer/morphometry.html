@@ -52,6 +52,11 @@ td button{border:0;background:transparent;color:var(--teal);padding:0;font-weigh
 #layers b{display:block;margin-left:22px;font-size:16px}
 #layers i{width:16px;height:5px;border-radius:3px;margin:0 1px;border:1px solid #18363840}
 #cropStatus:empty{display:none}
+#shape-reason{background:#f3f8f7;border:1px solid #d7e8e4;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0 14px}
+#shape-reason strong{color:var(--teal)}
+#shape-reason table{font-variant-numeric:tabular-nums;margin:5px 0}
+#shape-reason td,#shape-reason th{padding:4px 3px;position:static}
+#shape-reason .caution{display:block;color:#875112;margin-top:3px}
 #measurements{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:10px}
 #measurements button{display:flex;align-items:center;justify-content:space-between;gap:5px;border-color:var(--line);font-size:13px;flex-wrap:wrap}
 #measurements button[aria-pressed=true]{border-color:var(--teal)}
@@ -116,6 +121,7 @@ details p{margin:8px 0}footer{padding:0 0 22px;color:var(--muted);font-size:13px
           <small>黄线连接最远两点。粉线表示夹住整个轮廓的两条平行虚线间的最小距离，无法表示局部腰宽。青色轮廓为简化预览。</small>
         </div>
       </div>
+      <div id="shape-reason" hidden></div>
       <div id="singleCurve"></div><p id="trajectory"></p>
       <div id="measurements"></div>
     </section>
@@ -410,9 +416,43 @@ details p{margin:8px 0}footer{padding:0 0 22px;color:var(--muted);font-size:13px
     image.src=path;
   }
   $("layers").onchange=()=>preview(trackMap.get(id)?.get(t));
+  function explainClassification(o){
+    const box=$("shape-reason");
+    box.replaceChildren();box.hidden=true;
+    if(!o||!frame.classification)return;
+    const [groupId,code]=frame.classification[frame.rows.indexOf(o)]||[];
+    const note=model.assignment_notes?.[code];
+    if(typeof note!=="string")return;
+    const group=model.clusters?.find(c=>c.id===groupId);
+    const features=["长宽比","圆度","凸实度"],idx=features.map(s=>names.indexOf(s));
+    const heading=document.createElement("strong");
+    heading.textContent="分类依据 · "+o[3];box.append(heading);
+    const explanation=document.createElement("div");
+    explanation.textContent=(group?"相似轮廓第 "+group.id+" 组，共 "+group.count+" 次观测。":"")+note;
+    box.append(explanation);box.hidden=false;
+    if(!group?.center||idx.some(i=>i<0))return;
+    const table=document.createElement("table");
+    for(const [i,row] of [["指标",...features],["当前轮廓",...idx.map(j=>fmt(o[4+j]))],
+      ["组中位数",...group.center.map(x=>fmt(x))]].entries()){
+      const tr=table.insertRow();
+      for(const value of row){
+        const cell=document.createElement(i?"td":"th");cell.textContent=value;tr.append(cell);
+      }
+    }
+    box.append(table);
+    const tip=document.createElement("small");
+    if(o[3]===labels[0]){
+      tip.className="caution";
+      tip.textContent="长宽相近的多瓣轮廓也可能归入近圆型。请核对图中凹陷和相贴处。";
+    }else{
+      tip.textContent="形态分类按本项目的二维轮廓分组，独立于清晰单球筛选。";
+    }
+    box.append(tip);
+  }
   function single(){
     const track=trackMap.get(id),o=track?.get(t);
     preview(o);
+    explainClassification(o);
     $("id").textContent=id||"单球实测";
     $("back").hidden=!id;
     if(id)$("back").href="../单球原图与轨迹.html?"+new URLSearchParams({field:f.key,frame:frame.n,guv:id});

@@ -13,6 +13,7 @@
 #region-profile-plot svg { display:block; width:100%; max-width:445px; height:auto; margin:6px auto 0; background:#fff }
 #region-profile-plot .mp-title { color:#235362; font-weight:600; font-size:12px }
 #region-profile-plot .mp-band { font-weight:600; margin:2px 0 }
+#region-profile-plot .mp-loss { color:#833d0f; background:#fff3df; padding:4px 6px; margin:4px 0; border-radius:4px; font-weight:600 }
 #region-profile-plot details { margin:4px 0 0; padding:0; background:none; border:0; color:#50656c }
 #region-profile-plot details summary { font-size:11px; color:#246367; cursor:pointer; padding:0 }
 .mem-profile [hidden] { display:none!important }

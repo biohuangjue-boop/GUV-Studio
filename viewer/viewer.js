@@ -14,6 +14,14 @@ function start(study) {
   const size = study.preview;
   const flow=study.simpleAnalysis?window.GUVReviewFlow(study):null;
   const model=flow&&flow.stage!=="trial"&&window.self===window.top?GUVSelectionModel(study,flow):null;
+  const draftOutput=new URLSearchParams(location.search).get("shapeOutput");
+  const priorShapeChoice=flow?.online&&["off","basic","cluster"].includes(draftOutput)?draftOutput:null;
+  function carryShapeChoice(url){
+    const target=new URL(url,location.href);
+    const output=model?$("shape-mode").value:priorShapeChoice;
+    if(output)target.searchParams.set("shapeOutput",output);
+    return target;
+  }
   GUVWorkspace.menus();
   const bars=flow?GUVWorkspace.diameterBars(["flow-low","flow-high"],["flow-low-bar","flow-high-bar"]):null;
   const filters=$("main-filters");
@@ -751,6 +759,7 @@ function start(study) {
       const unresolved=frame.contactRegions?.length||0;
       const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
       $("frame-found").textContent=frame.objects.length;
+      $("frame-clear-caption").textContent=flow.previewSettings().clearOnly?"清晰单球":"清晰单球（参考）";
       $("frame-clear").textContent=line.clearCount??"—";
       $("frame-in").textContent=line.outside?"统计前":pick.pending?"待算":line.count;
       $("frame-extra").textContent=[
@@ -1533,7 +1542,7 @@ function start(study) {
     if(model){
       $("excluded-label").hidden=false;
       $("show-excluded").onchange=paintAll;
-      $("shape-mode").value=study.simpleAnalysis.shapeMode||"basic";
+      $("shape-mode").value=priorShapeChoice||study.simpleAnalysis.shapeMode||"basic";
       $("shape-option").hidden=!flow.online||flow.stage==="trial";
       $("shape-result").hidden=!flow.confirmed||study.simpleAnalysis.shapeMode!=="cluster";
       $("shape-mode").onchange=()=>updateFlow();
@@ -1765,9 +1774,9 @@ function start(study) {
       confirm.textContent=live?"确认当前筛选并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
       confirm.disabled=confirm.hidden||!eventReview?.valid();
       contourEditor?.refresh();
-      $("flow-use-saved").hidden=!pending;
+      $("flow-use-saved").hidden=!pending&&!shapeEdit;
       $("flow-use-saved").disabled=false;
-      $("flow-use-saved").textContent=shift?"返回本版":"撤销参数修改";
+      $("flow-use-saved").textContent=shift?"返回本版":!pending&&shapeEdit?"还原形状导出":"撤销参数修改";
       $("flow-next").hidden=!shift;
       if(shift){$("flow-next").href=shift;$("flow-next").textContent=pending.action==="trial"?"打开试跑结果":pending.action==="confirm"?"打开正式统计":"打开新结果";}
       message.textContent=shift?"任务完成，请打开结果。":
@@ -1791,6 +1800,7 @@ function start(study) {
     }
     $("flow-use-saved").onclick=()=>{
       if(!current())return;
+      if(model)$("shape-mode").value=study.simpleAnalysis.shapeMode||"basic";
       flow.clear();expert.sync(flow.def,false,true);unfinishedRange=null;topControls.set(flow.def.topN,flow.def.quality);
       redraw(true);
     };
@@ -1814,12 +1824,15 @@ function start(study) {
           !window.confirm("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
       const calibrated=!searchMissing&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
-      if(calibrated&&study.fields.length>1&&!confirm("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。请确认各视野的标定和成像条件可比。继续？"))return;
+      if(calibrated&&study.fields.length>1&&!window.confirm("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。"+
+          (regionEvidence.differentFields?"其中 "+regionEvidence.differentFields+" 个视野的边界方法或标定不同，可能漏掉亮环。":"请确认各视野的标定和成像条件可比。")+"继续？"))return;
       begin();
       message.textContent=searchMissing?"正在核对原图并另存完整复核…":"正在应用参数并生成完整复核…";
       try{
         const url=await flow.run({...settings,...(measureRegions?{measureRegions:true}:{}),...(calibrated?{regionProfileToken:regionEvidence.token}:{}),action:"full",trialFrames:null,workers:$("expert-workers").valueAsNumber},s=>{message.textContent=s;});
-        const target=new URL(eventReview?.projectURL(url)||url,location.href);
+        // Shape reports are computed only on confirmation. Preserve the pending
+        // output choice when moving to the next review after a new segmentation.
+        const target=carryShapeChoice(eventReview?.projectURL(url)||url);
         if(roster){
           const focus=roster.focusParams();
           for(const [k,v] of Object.entries(focus))target.searchParams.set(k,v);
@@ -1864,7 +1877,7 @@ function start(study) {
       begin();message.textContent="正在按当前设置试跑…";
       try{
         const url=await flow.run({...settings,action:"trial",trialFrames:frames.valueAsNumber,workers:workers.valueAsNumber},s=>{message.textContent=s;});
-        $("expert-result").href=url;$("expert-result").hidden=false;
+        $("expert-result").href=carryShapeChoice(url).href;$("expert-result").hidden=false;
         saving=false;roster?.lock(false);eventReview?.lock(false);redraw();
         message.textContent="试跑完成，可打开试跑结果。完整项目保留当前设置。";
       }catch(e){saving=false;roster?.lock(false);eventReview?.lock(false);redraw();message.textContent=e.message;}

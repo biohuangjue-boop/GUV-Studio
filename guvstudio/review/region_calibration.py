@@ -7,15 +7,16 @@ from statistics import median
 from guvstudio.measurement import region_signal
 
 MAX_TARGETS = 24
+REFERENCE_POOL = 512
 
 
-def _targets(contours):
+def _targets(contours, limit=MAX_TARGETS):
     # A deterministic, evenly spaced sample in native observation order. No
     # enrichment by peak brightness, diameter, stability or ranking.
     ids = sorted(key for key, i in contours.index.items() if contours.objects[i][1]["poly"] is not None)
-    if len(ids) <= MAX_TARGETS:
+    if len(ids) <= limit:
         return ids
-    return [ids[round(i * (len(ids) - 1) / (MAX_TARGETS - 1))] for i in range(MAX_TARGETS)]
+    return [ids[round(i * (len(ids) - 1) / (limit - 1))] for i in range(limit)]
 
 
 def _usable(contours, key, widths):
@@ -30,7 +31,11 @@ def _middle(proposals):
 def calibrate(raw, contours, track, mode):
     from guvstudio.measurement.membrane_profile import infer
 
-    ids = [track] if mode == "single" else _targets(contours)
+    ids = (
+        [track]
+        if mode == "single"
+        else _targets(contours, REFERENCE_POOL if mode == "reference" else MAX_TARGETS)
+    )
     proposals = []
     failed = Counter()
     last = {}
@@ -47,6 +52,25 @@ def calibrate(raw, contours, track, mode):
         proposals.append(dict(last, widths=widths))
     if mode == "single" and proposals:
         return dict(proposals[0], scope=mode, accepted=1, examined=1)
+    if mode == "reference" and proposals:
+        # A deliberately separate, explicit single-object fallback. Do not
+        # label the selected observation as agreement among multiple objects.
+        center = [median(p["widths"][i] for p in proposals) for i in range(3)]
+        chosen = min(
+            proposals,
+            key=lambda p: (
+                sum(abs(x - y) for x, y in zip(p["widths"], center, strict=True)),
+                -p["support"],
+                p["representative"],
+            ),
+        )
+        return dict(
+            chosen,
+            scope=mode,
+            examined=len(ids),
+            accepted=len(proposals),
+            reason="从单独通过的球中，选取宽度最接近三项中位数的一颗作为参考。未采用多球共识。",
+        )
     support = []
     if proposals:
         center = _middle(proposals)
@@ -80,6 +104,9 @@ def calibrate(raw, contours, track, mode):
             )
     if mode == "single":
         reason = failed.most_common(1)[0][0]
+    elif mode == "reference":
+        reason = "本帧未找到通过检查的参考球。请切换通道或手动设置。"
+        last = {}
     else:
         reason = "本帧没有足够多宽度一致的清晰膜峰。请试用单球、切换通道或手动设置。"
         if failed:
@@ -102,6 +129,38 @@ def calibrate(raw, contours, track, mode):
         inside=last.get("inside"),
         outside=last.get("outside"),
     )
+
+
+def coverage(raw, contours, rows, channel, widths):
+    """Check the same two raw-channel masks used in remeasurement, on this frame only."""
+    keys = _targets(contours, REFERENCE_POOL)
+    before = after = lost = gained = small = 0
+    for key in keys:
+        saved = region_signal.from_observation(rows[key], channel)
+        measured = region_signal.measure(raw, contours.aperture(key, widths), None, None)
+        old_ok = saved[0] is not None and saved[5] is not None
+        new_ok = measured[0] is not None and measured[5] is not None
+        before += int(old_ok)
+        after += int(new_ok)
+        lost += int(old_ok and not new_ok)
+        gained += int(new_ok and not old_ok)
+        small += int(old_ok and measured[9] == "有效像素不足")
+    total = sum(contours.objects[i][1]["poly"] is not None for i in contours.index.values())
+    return dict(
+        total=total, checked=len(keys), before=before, after=after, lost=lost, gained=gained, small=small
+    )
+
+
+def different_fields(fields, field):
+    def geometry(f):
+        boundary = f.get("areaBoundary") or "follow"
+        return (
+            "circle" if f.get("circleSize") else f.get("outlineMethod") if boundary == "follow" else boundary,
+            f.get("spatialUnit"),
+            f.get("pixelScale"),
+        )
+
+    return sum(geometry(f) != geometry(field) for f in fields if f["key"] != field["key"])
 
 
 def audit(source, widths, suggestion=None):

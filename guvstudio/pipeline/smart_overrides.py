@@ -18,9 +18,10 @@ CHOICES = {
 RANGES = {"sensitivity": (0.65, 1.5), "core": (0.15, 0.80)}
 
 
-def clarity_preset(policy):
-    """Default enrollment choices until the user changes them explicitly."""
-    return policy != "quantity", "strict" if policy == "quality" else "standard"
+def clarity_preset(policy, candidate_mode=None):
+    """New desktop projects only. A roundness gate would discard the requested rods."""
+    enabled = policy != "quantity" and candidate_mode != "free_outline"
+    return enabled, "strict" if policy == "quality" else "standard"
 
 
 def normalize(strategy):

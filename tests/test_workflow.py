@@ -132,6 +132,8 @@ class Workflow(unittest.TestCase):
         s = rows(f / "形态逐球明细.csv")
         self.assertEqual(sum(r["入选"] == "是" for r in s), len(expected))
         self.assertTrue(any(r["最大Feret径"] for r in s))
+        self.assertTrue(all(r["分类依据"] for r in s))
+        self.assertTrue(all(r["形态簇编号"] or r["形态类型"] == "未分类" for r in s))
         self.assertNotIn("长轴方向均值", rows(f / "形态按编号汇总.csv")[0])
         changed = apply(outputs["cluster"], {"action": "confirm", "shapeMode": "off"})
         self.assertFalse((changed / "正式统计" / "形态分类.html").exists())

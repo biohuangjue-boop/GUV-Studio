@@ -27,9 +27,9 @@ window.GUVMountExpertControls=function(host,inline=false){
 <details class="subtools" id="strategyPanel"><summary>检测、轮廓与测量参数</summary>
 <p class="hint" id="actualParams"></p><div class="strategyGrid">
 <label data-tip="用这些原始帧比较找球策略。留空自动选择。">校准关键帧 <input id="keyframes" type="text" placeholder="自动，可输入 1,3,5" autocomplete="off"></label>
-<label>找球策略 <select id="detection_policy"></select></label><label data-tip="决定在哪里寻找候选。球径差距大可用多尺度，杆状和异形可用按实际轮廓。">找球方法 <select id="candidate_mode"></select></label>
-<label data-tip="决定如何描边。膜染色可试膜亮带峰位，内部明亮可试外侧强度梯度。面积边界可在高级设置中单独指定。">分割方法 <select id="segmentation_strategy"></select></label>
-<label>计算面积的边界 <select id="area_boundary"></select></label>
+<label data-tip="调整查找候选的偏好。这里不会替你修改已保存的清晰单球筛选。">检测偏好 <select id="detection_policy"></select></label><label data-tip="决定去找哪些目标。圆球为主时逐视野自动选方法，含杆状或异形时沿原图找闭合轮廓。改动需要重找，编号可能变化。">分析对象 <select id="candidate_mode"></select></label>
+<label data-tip="决定目标边界画在哪里。膜亮环可选膜峰，内部亮可选外侧梯度。杆状目标建议跟随实际轮廓。这里不改变膜区取样宽度。">边界怎么画 <select id="segmentation_strategy"></select></label>
+<label data-tip="默认从已画的轮廓计算面积和等效直径。只有希望定位边界与面积边界不同时才需另选。">面积用哪条边 <select id="area_boundary"></select></label>
 <label>检测灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
 <label>圆心定位 <select id="center_method"></select></label>
 <label data-tip="用球半径的一定比例确定荧光取样区域。">荧光核心半径比例 <input id="core" type="number" min="0.15" max="0.8" step="any" placeholder="默认（0.15–0.80）"></label>
@@ -67,9 +67,9 @@ window.GUVAdvanced=function(study,api,draft){
   const el=api.element||(id=>document.getElementById(id)), cfg=study.simpleAnalysis;
   const choices={
     detection_policy:{quality:"高质量",quantity:"尽可能多"},
-    candidate_mode:{free_outline:"按实际轮廓",multiscale:"多尺度找球",edge_circle:"原图边缘＋圆形约束",hybrid:"霍夫圆与阈值轮廓",hough:"霍夫圆",contour:"阈值轮廓"},
+    candidate_mode:{free_outline:"含杆状或异形 · 按实际轮廓",multiscale:"多尺度找球",edge_circle:"原图边缘＋圆形约束",hybrid:"霍夫圆与阈值轮廓",hough:"霍夫圆",contour:"阈值轮廓"},
     segmentation_strategy:{free_outline:"原图闭合轮廓",best_circle:"最佳拟合圆",profile:"时序核对膜峰与轮廓",temporal:"时序锁定边缘",edge_circle:"原图边缘＋圆形约束",auto:"自适应原图轮廓",rim:"膜亮带峰位",inner_rim:"膜亮带内缘",disk:"外侧强度梯度",legacy:"初始检测轮廓（估计）"},
-    area_boundary:{follow:"跟随定位轮廓",inner_rim:"膜亮带内缘",rim:"膜峰",disk:"外侧强度边缘"},
+    area_boundary:{follow:"跟随描边（原有指定）",inner_rim:"膜亮带内缘",rim:"膜峰",disk:"外侧强度边缘"},
     center_method:{circle:"稳健圆拟合",centroid:"轮廓面积质心"},
     smart_bridge:{true:"启用",false:"关闭"}
   };
@@ -101,7 +101,25 @@ window.GUVAdvanced=function(study,api,draft){
     });
   }
   for(const [key,options] of Object.entries(choices)){
-    el(key).replaceChildren(new Option(key==="detection_policy"?"均衡":"自动（默认）",""),...Object.entries(options).map(([v,l])=>new Option(l,v)));
+    const defaults={detection_policy:"均衡",candidate_mode:"圆球为主（自动）",area_boundary:"跟随描边（默认）"};
+    const box=el(key);
+    box.replaceChildren(new Option(defaults[key]||"自动（默认）",""));
+    const groups=key==="candidate_mode"?[
+      ["",["free_outline"]],["手动指定找球方法",["multiscale","edge_circle","hybrid","hough","contour"]]
+    ]:key==="segmentation_strategy"?[
+      ["按原图描边",["free_outline","rim","inner_rim","disk"]],
+      ["按圆形拟合",["best_circle","edge_circle"]],
+      ["其他方法",["profile","temporal","auto","legacy"]]
+    ]:[["",Object.keys(options)]];
+    for(const [title,values] of groups){
+      const host=title?document.createElement("optgroup"):box;
+      if(title){host.label=title;box.append(host);}
+      for(const value of values){
+        const option=new Option(options[value],value);
+        if(key==="area_boundary"&&value==="follow")option.hidden=true;
+        host.append(option);
+      }
+    }
   }
   const saved=override("cohort",validCohort,draft?.cohort||cfg.cohort||{mode:"all",frames:{}}), refs={...cfg.cohort?.frames,...saved.frames};
   for(const f of study.fields)if(!Object.hasOwn(refs,f.key))refs[f.key]=f.frames[0].sourceFrame;
@@ -278,6 +296,61 @@ window.GUVAdvanced=function(study,api,draft){
     lock(value){for(const id of [...keys,"cohortMode","cohortFrame","useHere","resetStrategy","pinKey"])el(id).disabled=value;}};
 };
 
+window.GUVTargetHelp=function(el,clear,edit){
+  const byId=id=>document.getElementById(id);
+  // Tie explanations to the existing strategy + selection controls. No second draft.
+  const targetFix=byId("target-fix");
+  function showTarget(s){
+    const cfg=s.strategy||{},free=cfg.candidate_mode==="free_outline",edge=cfg.segmentation_strategy;
+    const override=(edge&&!["free_outline","auto"].includes(edge))||
+      (cfg.area_boundary&&cfg.area_boundary!=="follow");
+    const message=byId("target-text"),card=byId("target-hint");
+    const output=byId("shape-option");
+    let text="",action="",kind="";
+    if(free&&s.clearOnly){
+      text="已选含杆状或异形，但「只选清晰单球」可能把它们筛掉。";
+      action="关闭清晰单球筛选";kind="include";
+    }else if(!free&&edge==="free_outline"){
+      text="只改描边不会补找杆状目标。要找异形，请同时改分析对象。";
+      action="改为找杆状或异形";kind="find";
+    }else if(free&&override){
+      text="已选含杆状或异形，手动指定的描边或面积边界可能改变测量结果。";
+      action="描边和面积跟随闭合轮廓";kind="follow";
+    }else if(free){
+      text="沿原图找闭合轮廓，保留非圆目标。";
+      if(output&&!output.hidden&&el("shape-mode").value!=="cluster"){
+        text+="需要长度和类别时，可添加到正式统计。";
+        action="选择详细测量与分类";kind="export";
+      }
+    }else if(output&&!output.hidden&&el("shape-mode").value==="cluster"){
+      text="分类只分析已有轮廓。想补找杆状或异形，请改「分析对象」。";
+    }else if(edge==="best_circle"){
+      text="用最佳拟合圆测量面积和直径，适合接近圆形的目标。";
+    }
+    card.hidden=!text;card.classList.toggle("target-conflict",!!action&&kind!=="export");
+    message.textContent=text;targetFix.hidden=!action;
+    targetFix.dataset.kind=kind;targetFix.textContent=action;
+  }
+  targetFix.onclick=()=>{
+    if(targetFix.disabled||targetFix.hidden)return;
+    const choice=targetFix.dataset.kind;
+    if(choice==="export"){
+      const select=el("shape-mode");
+      if(!select||select.disabled||byId("shape-option").hidden)return;
+      select.value="cluster";select.dispatchEvent(new Event("change",{bubbles:true}));
+      select.focus({preventScroll:true});return;
+    }
+    if(choice==="include"){
+      if(clear.checked)clear.click();
+      return;
+    }
+    if(choice==="find")el("candidate_mode").value="free_outline";
+    if(choice==="follow"){el("segmentation_strategy").value="";el("area_boundary").value="";}
+    edit();
+  };
+  return showTarget;
+};
+
 window.GUVReviewExpert=function(study,flow,state,apply,locate){
   const byId=id=>document.getElementById(id), host=byId("review-expert");
   GUVMountExpertControls(byId("expert-controls"),true);
@@ -293,6 +366,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
   },apply);
   // Keep one live control per setting, shared with preflight and the draft.
   const quick=byId("method-controls"),bar=byId("method-bar");
+  const showTarget=window.GUVTargetHelp(el,byId("flow-clear"),edit);
   function showUsed(f){
     const t=f.smartTuning||{},pick=t.selected||{},profile=f.trackingProfile||{};
     const names=(id,value)=>[...el(id).options].find(o=>o.value===value)?.textContent||value||"未记录";
@@ -303,7 +377,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     const summary=[
       "定位 "+(ch||"未记录"),"找球 "+short("candidate_mode",method).replace(/找球$/,""),
       "灵敏度 "+(Number.isFinite(pick.sensitivity)?String(pick.sensitivity):"未记录"),
-      "分割 "+short("segmentation_strategy",outline),
+      "描边 "+short("segmentation_strategy",outline),
       "面积 "+(f.circleSize?"拟合圆":edge==="follow"?"随分割":f.areaBoundaryLabel||short("area_boundary",edge)),
       "追踪 "+(profile.selected==="legacy"?"基线匹配":short("fit",profile.selected))
     ];
@@ -408,6 +482,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       el(id).closest("label").classList.toggle("method-edited",key!==base);
     }
     if(!flow.same(lastSettings,s))byId("expert-result").hidden=true;
+    showTarget(s);
     lastSettings=s;
     refresh();
   }
@@ -417,5 +492,5 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     open();requestAnimationFrame(()=>host.scrollIntoView({block:"start"}));
   }
   return {valid,edit,sync,refresh,open,focus(){open();valid(true);},
-    lock(locked){expert.lock(locked);links.lock(locked);for(const id of ["fit","expert-frames","expert-workers","expert-trial"])el(id).disabled=locked;}};
+    lock(locked){expert.lock(locked);links.lock(locked);for(const id of ["fit","expert-frames","expert-workers","expert-trial","target-fix"])el(id).disabled=locked;}};
 };

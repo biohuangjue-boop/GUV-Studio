@@ -21,6 +21,15 @@ DESCRIPTION = (
     "过渡型包括中间形态、簇间难分或与簇特征不符者。少于 6 条有效轮廓时不分型。"
     "仅作形态探索，低圆度也可能来自分割误差、粘连或边缘噪声。"
 )
+ASSIGNMENT_NOTES = {
+    "missing": "缺少有效轮廓或形状指标，保留未分类。",
+    "insufficient": "全项目有效轮廓不足 6 条，保留未分类。",
+    "small": "本组只有 1–2 条观测，列为过渡型。",
+    "middle": "本组的中位形态不满足三类命名条件，列为过渡型。",
+    "border": "此轮廓到两种不同类型的距离接近，列为过渡型。",
+    "tail": "此轮廓与所在组的典型形态差异较大，列为过渡型。",
+    "group": "按所在组的中位形态命名。",
+}
 
 
 def _capsule(ratio):
@@ -103,9 +112,16 @@ def _valid(row):
 
 def classify(features):
     """Return aligned labels and JSON-ready metadata for [aspect, circularity, solidity]."""
+    labels, info, _ = classify_with_evidence(features)
+    return labels, info
+
+
+def classify_with_evidence(features):
+    """Explain the existing decision, with 1-based cluster IDs in original row order."""
     parsed = [_valid(row) for row in features]
     indices = [i for i, row in enumerate(parsed) if row is not None]
     labels = [LABELS[-1]] * len(parsed)
+    evidence = [(None, "missing" if x is None else "insufficient") for x in parsed]
     info = {
         "method": "自适应簇数加权 K 均值",
         "version": 1,
@@ -159,15 +175,29 @@ def classify(features):
             | ((result == LABELS[1]) & ((ar < 1.55) | (q < 0.63) | (s < 0.87)))
             | ((result == LABELS[2]) & (q > 0.85) & (s > 0.93))
         )
+        border = np.zeros(len(indices), dtype=bool)
         if len(centers) > 1:
             second = ranked[:, 1]
             rows = np.arange(len(x))
-            unsure |= (ds[rows, cluster] >= 0.8 * ds[rows, second]) & (result != names[second])
+            border = (ds[rows, cluster] >= 0.8 * ds[rows, second]) & (result != names[second])
+            unsure |= border
         result[unsure] = LABELS[3]
-        for i, label in zip(indices, result.tolist(), strict=True):
+        for j, (i, label) in enumerate(zip(indices, result.tolist(), strict=True)):
             labels[i] = label
+            chosen = int(cluster[j])
+            if border[j]:
+                reason = "border"
+            elif unsure[j]:
+                reason = "tail"
+            elif info["clusters"][chosen]["count"] < 3:
+                reason = "small"
+            elif label == LABELS[3]:
+                reason = "middle"
+            else:
+                reason = "group"
+            evidence[i] = (chosen + 1, reason)
         for j, entry in enumerate(info["clusters"]):
             entry["transition_count"] = int(np.sum((cluster == j) & (result == LABELS[3])))
     counts = Counter(labels)
     info["counts"] = {name: counts[name] for name in LABELS}
-    return labels, info
+    return labels, info, evidence

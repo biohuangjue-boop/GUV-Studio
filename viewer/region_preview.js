@@ -5,7 +5,7 @@ window.GUVRegionPreview=function(panel,{context,online,onApply,onSuggest}){
   if(saved?.ok&&Array.isArray(saved.widths)){
     const applied=document.createElement("div");applied.className="mp-applied";
     applied.textContent="此版本分界依据 · "+saved.field+" 第 "+saved.frame+" 帧 · "+saved.channelName+" · "+
-      (saved.scope==="frame"?"多球 "+saved.accepted+"/"+saved.examined:saved.id)+
+      (saved.scope==="frame"?"多球 "+saved.accepted+"/"+saved.examined:saved.scope==="reference"?"参考球 "+saved.representative:saved.id)+
       " · 内 / 外 / 间隔 "+saved.widths.join(" / ")+" px"+(saved.clamped||saved.clampedCount?" · 含近似截断":"");
     panel.append(applied);
   }
@@ -116,12 +116,13 @@ function membraneProfile(panel,context,online,onSuggest){
     '<label>依据<select id="region-scope"><option value="single">本球</option><option value="frame">本帧多球</option></select></label>'+
     '<button type="button" id="region-smart" class="primary">智能分界</button></div>'+
     '<div class="mp-help"></div><div class="mp-status" role="status"></div>'+
+    '<button type="button" id="region-pick" class="soft" hidden title="检查本帧最多 512 颗有轮廓的候选。从单独通过的球中，选内宽、外宽和间隔最接近中位数的一颗。">另找一颗参考球</button>'+
     '<div id="region-profile-plot" hidden></div>'+
     '<div class="mp-actions"><button type="button" id="region-undo" class="soft" hidden>撤回分界</button>'+
     '<button type="button" id="region-profile-json" class="soft" hidden>导出分界依据 JSON</button></div>';
   panel.append(box);
   const $=s=>box.querySelector(s),reference=$("#region-reference"),scope=$("#region-scope"),
-    go=$("#region-smart"),undo=$("#region-undo"),save=$("#region-profile-json"),
+    go=$("#region-smart"),undo=$("#region-undo"),save=$("#region-profile-json"),pick=$("#region-pick"),
     plot=$("#region-profile-plot"),status=$(".mp-status"),help=$(".mp-help");
   let fieldKey="",key="",seq=0,pending=false,abort=null,record=null,previous=null;
   const valid=w=>Array.isArray(w)&&w.length===3&&w.every(x=>Number.isFinite(x)&&x>=0&&x<=20&&Number.isInteger(2*x))&&w[0]+w[1]>0;
@@ -149,13 +150,14 @@ function membraneProfile(panel,context,online,onSuggest){
     const current=stateKey(ctx);
     if(key!==current){
       key=current;seq++;abort?.abort();abort=null;pending=false;
-      record=null;plot.replaceChildren();plot.hidden=save.hidden=true;status.textContent="";
+      record=null;plot.replaceChildren();plot.hidden=save.hidden=pick.hidden=true;status.textContent="";
     }
     const locked=!online||!ctx||ctx.locked;
     if(ctx&&previous&&!same(ctx.widths,previous.suggestion))previous=null;
     undo.hidden=!previous;undo.disabled=locked||pending;
     reference.disabled=scope.disabled=locked||reference.value==="";
     go.disabled=reference.disabled||pending||!ctx?.row||!ctx?.valid||!valid(ctx?.widths);
+    pick.disabled=go.disabled;
     go.textContent=pending?"分析中…":"智能分界";
     help.textContent=!online?"从桌面程序打开复核，才能读取原图并智能分界。":
       reference.value===""?"当前视野没有可用的荧光通道。":
@@ -166,14 +168,16 @@ function membraneProfile(panel,context,online,onSuggest){
   function fresh(job,stamp){
     return job===seq&&stamp===stateKey(context());
   }
-  go.onclick=async()=>{
+  go.onclick=()=>requestProfile(scope.value);
+  pick.onclick=()=>{if(!pick.hidden)requestProfile("reference");};
+  async function requestProfile(mode){
     const ctx=context();sync(ctx);
     if(go.disabled)return;
     const body={field:ctx.field.key,frame:ctx.frame.sourceFrame,id:ctx.row[0],
-      channel:Number(reference.value),scope:scope.value};
+      channel:Number(reference.value),scope:mode};
     const before=ctx.widths.slice(),job=++seq,stamp=key;
-    abort=new AbortController();pending=true;record=null;save.hidden=plot.hidden=true;sync(ctx);
-    status.textContent="正在按原图检查亮峰与两侧信号…";
+    abort=new AbortController();pending=true;record=null;save.hidden=plot.hidden=pick.hidden=true;sync(ctx);
+    status.textContent=mode==="reference"?"正在原图中逐个检查参考球，最多 512 颗…":"正在按原图检查亮峰与两侧信号…";
     try{
       const res=await fetch("review-api/region-profile",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify(body),signal:abort.signal});
@@ -189,18 +193,20 @@ function membraneProfile(panel,context,online,onSuggest){
       }
       if(job!==seq)return;
       record={request:body,reply};
+      pick.hidden=accepted||mode==="reference"||reply.ok!==false;
       save.hidden=false;
       status.textContent=accepted?(same(before,reply.widths)?"建议与当前宽度一致。":"已回填预览，尚未应用到全段。"):
         (reply.reason||"未找到可靠膜峰。")+" 宽度保持不变。";
       if(accepted&&(reply.clampedCount||reply.clamped))status.textContent+=
         (body.scope==="frame"?"其中 "+reply.clampedCount+" 颗球的":"")+"半高交点接近轮廓，近侧宽度按 0 px 处理，请核对叠图。";
+      if(accepted&&reply.differentFields)status.textContent+=" 另有 "+reply.differentFields+" 个视野的边界方法或标定不同，统一应用前请核对。";
       renderProfile(plot,reply,body,accepted?reply.widths:null);
     }catch(error){
       if(job===seq&&error.name!=="AbortError")status.textContent=error.message||"分界失败。请检查原图是否可用。";
     }finally{
       if(job===seq){pending=false;abort=null;sync(context());}
     }
-  };
+  }
   undo.onclick=()=>{
     sync(context());if(!previous||undo.disabled)return;
     const old=previous.before;previous=null;
@@ -216,7 +222,7 @@ function membraneProfile(panel,context,online,onSuggest){
       qualityControl:"留出扇区内外侧单侧符号检验较大的 p。扇区相关，仅供技术质控。多球模式为代表剖面。"};
     for(const k of ["ok","reason","widths","peakPx","inside","outside","support","total","p","method",
       "pInside","pOutside","noise","contrast","acceptedIds","exampleWidths","halfInnerPx","halfOuterPx",
-      "clamped","contourFraction","clampedCount",
+      "clamped","contourFraction","clampedCount","coverage","differentFields",
       "scope","channelName","accepted","examined","representative"])data[k]=reply[k];
     data.profile=(reply.profile||[]).map(({x,y})=>({x,y}));
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"}));
@@ -233,8 +239,15 @@ function renderProfile(plot,reply,body,widths){
   function line(text,cls=""){
     const el=document.createElement("div");el.textContent=text;el.className=cls;plot.append(el);
   }
-  line((body.scope==="frame"?"多球 "+fmt(reply.accepted)+"/"+fmt(reply.examined)+" · 代表剖面 "+(reply.representative||"—"):
+  line((body.scope==="reference"?"单球通过 "+fmt(reply.accepted)+"/"+fmt(reply.examined)+" · 参考球 "+(reply.representative||"未选出"):
+    body.scope==="frame"?"多球 "+fmt(reply.accepted)+"/"+fmt(reply.examined)+" · 代表剖面 "+(reply.representative||"—"):
     "本球 "+body.id)+" · 第 "+body.frame+" 帧 · "+(reply.channelName||"通道 "+body.channel),"mp-title");
+  if(widths&&body.scope==="reference")line("按宽度接近中位数的一颗估计。多球一致性未经确认，下面的实测预览仍为当前选中球。");
+  if(widths&&reply.coverage){
+    const c=reply.coverage;
+    line("本帧"+(c.checked<c.total?"抽查 "+c.checked+" 颗":" "+c.checked+" 颗")+" · 参考通道两区均可测 "+c.before+" → "+c.after+
+      (c.lost||c.gained?"（新增 "+c.gained+"，失去 "+c.lost+"）":"")+(c.small?"。其中 "+c.small+" 颗内部像素不足。":""),c.lost?"mp-loss":"mp-band");
+  }
   const profile=Array.isArray(reply.profile)?reply.profile.filter(d=>d&&Number.isFinite(d.x)):[];
   const ys=profile.map(d=>d.y).filter(Number.isFinite);
   if(ys.length>1){

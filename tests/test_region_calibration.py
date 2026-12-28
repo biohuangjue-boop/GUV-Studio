@@ -18,11 +18,45 @@ from guvstudio.api import analyze, apply, load_project
 from guvstudio.imaging.intake import inspect_inputs
 from guvstudio.library.results import inspect_result
 from guvstudio.project.manifest import REVIEW
-from guvstudio.review.region_calibration import audit, calibrate
+from guvstudio.review.region_calibration import audit, calibrate, different_fields
 from guvstudio.review.session import DesktopReviewServer
 
 
 class Calibration(unittest.TestCase):
+    def test_single_reference_rejects_empty_and_marks_the_representative(self):
+        from unittest.mock import Mock
+
+        contours = Mock()
+        contours.index = {str(i): i for i in range(6)}
+        contours.objects = [(None, dict(poly=True))] * 6
+        contours.aperture.return_value = (None, [(None, None, "")] * 2)
+
+        def choose(widths):
+            def fake(raw, contours, key):
+                w = widths[int(key)]
+                return dict(ok=bool(w), widths=[w, 0, 2], support=10 if key == "2" else 8, reason="weak")
+
+            with patch("guvstudio.measurement.membrane_profile.infer", fake):
+                return calibrate(None, contours, "0", "reference")
+
+        self.assertFalse(choose([0] * 6)["ok"])
+        one = choose([0, 0, 0, 0, 2, 0])
+        self.assertEqual((one["scope"], one["accepted"], one["examined"]), ("reference", 1, 6))
+        self.assertEqual(one["representative"], "4")
+        self.assertNotIn("acceptedIds", one)
+        result = choose([1, 2, 3, 9, 0, 0])
+        self.assertEqual(result["representative"], "2")
+        self.assertEqual(result["widths"], [3, 0, 2])
+        self.assertEqual(choose([1, 3, 7, 3, 0, 0])["representative"], "1")
+
+    def test_warn_about_different_reference_edges_and_scales(self):
+        a = dict(key="A", outlineMethod="ridge", areaBoundary="follow", pixelScale=0.15)
+        b = dict(a, key="B", outlineMethod="gradient")
+        c = dict(a, key="C", areaBoundary="ridge", outlineMethod="gradient")
+        d = dict(a, key="D", pixelScale=0.5)
+        self.assertEqual(different_fields([a, b, c, d], a), 2)
+        self.assertEqual(different_fields([a], a), 0)
+
     def test_consensus_refuses_divergent_bands_and_underpowered_sample(self):
         from unittest.mock import Mock
 
@@ -105,6 +139,12 @@ class Calibration(unittest.TestCase):
         suggestion = post("region-profile", body)
         self.assertTrue(suggestion["ok"])
         self.assertGreaterEqual(suggestion["accepted"], 3)
+        fallback = post("region-profile", dict(body, scope="reference"))
+        self.assertEqual(fallback["scope"], "reference")
+        self.assertTrue(fallback["ok"])
+        self.assertIn(fallback["representative"], {o[0] for o in field["frames"][0]["objects"]})
+        self.assertEqual(suggestion["differentFields"], 0)
+        suggestion = post("region-profile", body)
         requested = dict(
             action="full",
             ranges={"px": [0, 0]},
@@ -123,6 +163,20 @@ class Calibration(unittest.TestCase):
         state = server.by_root[Path(project).resolve()]
         self.assertIsNotNone(state.output, state.status)
         result = load_project(state.output)
+
+        def pairs(f):
+            return {
+                o[0]
+                for o in f["frames"][0]["objects"]
+                if o[19] is not None and all(o[25]["0"][i] is not None for i in (0, 5))
+            }
+
+        old, new = pairs(field), pairs(result.fields[0])
+        counts = suggestion["coverage"]
+        self.assertEqual(
+            [counts[k] for k in ("before", "after", "lost", "gained")],
+            [len(old), len(new), len(old - new), len(new - old)],
+        )
         proof = audit({}, requested["regionWidths"], suggestion)
         self.assertNotIn("token", proof)
         self.assertNotIn("profile", proof)

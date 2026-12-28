@@ -6,6 +6,13 @@
 <body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a> <a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a></nav></header>
 <p id="tuning-version" class="hint"></p><p id="guide"></p>
 <div class="trial-grid"><aside>
+<div class="controls trial-methods">
+  <div id="method-controls" aria-label="试跑找球与描边"></div>
+  <div id="target-hint" hidden><span id="target-text" role="status"></span>
+    <button class="soft" type="button" id="target-fix" hidden></button>
+  </div>
+  <div class="hint" id="trial-method-change" hidden>主图保留上次的轮廓，点「重新试跑」才会更新边界。</div>
+</div>
 <div class="controls tuning">
 <h2>入选条件 <button type="button" class="help" data-tip-source="stability-guide" aria-label="参数如何生效">?</button></h2>
 <label><input id="clear" type="checkbox"> 只选清晰单球</label><label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口；标准沿用原判；严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>

@@ -1,6 +1,6 @@
 # 用 AI 调用 GUV Studio
 
-Windows 版，程序版本 1.58.2，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
+Windows 版，程序版本 1.58.3，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
 
 ## 可以直接发给助手
 
@@ -102,7 +102,7 @@ Join-Path 'D:\GUV\结果' $state.project
 | `pixel_um` | 每像素对应的微米数，传入会覆盖默认标定。只有可靠标定时才填写。 |
 | `min_diameter`、`max_diameter` | 筛选直径，已标定时用 µm，否则用 px。每侧默认 0 表示该侧不限。调整筛选后，原始检出数仍可不变。 |
 | `detection_policy` | `balanced` 均衡，`quality` 偏高质量，`quantity` 尽量多找候选。 |
-| `candidate_mode` | `auto_select` 自动选择，`free_outline` 不预设圆形，`multiscale` 多尺度，`hybrid` 混合检测，`edge_circle` 圆形边缘，`hough` 霍夫圆，`contour` 轮廓。 |
+| `candidate_mode` | `auto_select` 圆球为主，`free_outline` 含杆状或异形，`multiscale` 多尺度，`hybrid` 混合检测，`edge_circle` 圆形边缘，`hough` 霍夫圆，`contour` 轮廓。要保留非圆对象，请同时传 `clear_only=false`。 |
 | `area_boundary` | `follow` 跟随策略，`inner_rim` 膜亮带内缘，`rim` 膜峰，`disk` 外侧强度边缘。实际可用边界取决于分割方法。 |
 | `tracking` | `recommended` 按视野推荐，`adaptive` 自适应，`conservative` 保守，`legacy` 旧版匹配。 |
 | `relink_level` | 断轨接回 0–12，默认 5。0 只关闭跨缺帧接回。11、12 分别最多跨 6、12 帧。长间隔要提防串号。 |

@@ -293,6 +293,49 @@ class SharedAnalysis(unittest.TestCase):
             self.app.drain()
             self.assertEqual(consumed, batches)
 
+    def test_target_choice_preserves_rods_and_manual_roundness(self):
+        p = self.panel
+        self.assertTrue(p.clear_only.get())
+        select(p.outline_box, 1)
+        self.assertFalse(p.clear_only.get())
+        self.assertEqual(p.run_settings().strategy["candidate_mode"], "free_outline")
+        select(p.detection_box, 1)
+        self.assertFalse(p.clear_only.get())
+        select(p.outline_box, 0)
+        self.assertTrue(p.clear_only.get())
+        self.assertEqual(p.strictness.get(), "strict")
+        p.clarity_changed()
+        select(p.outline_box, 1)
+        self.assertTrue(p.clear_only.get())
+        self.assertIn("可能排除", p.target_note["text"])
+        self.assertTrue(p.include_irregular.winfo_manager())
+        p.include_irregular.invoke()
+        self.assertFalse(p.clear_only.get())
+        self.assertFalse(p.include_irregular.winfo_manager())
+        self.assertEqual(p.strategy["candidate_mode"], "free_outline")
+
+    def test_target_preset_in_advanced_matches_start_and_respects_cancel(self):
+        p = self.panel
+        editor = self.open()
+        select(at(editor, 1, 4), 1)
+        from guvstudio.desktop.target_ui import target_note
+
+        self.assertNotIn("另选", target_note(dict(candidate_mode="free_outline", area_boundary=""), False))
+        self.assertEqual(sum("跟随" in v for v in at(editor, 1, 6)["values"]), 1)
+        button(editor, "取消").invoke()
+        self.assertTrue(p.clear_only.get())
+        editor = self.open()
+        select(at(editor, 1, 4), 1)
+        button(editor, "仅保存设置").invoke()
+        self.assertFalse(p.clear_only.get())
+        self.assertEqual(p.outline_box.current(), 1)
+        self.assertIn("含杆状", p.outline_box.get())
+        editor = self.open()
+        select(at(editor, 1, 4), 0)
+        button(editor, "仅保存设置").invoke()
+        self.assertTrue(p.clear_only.get())
+        self.assertEqual(p.outline_box.current(), 0)
+
     def test_detection_preset_and_explicit_override_survive(self):
         editor = self.open()
         select(at(editor, 1, 0), 2)

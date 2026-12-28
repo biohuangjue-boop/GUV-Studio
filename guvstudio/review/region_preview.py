@@ -22,7 +22,7 @@ class RegionPreview:
     def profile(self, root, request):
         if (
             not isinstance(request, dict)
-            or request.get("scope") not in ("single", "frame")
+            or request.get("scope") not in ("single", "frame", "reference")
             or "widths" in request
         ):
             raise ValueError("请选择当前球或当前帧多球。")
@@ -107,7 +107,7 @@ class RegionPreview:
             )
             self.raw, self.channel = raw, channel
         if mode:
-            from guvstudio.review.region_calibration import calibrate
+            from guvstudio.review.region_calibration import calibrate, coverage, different_fields
 
             if status or self.raw is None:
                 raise ValueError("所选参考通道在当前帧没有可用原图。")
@@ -115,6 +115,9 @@ class RegionPreview:
                 (c["name"] for c in self.field.get("channels", []) if c["id"] == channel), str(channel)
             )
             result = calibrate(self.raw, self.contours, track, mode)
+            if result["ok"]:
+                result["coverage"] = coverage(self.raw, self.contours, self.observations, channel, result["widths"])
+                result["differentFields"] = different_fields(self.project.fields, self.field)
             return dict(
                 result,
                 channelName=name,

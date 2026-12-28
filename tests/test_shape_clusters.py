@@ -3,10 +3,24 @@ import unittest
 
 import numpy as np
 
-from guvstudio.measurement.shape_clusters import classify
+from guvstudio.measurement.shape_clusters import ASSIGNMENT_NOTES, classify, classify_with_evidence
 
 
 class ShapeClusterTests(unittest.TestCase):
+    def test_decision_notes_are_attached_to_original_observations(self):
+        mixed = [(1.0, 0.89, 0.99)] * 20 + [(3.5, 0.55, 0.985)] * 15 + [(1.07, 0.754, 0.95)] * 10
+        mixed.insert(14, None)
+        labels, info, records = classify_with_evidence(mixed)
+        self.assertEqual((labels, info), classify(mixed))
+        self.assertEqual(records[14], (None, "missing"))
+        self.assertEqual(len(records), len(labels))
+        for label, (group, note) in zip(labels, records, strict=True):
+            self.assertIn(note, ASSIGNMENT_NOTES)
+            if note == "group":
+                self.assertEqual(info["clusters"][group - 1]["label"], label)
+        few = classify_with_evidence([None, (1, 1, 1)])
+        self.assertEqual(few[2], [(None, "missing"), (None, "insufficient")])
+
     def test_single_population_does_not_force_a_split(self):
         ball = [(1 + i / 500, 0.90 + i / 500, 0.97) for i in range(20)]
         for feature, name in [(ball, "近圆型"), ([(2.1, 0.75, 0.94)] * 20, "杆状型")]:

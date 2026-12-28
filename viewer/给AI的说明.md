@@ -1,4 +1,10 @@
-# GUV Studio 1.58.2 · 给 AI 的说明
+# GUV Studio 1.58.3 · 给 AI 的说明
+
+区分分析对象、筛选和报告。保留杆状和异形时，分析请求使用 `candidate_mode=free_outline`，显式指定 `clear_only=false`。仅需要已有轮廓的详细形状时，在复核页改「形状导出」，无需重新寻找目标。换找球方法后不要按新旧编号直接配对。
+
+详细形态统计的「形态簇编号」为相似轮廓组，和原始 GUV 编号无关。「分类依据」解释当前观测的命名或保留为过渡型、未分类的原因。分类按组中位数命名，临界个体另行检查。多瓣轮廓可落入近圆型。不能把近圆型数、清晰单球数和入选数混用。
+
+分界记录中的 `scope=reference` 只采用一颗参考球的建议。用 `representative` 确认供参考的编号，`request.id` 是发起操作时选中的对象。`coverage` 仅覆盖本帧参考通道抽查到的轮廓。`differentFields` 是其他视野中边界方法或标定不同的数量，不能据此推断其余视野都正确。
 
 桌面复核的「智能分界」可导出 guv.membrane-profile.v1 JSON。读取 request、ok、reason、widths、profile 和 clampedCount 或 clamped。widths 按向内、向外、间隔排列，单位为原图 px。多球的 p 值、峰位、剖面仅描述代表球。未应用的建议不能作为已保存设置，技术质控不能解释为组间显著性，亮环宽度不能解释为膜的物理厚度。
 

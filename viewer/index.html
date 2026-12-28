@@ -197,11 +197,11 @@
         </details>
         <label id="event-toggle" hidden data-tip="从入选轨迹中检测明显的直径变化和邻近球的协同变化，无需重跑图像。"><input type="checkbox" id="event-enabled"> Event 检测</label>
         <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert">高级设置</button>
-        <label id="shape-option" hidden data-tip="生成正式统计时才计算。基础导出轮廓统计，分类再测最长距离、最窄卡尺宽和椭圆轴等。关闭不影响原始记录或筛选。">
-          形状统计 <select id="shape-mode" aria-label="正式形状统计"><option value="off">关闭</option><option value="basic">基础</option><option value="cluster">分类与详细测量</option></select>
+        <label id="shape-option" hidden data-tip="只决定正式统计导出哪些形状结果。不会重找目标或改变入选名单。基础含周长、圆度和长宽比，详细再测卡尺径与椭圆轴并分类。">
+          形状导出 <select id="shape-mode" aria-label="正式形状统计"><option value="off">关闭</option><option value="basic">基础指标</option><option value="cluster">详细测量与分类</option></select>
         </label>
         <a id="shape-result" hidden href="正式统计/形态分类.html" target="_blank" rel="noopener">已保存的分类 ↗</a>
-        <button type="button" id="shape-group" class="soft" hidden data-tip="按当前入选名单查看长宽比、圆度、周长和面积，或查看某个编号的形状变化。">形状预览</button>
+        <button type="button" id="shape-group" class="soft" hidden data-tip="随时预览已有轮廓的长宽比、圆度、周长和面积。即使关闭形状导出，也可查看。">看形状曲线</button>
         <button type="button" id="custom-export" hidden class="soft" data-tip="选择关注的尺寸、数量和信号，查看简表并下载 CSV。完整结果保留。">自定义简表</button>
         <details id="export-menu" class="action-menu">
           <summary>导出与更多</summary>
@@ -231,7 +231,10 @@
           </details>
         </div>
         <div id="method-controls" aria-label="调整分析方法">
-          <span class="hint" data-tip="下拉框控制待应用的设置。上方始终显示当前视野已经计算的参数。">全项目设置</span>
+          <span class="hint" data-tip="下面改动对项目内所有视野生效。更换对象和边界后，需要应用才能在主图看到新轮廓。">全项目</span>
+        </div>
+        <div id="target-hint" hidden><span id="target-text" role="status"></span>
+          <button class="soft" type="button" id="target-fix" hidden></button>
         </div>
       </div>
       <p id="size-migration" hidden>旧版按检测直径筛选。本页已改用最终等效直径，入选名单可能不同。请核对后重新确认，原统计保留。</p>
@@ -347,7 +350,7 @@
           <div id="selection-review" class="selection-review" hidden>
             <div class="frame-overview" tabindex="0" data-tip-source="selection-count">
               <span>本帧检出 <b id="frame-found"></b></span>
-              <span data-tip="直径范围内形态清晰的单球数量，未按入选稳定性、固定编号或手工名单筛选。">清晰 <b id="frame-clear"></b></span>
+              <span data-tip="直径范围内符合清晰单球条件的数量，未按稳定性、固定编号或手动名单筛选。关闭清晰单球筛选时只供参考，入选数可以更多。"><span id="frame-clear-caption">清晰单球</span> <b id="frame-clear"></b></span>
               <span class="active">入选 <b id="frame-in"></b></span>
               <span id="frame-extra"></span>
             </div>
@@ -356,7 +359,7 @@
             <span id="stability-guide" hidden></span>
             <div id="main-filters">
               <div class="chart-toolbar">
-                <label data-tip="保留原始检测和追踪记录，仅按轮廓筛选统计。"><input type="checkbox" id="flow-clear"> 只选清晰单球</label>
+                <label data-tip="只筛选现有轨迹，不重找或删除原始轮廓。要求近圆、边界清楚且相对独立。想统计杆状、变形或相连目标时建议关闭。"><input type="checkbox" id="flow-clear"> 只选清晰单球</label>
                 <label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口，严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
                 <label>稳定性 <select id="flow-admission" data-tip="连续 2 帧只保留相邻合格实测。按轨迹保留可在前后同号、大小位置稳定时保留 1–3 帧原图弱边缘。只改名单，不补空帧或改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
               </div>

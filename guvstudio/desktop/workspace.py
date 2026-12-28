@@ -351,12 +351,13 @@ class SimplePanel(ttk.Frame):
             section, text="更多设置…", style="Action.TButton", width=0, command=app.show_advanced
         )
         self.advanced_button.pack(side="right")
-        hint(self.advanced_button, "「分割与定量」可选分割方法和面积边界。「追踪与接回」可选匹配策略。只修改设置不会启动计算。")
+        hint(self.advanced_button, "「分割与定量」可选找球方法、描边和面积边界。「追踪与接回」可选匹配策略。只修改设置不会启动计算。")
+        from guvstudio.desktop.target_ui import TARGETS
         from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES
 
         row = ttk.Frame(settings, style="Card.TFrame")
         row.pack(fill="x", pady=(0, 4))
-        ttk.Label(row, text="找球策略", style="Card.TLabel").pack(side="left")
+        ttk.Label(row, text="检测偏好", style="Card.TLabel").pack(side="left")
         self.detection_box = ttk.Combobox(
             row, state="readonly", width=14, values=tuple(DETECTION_POLICIES.values())
         )
@@ -365,21 +366,28 @@ class SimplePanel(ttk.Frame):
         self.detection_box.bind("<<ComboboxSelected>>", self.change_detection_policy)
         hint(
             self.detection_box,
-            "均衡使用智能初检并优先清晰单球。高质量使用严格形态筛选。尽可能多扩大找球范围并尝试分离黏连球，边界不明的区域单独标记。",
+            "圆球模式下，均衡和高质量分别推荐标准、严格的清晰筛选。尽可能多扩大找球范围并尝试分离黏连。含杆状或异形时默认不按圆度筛除。手动筛选优先。",
         )
+        preference_row = row
         row = ttk.Frame(settings, style="Card.TFrame")
-        row.pack(fill="x", pady=(0, 4))
-        ttk.Label(row, text="找球方法", style="Card.TLabel").pack(side="left")
+        row.pack(before=preference_row, fill="x", pady=(0, 4))
+        ttk.Label(row, text="分析对象", style="Card.TLabel").pack(side="left")
         self.outline_box = ttk.Combobox(
-            row, state="readonly", width=14, values=("智能（默认）", "按实际轮廓")
+            row, state="readonly", width=14, values=TARGETS
         )
         self.outline_box.current(0)
         self.outline_box.pack(side="right")
         self.outline_box.bind("<<ComboboxSelected>>", self.change_outline_mode)
         hint(
             self.outline_box,
-            "按实际轮廓适合杆状或异形目标。要指定具体分割方法，请在「更多设置 → 分割与定量」选择。",
+            "圆球为主会逐视野选择找球方法。含杆状或异形会从原图寻找闭合轮廓。改变对象需要重找并可能改变编号。形状统计可在复核时另选。",
         )
+        self.target_note = ttk.Label(settings, style="Hint.TLabel", wraplength=255, justify="left")
+        self.target_note.pack(fill="x", pady=(1, 0))
+        self.include_irregular = ttk.Button(
+            settings, text="关闭清晰单球筛选", style="Action.TButton", command=self.include_irregular_targets
+        )
+        hint(self.include_irregular, "取消对圆度和清晰度的限制。可在「预设复核条件」重新打开。")
         self.more_button = ttk.Button(
             settings, text="预设复核条件  ▸", style="Action.TButton", command=self.toggle_more
         )
@@ -966,6 +974,21 @@ class SimplePanel(ttk.Frame):
         self.manual_clarity = True
         self.setting_changed()
 
+    def include_irregular_targets(self):
+        self.manual_clarity = True
+        self.clear_only.set(False)
+        self.setting_changed()
+
+    def apply_clarity_preset(self):
+        from guvstudio.pipeline.smart_overrides import clarity_preset
+
+        if not self.manual_clarity:
+            clear, level = clarity_preset(
+                self.strategy.get("detection_policy", "balanced"), self.strategy.get("candidate_mode")
+            )
+            self.clear_only.set(clear)
+            self.strictness.set(level)
+
     def change_detection_policy(self, event=None):
         from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES
 
@@ -974,12 +997,7 @@ class SimplePanel(ttk.Frame):
             self.strategy.pop("detection_policy", None)
         else:
             self.strategy["detection_policy"] = policy
-        if not self.manual_clarity:
-            from guvstudio.pipeline.smart_overrides import clarity_preset
-
-            clear, level = clarity_preset(policy)
-            self.clear_only.set(clear)
-            self.strictness.set(level)
+        self.apply_clarity_preset()
         self.update_advanced_hint()
         self.setting_changed()
 
@@ -988,7 +1006,9 @@ class SimplePanel(ttk.Frame):
             self.strategy["candidate_mode"] = "free_outline"
         elif self.outline_box.current() == 0:
             self.strategy.pop("candidate_mode", None)
+        self.apply_clarity_preset()
         self.update_advanced_hint()
+        self.setting_changed()
 
     def sync_saved_view(self):
         """A reopened project has its own recipe. Never display the new-input defaults."""
@@ -1051,14 +1071,18 @@ class SimplePanel(ttk.Frame):
         self.remove_button.configure(state="normal" if app.sources and not busy else "disabled")
         self.detection_box.configure(state="disabled" if busy else "readonly")
         self.outline_box.configure(state="disabled" if busy else "readonly")
-        mode = self.strategy.get("candidate_mode")
-        options = ["智能（默认）", "按实际轮廓"]
-        if mode and mode != "free_outline":
-            from guvstudio.pipeline.smart_overrides import CHOICES
+        from guvstudio.desktop.target_ui import target_choices, target_note
 
-            options.append(CHOICES["candidate_mode"][mode])
+        mode = self.strategy.get("candidate_mode")
+        options = target_choices(mode)
         self.outline_box.configure(values=options)
         self.outline_box.current(2 if len(options) > 2 else int(mode == "free_outline"))
+        self.target_note.configure(text=target_note(self.strategy, self.clear_only.get()))
+        if mode == "free_outline" and self.clear_only.get():
+            self.include_irregular.configure(state="disabled" if busy else "normal")
+            self.include_irregular.pack(after=self.target_note, anchor="w", pady=(2, 0))
+        else:
+            self.include_irregular.pack_forget()
         self.input_button.configure(state="normal" if app.sources and not busy else "disabled")
         self.preview_review_button.configure(state="disabled" if busy else "normal")
         self.scope_box.configure(state="disabled" if busy else "readonly")

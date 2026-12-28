@@ -86,6 +86,25 @@ test("multi-object mode describes its representative, rejects weak evidence, han
   assert.deepEqual(ctx.widths,[1.5,1.5,1.5]);
 });
 
+test("a rejected frame offers an explicit single reference and shows small interior losses",async t=>{
+  const {$,choose,requests,saved,files}=page(t);
+  choose("#region-scope","frame");$("#region-smart").click();
+  requests[0].respond({ok:false,scope:"frame",reason:"未通过一致性检查",examined:24,accepted:0});await tick();
+  assert.equal($("#region-pick").hidden,false);
+  assert.equal(saved.length,0);
+  $("#region-pick").click();
+  assert.equal(requests[1].body.scope,"reference");
+  requests[1].respond({...suggestion,scope:"reference",accepted:6,examined:120,representative:"G38",
+    coverage:{checked:120,total:120,before:99,after:80,lost:22,gained:3,small:20},differentFields:3});
+  await tick();assert.equal(saved.length,1);
+  assert.match($("#region-profile-plot").textContent,/参考球 G38.*99 → 80.*20 颗内部像素不足/);
+  assert.match($(".mp-status").textContent,/3 个视野/);
+  assert.equal($("#region-pick").hidden,true);
+  $("#region-profile-json").click();const info=JSON.parse(await files[0].text());
+  assert.equal(info.coverage.after,80);assert.equal(info.request.scope,"reference");
+  $("#region-undo").click();assert.equal($("#region-undo").hidden,true);
+});
+
 test("offline mode retains saved sample without enabling smart requests",t=>{
   const {$,requests}=page(t,false);
   assert.equal($("#region-smart").disabled,true);assert.equal($(".region-values").hidden,false);

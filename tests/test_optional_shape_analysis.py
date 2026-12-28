@@ -43,6 +43,8 @@ class TestOptionalAnalysis(unittest.TestCase):
             self.assertEqual(data["model"]["valid_count"], 7)
             self.assertEqual(frame["rows"][0][3], "未分类")
             self.assertIsNone(frame["rows"][0][-1])
+            self.assertEqual(frame["classification"][0], [None, "missing"])
+            self.assertEqual(len(frame["rows"]), len(frame["classification"]))
             self.assertEqual(len(NAMES), 20)
             self.assertEqual(len(frame["rows"][3][-1]), 3)
             self.assertAlmostEqual(frame["rows"][3][12], math.hypot(12, 4), places=5)

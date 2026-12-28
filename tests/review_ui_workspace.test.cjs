@@ -830,7 +830,7 @@ test("advanced plans are debounced and separate from instantaneous filters",asyn
   const plans=requests.filter(r=>r.url==="review-api/plan");
   assert.equal(plans.length,1);assert.equal(plans[0].body.strategy.area_boundary,"rim");
   assert.equal($("custom-export").disabled,true);
-  assert.match($("draft-lines").textContent,/面积边界.*自动 → 膜峰/);
+  assert.match($("draft-lines").textContent,/面积边界.*跟随描边 → 膜峰/);
   assert.match($("apply-impact").textContent,/更新实测/);click("flow-use-saved");
   assert.equal($("draft-changes").hidden,true);
   assert.equal($("custom-export").disabled,false);
@@ -883,6 +883,87 @@ test("zero detections, old data without rings, and mixed field units",t=>{
   event("field","change","01_00");assert.equal($("flow-high").value,"0");
   event("field","change","02_00");assert.equal($("flow-low").value,"18");
   click("flow-use-saved");assert.equal($("flow-low").value,"0");
+});
+
+test("a successful new trial from review carries the pending shape selection in the link",async t=>{
+  const data=fixture();data.simpleAnalysis.shapeMode="off";
+  const {$,w,event,click}=mount(t,{data});
+  const original=w.fetch;
+  w.fetch=async(url,opts)=>url==="review-api/apply"?
+    {ok:true,json:async()=>({status:"done",job:78,url:"/fresh/trial.html?workers=4"})}:original(url,opts);
+  event("shape-mode","change","cluster");
+  click("flow-tune");click("expert-trial");await sleep(30);
+  assert.equal($("expert-result").hidden,false,$("flow-message").textContent);
+  const target=new URL($("expert-result").href);
+  assert.equal(target.searchParams.get("shapeOutput"),"cluster");
+  assert.equal(target.searchParams.get("workers"),"4");
+});
+
+test("trial shares the target and boundary prompts and carries the export choice",t=>{
+  const data=fixture({stage:"trial"});data.smartAnalysis.clearOnly=true;data.simpleAnalysis.strategy={};
+  const {$,event,click}=mount(t,{page:"GUV预览.html",data,query:"?shapeOutput=cluster"});
+  assert.equal($("candidate_mode").closest("label").parentElement,$("method-controls"));
+  assert.equal($("trial-method-change").hidden,true);
+  event("candidate_mode","change","free_outline");
+  assert.equal($("trial-method-change").hidden,false);
+  assert.equal($("target-fix").dataset.kind,"include");
+  click("target-fix");
+  assert.equal($("clear").checked,false);
+  assert.equal($("target-fix").hidden,true);
+  event("segmentation_strategy","change","best_circle");
+  assert.equal($("target-fix").dataset.kind,"follow");click("target-fix");
+  assert.equal($("segmentation_strategy").value,"");
+  assert.equal(new URL($("return-review").href).searchParams.get("shapeOutput"),"cluster");
+  click("trial-reset");
+  assert.equal($("candidate_mode").value,"");
+  assert.equal($("clear").checked,true);
+  assert.equal($("trial-method-change").hidden,true);
+});
+
+test("finding rods, screening circular objects and exporting shape have independent controls",async t=>{
+  const data=fixture();data.smartAnalysis.clearOnly=true;data.simpleAnalysis.shapeMode="off";
+  const {$,click,event,requests}=mount(t,{data});
+  assert.match($("target-text").textContent,/筛掉/);
+  assert.equal($("frame-clear-caption").textContent,"清晰单球");
+  assert.equal($("flow-clear").checked,true);
+  click("target-fix");
+  assert.equal($("flow-clear").checked,false);
+  assert.equal($("candidate_mode").value,"free_outline");
+  assert.equal($("frame-clear-caption").textContent,"清晰单球（参考）");
+  assert.equal($("flow-apply").hidden,true);
+  assert.equal($("shape-mode").value,"off");
+  assert.equal($("target-fix").dataset.kind,"export");
+  click("target-fix");
+  assert.equal($("shape-mode").value,"cluster");
+  assert.equal($("candidate_mode").querySelectorAll("optgroup").length,1);
+  assert.equal($("segmentation_strategy").querySelectorAll("optgroup").length,3);
+  assert.equal(new Set([...$("segmentation_strategy").options].map(o=>o.value)).size,11);
+  assert.equal($("flow-apply").hidden,true);
+  event("segmentation_strategy","change","best_circle");
+  assert.equal($("flow-apply").hidden,false);
+  assert.equal($("target-fix").dataset.kind,"follow");
+  click("target-fix");
+  assert.equal($("segmentation_strategy").value,"");
+  assert.equal($("flow-apply").hidden,true);
+  assert.equal($("shape-mode").value,"cluster");
+  click("flow-use-saved");
+  assert.equal($("shape-mode").value,"off");
+  assert.equal($("flow-clear").checked,true);
+  assert.ok(!requests.some(r=>r.url==="review-api/apply"));
+});
+
+test("standalone closed-boundary override offers matching detection and carries shape draft",t=>{
+  const data=fixture();data.simpleAnalysis.shapeMode="off";data.simpleAnalysis.strategy={};
+  const {$,click,event}=mount(t,{data,query:"?shapeOutput=cluster"});
+  assert.equal($("shape-mode").value,"cluster");
+  assert.equal($("flow-use-saved").hidden,false);
+  click("flow-use-saved");assert.equal($("shape-mode").value,"off");
+  event("segmentation_strategy","change","free_outline");
+  assert.equal($("target-fix").dataset.kind,"find");click("target-fix");
+  assert.equal($("candidate_mode").value,"free_outline");
+  assert.equal($("flow-apply").hidden,false);
+  assert.match($("apply-impact").textContent,/分析对象 含杆状或异形/);
+  assert.match($("apply-impact").textContent,/描边 原图闭合轮廓/);
 });
 
 test("optional morphology is confirmed without rerunning detection or changing selection",async t=>{

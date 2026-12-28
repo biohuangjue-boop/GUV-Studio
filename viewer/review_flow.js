@@ -189,11 +189,16 @@ window.GUVReviewFlow=function(study){
   let strategy=def.strategy,cohort=def.cohort,trackingFit=def.trackingFit,regionWidths=def.regionWidths;
   const savedIds=new WeakMap();
   const tracking={recommended:"自动推荐",conservative:"严格匹配",adaptive:"允许更大变化",legacy:"传统基线"};
-  const policyNames={detection_policy:"找球策略",candidate_mode:"找球",area_boundary:"面积边界",segmentation_strategy:"轮廓",core:"核心比例",
+  const policyNames={detection_policy:"检测偏好",candidate_mode:"分析对象",area_boundary:"面积边界",segmentation_strategy:"描边",core:"核心比例",
     center_method:"圆心",sensitivity:"灵敏度",keyframes:"校准帧",smart_bridge:"原追踪双侧核对"};
   const policyValues={quality:"高质量",quantity:"尽可能多",free_outline:"按实际轮廓",multiscale:"多尺度",edge_circle:"边缘约束圆",hybrid:"霍夫＋阈值",hough:"霍夫圆",contour:"阈值轮廓",
     follow:"跟随轮廓",disk:"外侧梯度",rim:"膜峰",inner_rim:"膜内缘",best_circle:"最佳拟合圆",profile:"时序核对膜峰",temporal:"时序边缘",
     auto:"自适应原图",legacy:"初始轮廓",circle:"稳健圆拟合",centroid:"轮廓质心",true:"启用",false:"关闭"};
+  function policyValue(k,v){
+    if(v==null)return ({candidate_mode:"圆球为主（自动）",area_boundary:"跟随描边",detection_policy:"均衡"})[k]||"自动";
+    if(v==="free_outline")return k==="candidate_mode"?"含杆状或异形":"原图闭合轮廓";
+    return Array.isArray(v)?v.join("、"):policyValues[v]??String(v);
+  }
   function canonical(v){return Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?
     Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;}
   function same(a,b){return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));}
@@ -253,7 +258,7 @@ window.GUVReviewFlow=function(study){
   function summary(s=def){
     const limits=Object.entries(s.ranges||{}).map(([u,[lo,hi]])=>(hi?(lo||0)+"–"+hi:lo?"≥"+lo:"不限")+" "+u);
     const refs=s.cohort&&s.cohort.mode!=="all"?(s.cohort.mode==="since"?"逐帧统计起点 ":s.cohort.mode==="anchor"?"固定编号向后 ":s.cohort.mode==="forward"?"原图起始帧 ":"对照帧 ")+Object.entries(s.cohort.frames).map(([k,t])=>k+" 第"+t+"帧").join("、"):"逐帧全场";
-    const overrides=Object.entries(s.strategy||{}).map(([k,v])=>(policyNames[k]||k)+" "+(Array.isArray(v)?v.join("、"):policyValues[v]??v));
+    const overrides=Object.entries(s.strategy||{}).map(([k,v])=>(policyNames[k]||k)+" "+policyValue(k,v));
     const strength=GUVStability.strengthNumber(s.relink||def.relink);
     return ["接回力度 "+GUVStability.strengthText(strength),"时间入选条件 · "+GUVStability.hint(s.stability||"off"),s.clearOnly?"只要清晰单球（"+GUVStrict.names[GUVStrict.normalize(s.clearStrictness)]+"）":"全部形态",limits.join(" / "),"追踪 "+(tracking[s.trackingFit]||s.trackingFit),refs,
       "膜区内宽、外宽、间隔 "+(s.regionWidths||def.regionWidths).join(" / ")+" px",
@@ -283,7 +288,7 @@ window.GUVReviewFlow=function(study){
     add("接回",def.relink,s.relink,v=>GUVStability.strengthText(GUVStability.strengthNumber(v))+"（"+GUVRelink.summary(v)+"）");
     add("膜区内宽 / 外宽 / 间隔（px）",def.regionWidths,s.regionWidths,v=>v.join(" / "));
     for(const k of new Set([...Object.keys(def.strategy),...Object.keys(s.strategy)]))
-      add(policyNames[k]||k,def.strategy[k],s.strategy[k],v=>v==null?"自动":policyValues[v]??String(v));
+      add(policyNames[k]||k,def.strategy[k],s.strategy[k],v=>policyValue(k,v));
     return rows;
   }
   let previousImpact;
@@ -313,7 +318,7 @@ window.GUVReviewFlow=function(study){
         (frames.length?" "+frames.map(([k,t])=>k+" 第 "+t+" 帧").join("、"):""));
     }
     const strategyKeys=[...new Set([...Object.keys(def.strategy),...Object.keys(s.strategy)])].filter(k=>!same(s.strategy[k],def.strategy[k]));
-    for(const k of strategyKeys)edits.push((policyNames[k]||k)+" "+(s.strategy[k]===undefined?"自动":policyValues[s.strategy[k]]??String(s.strategy[k])));
+    for(const k of strategyKeys)edits.push((policyNames[k]||k)+" "+policyValue(k,s.strategy[k]));
     const scopeRebuild=rebuildScope(s.cohort);
     const trialChange=action==="trial"&&(stage!=="trial"||trialFrames!==cfg.trialFrames||changed("ranges")||changed("cohort"));
     let work="",kind="filter";

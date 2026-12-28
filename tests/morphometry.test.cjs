@@ -49,6 +49,21 @@ function report(t,query="",empty=false,layerTest=false,configure=null){
   const change=(id,value)=>{const o=el(id);o.value=value;o.dispatchEvent(new window.Event("change"));};
   return {el,doc,window,change,requests,strokes,images};
 }
+test("classification evidence follows the current frame and never carries over to gaps",t=>{
+  const {el}=report(t,"?field=03_00&guv=03_00_G01&frame=3",false,false,data=>{
+    data.names.push("圆度","凸实度");data.units.push("ratio","ratio");data.notes.push("圆度","凸实度");
+    data.model.assignment_notes={group:"按所在组的中位形态命名。"};
+    data.fields[1].frames[0].rows[0].push(.752,.95,null);
+    data.fields[1].frames[0].classification=[[1,"group"]];
+  });
+  assert.equal(el("shape-reason").hidden,false);
+  assert.match(el("shape-reason").textContent,/0\.752/);
+  assert.match(el("shape-reason").textContent,/中位数/);
+  assert.match(el("shape-reason").textContent,/多瓣/);
+  el("next").click();
+  assert.equal(el("shape-reason").textContent,"");
+  assert.equal(el("shape-reason").hidden,true);
+});
 test("direct links show unselected observations, original frame numbers and independent single-object history",t=>{
   const {el,doc,change}=report(t,"?field=03_00&frame=3&guv=03_00_G173");
   assert.equal(el("field").value,"1");

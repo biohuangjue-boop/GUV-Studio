@@ -8,6 +8,8 @@
   const online=location.protocol==="http:" && location.hostname==="127.0.0.1";
   const profiles={legacy:"传统匹配",conservative:"严格匹配",adaptive:"允许更大位移与尺寸变化"};
   const flow=window.GUVReviewFlow(study),params=new URLSearchParams(location.search);
+  const output=params.get("shapeOutput");
+  const carryOutput=q=>{if(["off","basic","cluster"].includes(output))q.set("shapeOutput",output);};
   const planner=GUVWorkspace.planner(get("apply-impact"));
   const bars=GUVWorkspace.diameterBars(["lo","hi"],["loBar","hiBar"]);
   const workers=get("trial-workers");
@@ -80,6 +82,12 @@
       timeline(t);
     }
   },draft);
+  for(const id of ["candidate_mode","segmentation_strategy"]){
+    get("method-controls").append(get(id).closest("label"));
+  }
+  const showTarget=window.GUVTargetHelp(get,get("clear"),()=>{
+    advanced.pending();refresh(selected?rows.indexOf(selected):-1);draftChanged();
+  });
   get("title").textContent=trial?"试跑预览":"高级设置";
   get("results").hidden=!flow.confirmed;
   get("return-review").textContent=trial?"查看逐球记录":"返回复核";
@@ -196,6 +204,7 @@
     if(keepIndex>=0&&rows[keepIndex])wanted=rows[keepIndex].id;
     detail(wanted==null?null:rows.find(r=>Math.abs(r.id)===Math.abs(wanted)));
     const q=new URLSearchParams({field:field.key,frame:frame.sourceFrame});
+    carryOutput(q);
     if(workers.checkValidity())q.set("workers",workers.value);
     if(get("n").checkValidity())q.set("trialFrames",get("n").value);
     if(!flow.same(settings(),flow.def)){q.set("preview",JSON.stringify(settings()));}
@@ -288,6 +297,7 @@
     get("play").textContent="暂停";playing=setInterval(()=>{if(get("next").disabled){stop();return;}get("frame").selectedIndex++;showFrame();},450);};
   function block(value){
     busy=value;
+    get("target-fix").disabled=value;
     advanced.lock(value);
     relink.lock(value);
     top.lock(value);get("clear-strictness").disabled=value||!get("clear").checked;
@@ -303,6 +313,11 @@
       relink.valid()&&advanced.validate(false)&&(!get("top-enabled").checked||get("top-limit").checkValidity());
     if(valid)flow.storeDraft(s);else flow.incomplete("tuning");
     const modified=!flow.same(flow.def,s);
+    showTarget(s);
+    for(const id of ["candidate_mode","segmentation_strategy"]){
+      get(id).closest("label").classList.toggle("method-edited",s.strategy[id]!==flow.def.strategy[id]);
+    }
+    get("trial-method-change").hidden=flow.same(s.strategy,flow.def.strategy);
     const msg=!valid?" · 请检查参数，保留上次有效预览":modified?" · 全段运行将沿用当前设置":"";
     get("trial-reset").hidden=!modified&&valid;
     const needsPlan=valid&&modified&&online&&workers.checkValidity()&&
@@ -325,6 +340,7 @@
     try {
       const url=await flow.run(payload,message=>{get("status").textContent=message;});
       const target=new URL(url,location.href);
+      carryOutput(target.searchParams);
       target.searchParams.set("workers",workers.value);
       target.searchParams.set("field",field.key);
       if(action==="full")target.searchParams.set("frame",frame.sourceFrame);

@@ -10,7 +10,7 @@ from guvstudio.measurement import morphology, shape_clusters, shape_geometry
 from guvstudio.project.templates import VIEWER
 from guvstudio.reporting.shape_report import BASE, ambiguous, table
 
-VERSION = 3
+VERSION = 4
 FILES = ("形态分类.html", "形态逐球明细.csv", "形态逐帧汇总.csv", "形态按编号汇总.csv", "形态聚类方法.json")
 NAMES = ("实测轮廓面积", "轮廓等效直径", *morphology.NAMES, *shape_geometry.NAMES)
 UNITS = ("area", "length", "length", "length", "length", "ratio", "ratio", "ratio", *shape_geometry.UNITS)
@@ -51,7 +51,7 @@ def _shape(o):
 
 def _summary(rows):
     # Row layout is also the schema of the offline page. No linear mean of axial angles.
-    data = [r[4:-1] for r in rows if r[4] is not None]
+    data = [r[4 : 4 + len(NAMES)] for r in rows if r[4] is not None]
     yield len(data)
     for j in AVERAGED:
         valid = [v[j] for v in data if v[j] is not None]
@@ -80,11 +80,12 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                 if o:
                     shape = _shape(o)
                     features.append(shape[3:] if shape else None)
-    labels, model = shape_clusters.classify(features)
+    labels, model, evidence = shape_clusters.classify_with_evidence(features)
     del features
     check()
     model.update(
         report_version=VERSION,
+        assignment_notes=shape_clusters.ASSIGNMENT_NOTES,
         scope="本项目统计时间窗内全部视野。先聚类，后按已保存名单分别汇总，不以是否入选训练。",
         missing="未分类包括缺少实测轮廓和有效样本不足。身份待定计入当帧，按编号汇总排除待定。",
         averages="各指标只统计非空值。长轴方向按 180° 周期，仅提供逐球观测值。",
@@ -115,6 +116,8 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                 "角度单位",
                 "轮廓依据",
                 *NAMES,
+                "形态簇编号",
+                "分类依据",
             ],
         )
         group = table(
@@ -165,6 +168,7 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                 when = [*base, t, fr.get("minute")]
                 keep = selected.get(key, {}).get(t, set())
                 rows = []
+                decisions = []
                 for i, o in enumerate(fr["objects"]):
                     if not o:
                         continue
@@ -172,11 +176,13 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                         check()
                     certain = o[0] not in unc and o[8] != "身份待定"
                     label = labels[pos]
+                    cluster_id, reason = evidence[pos]
                     pos += 1
                     guides = []
                     vals = _values(o, _shape(o), guides)
                     row = [o[0], i in keep, certain, label, *vals, guides or None]
                     rows.append(row)
+                    decisions.append((cluster_id, reason))
                     each(
                         [
                             *when,
@@ -189,6 +195,8 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                             "°",
                             o[22] if len(o) > 22 else None,
                             *vals,
+                            cluster_id,
+                            shape_clusters.ASSIGNMENT_NOTES[reason],
                         ]
                     )
                     if certain:
@@ -199,7 +207,9 @@ def analyze(stage, fields, selected, check, progress, *, acquisition=None):
                     channel = f.get("primary")
                 image_no = image_indices[key][t]
                 pic = f"../frames/{key}/{image_no:02}_c{channel}.webp" if channel in images else ""
-                field["frames"].append(dict(n=t, minute=fr.get("minute"), rows=rows, pic=pic))
+                field["frames"].append(
+                    dict(n=t, minute=fr.get("minute"), rows=rows, pic=pic, classification=decisions)
+                )
                 for scope, subset in (("全部", rows), ("入选", [r for r in rows if r[1]])):
                     for label in ("整体", *LABELS):
                         part = subset if label == "整体" else [r for r in subset if r[3] == label]

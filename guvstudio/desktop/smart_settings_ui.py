@@ -189,6 +189,7 @@ def edit_source(panel, key):
 
 def edit(panel, *, tracking_tab=False):
     from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
+    from guvstudio.desktop.target_ui import TARGETS, target_note
     from guvstudio.desktop.jobs import resolved_cohort
     from guvstudio.desktop.workspace import PROFILES
     from guvstudio.measurement.region_signal import DEFAULT
@@ -251,25 +252,38 @@ def edit(panel, *, tracking_tab=False):
     body = ttk.Frame(tabs, padding=10)
     tabs.add(body, text="分割与定量")
     body.columnconfigure(1, weight=1)
-    policy = combo(0, "找球策略", tuple(DETECTION_POLICIES.values()),
+    policy = combo(0, "检测偏好", tuple(DETECTION_POLICIES.values()),
                    tuple(DETECTION_POLICIES).index(config.get("detection_policy", "balanced")))
     hint(policy, "与主窗口共用策略。未手动指定清晰度时同步推荐筛选条件。")
     indicator = tk.StringVar(win)
     ttk.Label(body, textvariable=indicator, style="Hint.TLabel").grid(row=1, columnspan=2, sticky="w")
     captions = {
-        "candidate_mode": "找球方法",
-        "segmentation_strategy": "分割方法",
-        "area_boundary": "计算面积的边界",
-        "center_method": "圆心定位",
+        "candidate_mode": "① 分析对象与找球方法",
+        "segmentation_strategy": "② 边界怎么画",
+        "area_boundary": "③ 面积用哪条边",
+        "center_method": "中心定位",
     }
     menus = {}
     for row, (key, title) in enumerate(captions.items(), 4):
         choices = {k: v for k, v in CHOICES[key].items() if k != "auto_select"}
+        if key == "area_boundary" and config.get(key) != "follow":
+            # Keep an explicit old override editable without creating a duplicate
+            # choice for new projects where following the outline is the default.
+            choices.pop("follow", None)
         values = ["", *choices]
+        labels = ["智能 / 默认", *choices.values()]
+        if key == "candidate_mode":
+            labels[0] = TARGETS[0]
+            labels[values.index("free_outline")] = TARGETS[1] + " · 按实际轮廓"
+        if key == "area_boundary":
+            labels[0] = "跟随描边（默认）"
+            if "follow" in choices:
+                labels[values.index("follow")] = "跟随描边（原有指定）"
         menus[key] = (
-            combo(row, title, ["智能 / 默认", *choices.values()], values.index(config.get(key, ""))),
+            combo(row, title, labels, values.index(config.get(key, ""))),
             values,
         )
+    hint(menus["candidate_mode"][0], "决定哪些目标能被找到。杆状和异形选按实际轮廓，大小差异大可选多尺度。")
     entries["sensitivity"] = entry(8, "检测灵敏度（0.65–1.50）", config.get("sensitivity", ""))
     entries["core"] = entry(9, "荧光核心半径比例（0.15–0.80）", config.get("core", ""))
     bridge = combo(
@@ -343,11 +357,14 @@ def edit(panel, *, tracking_tab=False):
 
     def show_policy():
         desc = strictness.box.get() if clear.get() else "关闭"
-        indicator.set(f"清晰单球 · {desc}  ·  {'已手动指定' if manual else '随推荐预设'}")
+        current_methods = {k: vals[box.current()] for k, (box, vals) in menus.items()}
+        note = target_note(current_methods, clear.get())
+        indicator.set(f"清晰单球 · {desc}  ·  {'已手动指定' if manual else '随推荐预设'}\n{note}")
 
     def policy_changed(*_):
         if not manual:
-            enabled_now, level = clarity_preset(tuple(DETECTION_POLICIES)[policy.current()])
+            selector, values = menus["candidate_mode"]
+            enabled_now, level = clarity_preset(tuple(DETECTION_POLICIES)[policy.current()], values[selector.current()])
             clear.set(enabled_now)
             strictness.set(level)
         show_policy()
@@ -359,6 +376,9 @@ def edit(panel, *, tracking_tab=False):
     clear.trace_add("write", lambda *_: strictness.enable(clear.get()))
     ttk.Checkbutton(body, text="仅清晰单球", variable=clear, command=changed_clarity).grid(row=0, column=0, sticky="w")
     policy.bind("<<ComboboxSelected>>", policy_changed)
+    menus["candidate_mode"][0].bind("<<ComboboxSelected>>", policy_changed)
+    for k in ("segmentation_strategy", "area_boundary"):
+        menus[k][0].bind("<<ComboboxSelected>>", lambda event: show_policy())
     show_policy()
     stability_levels = panel.admission_modes
     stable = combo(1, "轨迹入选", panel.admission_box.cget("values"), stability_levels.index(panel.stability))

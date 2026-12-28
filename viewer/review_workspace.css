@@ -36,6 +36,12 @@ summary {cursor:pointer}
 #method-controls label {display:flex;gap:6px;align-items:center;min-width:0;max-width:100%}
 #method-controls select {font-size:13px;min-width:0;max-width:min(100%,16em);padding:4px 7px}
 #method-controls .method-edited select {background:#fff4df;border-color:#be842b;color:#754405}
+#target-hint {display:flex;gap:5px 10px;align-items:center;flex-wrap:wrap;margin:5px 0 0;font-size:12.5px;color:#416265;line-height:1.5}
+#target-hint.target-conflict {background:#fff5e5;border-radius:5px;color:#784310;padding:4px 8px}
+#target-fix {border:1px solid #ce9f5f;color:#804412;background:#fff;padding:3px 8px;font-size:13px}
+#target-fix:hover:not(:disabled) {background:#fce8c9}
+#target-fix[data-kind="export"] {border-color:#add4cd;color:#006859;background:#eef8f6}
+#target-fix[data-kind="export"]:hover:not(:disabled) {background:#d8f1eb}
 #size-migration {color:#804411;font-size:13px;flex-basis:100%}
 #window-status {color:#415f61;font-size:14px}
 #raw-window:has(#window-canvas[hidden]) .window-body {display:none}
@@ -210,6 +216,11 @@ summary {cursor:pointer}
 .trial-grid .tuning .tracking-strength-control input {flex:1;max-width:none}
 .trial-grid .tuning #loBar,.trial-grid .tuning #hiBar {width:100%;margin:0;cursor:pointer}
 .trial-grid .tuning select {min-width:0}
+.trial-grid .trial-methods {display:block;padding:10px 14px;margin-bottom:8px}
+.trial-grid #method-controls {margin:0;display:grid;gap:7px;font-size:13px}
+.trial-grid #method-controls label {display:grid;grid-template-columns:5.6em minmax(0,1fr)}
+.trial-grid #method-controls select {width:100%;max-width:100%}
+.trial-grid #trial-method-change {margin-top:5px;line-height:1.45;color:#754405}
 .trial-grid #units {grid-column:1/-1;color:#526d74;font-size:12px}
 .trial-grid .trial-run {gap:4px;font-size:13px;padding:9px 10px}
 .trial-grid .trial-run label:last-child {margin-left:auto}
