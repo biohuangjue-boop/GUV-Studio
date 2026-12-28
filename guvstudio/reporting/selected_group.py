@@ -49,6 +49,8 @@ def write_group(stage, check, fields):
             )
         metrics.append(("delta", region_signal.DELTA, "膜区减内部"))
     counts, sizes, signals = {}, {}, {}
+    adaptive = any((f.get("regionFluorescence") or {}).get("adaptive") for f in fields)
+    gaps = {}
     for field in fields:
         for frame in field["frames"]:
             key = field["key"], frame["sourceFrame"]
@@ -56,6 +58,8 @@ def write_group(stage, check, fields):
             sizes[key] = Moments(), Moments()
             for ch in field["channels"]:
                 signals[key, ch["id"] + 1] = [Moments() for _ in metrics]
+                if adaptive:
+                    gaps[key, ch["id"] + 1] = []
     for table in ("observations", "signals"):
         with (stage / FILES[table]).open(encoding="utf-8-sig", newline="") as source:
             for i, row in enumerate(csv.DictReader(source)):
@@ -68,6 +72,8 @@ def write_group(stage, check, fields):
                     diameter.add(row["实测等效直径"])
                     area.add(row["实测截面积"])
                 else:
+                    if adaptive and row.get("内部间隔(px)"):
+                        gaps[key, int(row["通道编号"])].append(float(row["内部间隔(px)"]))
                     for moment, (_, column, legacy) in zip(
                         signals[key, int(row["通道编号"])], metrics, strict=True
                     ):
@@ -92,6 +98,8 @@ def write_group(stage, check, fields):
         headers.extend([name + "有效数", name + "均值", name + "样本标准差"])
     if regions:
         headers.extend(region_signal.WIDTH_HEADERS)
+        if adaptive:
+            headers[-1:] = ["基础内部间隔(px)", "最小实际间隔(px)", "缩短间隔球数"]
     series = []
     with (stage / "入选组逐帧汇总.csv").open("x", encoding="utf-8-sig", newline="") as output:
         writer = csv.writer(output)
@@ -106,6 +114,7 @@ def write_group(stage, check, fields):
                 signal=field["signalUnit"],
                 channels=[dict(name=c["name"], id=c["id"] + 1) for c in field["channels"]],
                 widths=widths,
+                adaptive=bool((field.get("regionFluorescence") or {}).get("adaptive")),
                 regions=bool(field.get("regionFluorescence")),
                 whole=(field.get("regionFluorescence") or {}).get("version", 0) >= 3,
                 primary=field["primary"] + 1,
@@ -126,6 +135,10 @@ def write_group(stage, check, fields):
                 )
                 for ch in data["channels"]:
                     values = [s.results() for s in signals[key, ch["id"]]]
+                    actual = []
+                    if adaptive:
+                        used = gaps[key, ch["id"]]
+                        actual = [min(used, default=None), sum(g < widths[2] for g in used)]
                     item["channels"][ch["id"]] = dict(zip((m[0] for m in metrics), values, strict=True))
                     writer.writerow(
                         [
@@ -143,6 +156,7 @@ def write_group(stage, check, fields):
                             *area,
                             *(v for group in values for v in group),
                             *widths,
+                            *actual,
                         ]
                     )
                 data["frames"].append(item)
@@ -259,7 +273,7 @@ function loadSeries(){
   const description=metric==="delta"?"对同一颗球，先用膜区原始平均荧光减去内部原始平均荧光，再对两区都有效的球取平均。":
     metric.startsWith("whole")?"取每颗球的实测闭合轮廓上及以内的全部像素，包含膜内侧、间隔和与邻球重叠的部分。":
     metric.startsWith("mem")?"沿实测轮廓向内取 "+inside+" 像素、向外取 "+outside+" 像素，合为一个膜区。剔除与邻球及其膜区重叠的像素。":
-    metric.startsWith("inner")?"从轮廓向内，跳过 "+inside+" 像素膜带和 "+gap+" 像素间隔。剔除与邻球及其膜区重叠的像素。":
+    metric.startsWith("inner")?"从轮廓向内，跳过 "+inside+" 像素膜带和 "+gap+" 像素基础间隔。"+(field.adaptive?"小球可能缩短间隔，具体数值见逐球荧光表。":"")+"剔除与邻球及其膜区重叠的像素。":
     "取随球心移动的中心圆，半径由首次观测确定。这里只看中心区域，读数可能低于膜区和内部。";
   const how=metric==="delta"?"":/net$/i.test(metric)?
     "各球先取区域内像素均值，再减去同帧同通道外部背景的第 20 百分位数（P20）。":
@@ -267,7 +281,7 @@ function loadSeries(){
   el("reading-help").textContent=select.title=description+how;
   light.heading.textContent=select.selectedOptions[0].textContent+" · 入选组均值";
   light.canvas.setAttribute("aria-label",light.heading.textContent+"，点击跳帧");
-  el("widths").textContent=field.regions && metric==="delta"?"内 "+inside+" · 外 "+outside+" · 间隔 "+gap+" px":"";
+  el("widths").textContent=field.regions && metric==="delta"?"内 "+inside+" · 外 "+outside+" · 基础间隔 "+gap+" px"+(field.adaptive?" · 小球自适应":""):"";
   const units={count:"颗",light:field.signal,diameter:field.unit,area:field.unit+"²"};
   for(const p of plots){
     p.unit=units[p.key];

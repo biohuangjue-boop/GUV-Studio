@@ -131,13 +131,17 @@ def calibrate(raw, contours, track, mode):
     )
 
 
-def coverage(raw, contours, rows, channel, widths):
+def coverage(raw, contours, rows, channel, widths, *, adaptive=False):
     """Check the same two raw-channel masks used in remeasurement, on this frame only."""
     keys = _targets(contours, REFERENCE_POOL)
     before = after = lost = gained = small = 0
+    gaps = {} if adaptive else None
+    extra = 0
     for key in keys:
         saved = region_signal.from_observation(rows[key], channel)
-        measured = region_signal.measure(raw, contours.aperture(key, widths), None, None)
+        measured = region_signal.measure(raw, contours.aperture(key, widths, gaps=gaps), None, None)
+        if gaps is not None and key in gaps and measured[5] is not None:
+            extra += 1
         old_ok = saved[0] is not None and saved[5] is not None
         new_ok = measured[0] is not None and measured[5] is not None
         before += int(old_ok)
@@ -146,9 +150,12 @@ def coverage(raw, contours, rows, channel, widths):
         gained += int(new_ok and not old_ok)
         small += int(old_ok and measured[9] == "有效像素不足")
     total = sum(contours.objects[i][1]["poly"] is not None for i in contours.index.values())
-    return dict(
+    result = dict(
         total=total, checked=len(keys), before=before, after=after, lost=lost, gained=gained, small=small
     )
+    if adaptive:
+        result.update(adjusted=len(gaps), extraInterior=extra)
+    return result
 
 
 def different_fields(fields, field):
@@ -173,3 +180,108 @@ def audit(source, widths, suggestion=None):
         for k, v in chosen.items()
         if k not in {"profile", "token"} and not (isinstance(v, float) and not isfinite(v))
     }
+
+
+def field_reference(plan, data, index, frame, name, fallback, *, preview=False, adaptive=False, frozen=None):
+    """One independent anchor per field. Never substitute another channel or field."""
+    from guvstudio.core.geometry import SIDE
+
+    base = dict(
+        field=plan["key"],
+        label=plan["label"],
+        frame=frame["sourceFrame"],
+        channelName=name,
+        ok=False,
+        scope="fixed",
+        accepted=0,
+        examined=0,
+        widths=list(fallback),
+    )
+    valid = [
+        c
+        for c in plan["channels"]
+        if str(data.channel_names.get(c, "")).strip().casefold() == name.casefold()
+    ]
+    if len(valid) != 1:
+        return dict(base, reason="同名通道不存在或名称重复。")
+    channel = valid[0]
+    base["channel"] = channel
+    source = plan["source"]
+    if channel == getattr(source, "brightfield", None):
+        return dict(base, reason="同名通道为明场。")
+    if plan["availability"][index][channel] or plan["availability"][index][plan["locator"]]:
+        return dict(base, reason="首帧参考通道或定位通道缺测。")
+    rows = frame["objects"]
+    contours = region_signal.PreviewContours(rows, frame.get("neighbourOutlines", ()), plan, SIDE)
+    if not _targets(contours):
+        return dict(base, reason="首帧无实测轮廓。")
+    raw = data.plane(plan["scene"], source.z, plan["times"][index], channel)
+    result = (
+        frozen
+        if frozen and frozen.get("ok") and frozen.get("channelName") == name
+        else calibrate(raw, contours, None, "frame")
+    )
+    if not result["ok"]:
+        base["groupReason"] = result["reason"]
+        base["groupExamined"] = result["examined"]
+        result = calibrate(raw, contours, None, "reference")
+    if result["ok"]:
+        base.update(audit({}, result["widths"], result))
+        # Keep just one measured radial trace per field. This is a snapshot
+        # of the original calibration, including after manual contour edits.
+        if result.get("profile"):
+            base["profile"] = result["profile"]
+    else:
+        base.update(reason=result["reason"], examined=result["examined"])
+    if preview:
+        base["coverage"] = coverage(
+            raw, contours, {o[0]: o for o in rows}, channel, base["widths"], adaptive=adaptive
+        )
+    return base
+
+
+def profile_fields(project, key, channel, fallback, adaptive, *, progress=None):
+    from guvstudio.imaging.sources import source_data
+    from guvstudio.measurement.region_policy import normalize
+    from guvstudio.project.originals import _attach, _restore_plan
+
+    selected = next((f for f in project.fields if f["key"] == key), None)
+    if selected is None or selected.get("brightfield") == channel:
+        raise ValueError("请选择当前视野的荧光参考通道。")
+    name = next((c["name"] for c in selected["channels"] if c["id"] == channel), "")
+    policy = normalize(dict(channelName=name, adaptive=adaptive))
+    if not policy["channelName"]:
+        raise ValueError("请为逐视野分界选择一个已命名通道。")
+    sources = _attach(project, None)
+    inputs = dict(zip(dict.fromkeys(f["file"] for f in project.fields), sources, strict=True))
+    fields = {}
+    for index, f in enumerate(project.fields, 1):
+        if progress:
+            progress(index, len(project.fields), f["label"])
+        plan = _restore_plan(project, f, inputs[f["file"]], lambda: None, verify_indices=[0])
+        fields[f["key"]] = field_reference(
+            plan,
+            source_data(plan["source"]),
+            0,
+            f["frames"][0],
+            policy["channelName"],
+            fallback,
+            preview=True,
+            adaptive=adaptive,
+            frozen=(f.get("regionFluorescence") or {}).get("calibration"),
+        )
+    count = sum(s["ok"] for s in fields.values())
+    return dict(
+        ok=bool(count),
+        scope="fields",
+        field=key,
+        channelName=policy["channelName"],
+        channel=channel,
+        study=project.study["study"],
+        widths=list(fallback),
+        regionPolicy=policy,
+        fields=fields,
+        accepted=count,
+        examined=len(fields),
+        reason="" if count else "各视野首帧都没有可信膜峰，保留原方案。",
+    )

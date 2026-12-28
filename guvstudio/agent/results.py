@@ -70,9 +70,26 @@ def _fields(meta):
                 f.get("area_boundary") == "follow" and f.get("segmentation_strategy") == "best_circle",
             ),
             size_range=f.get("requested_size_range"),
+            **(
+                {"region_sampling": _agent_region(meta["region_fields"][f["field"]])}
+                if f["field"] in meta.get("region_fields", {})
+                else {}
+            ),
         )
         for i, f in enumerate(fields)
     ]
+
+
+def _agent_region(saved):
+    # Agent channels are one-based. Keep project listings lightweight; the
+    # per-field display profile remains in the study and its evidence export.
+    ref = saved.get("calibration")
+    if not ref:
+        return saved
+    compact = {k: v for k, v in ref.items() if k != "profile"}
+    if isinstance(ref.get("channel"), int):
+        compact["channel"] = ref["channel"] + 1
+    return dict(saved, calibration=compact)
 
 
 def project(scope, project, offset=0, limit=50):
@@ -82,7 +99,17 @@ def project(scope, project, offset=0, limit=50):
     smart = meta.get("smart_analysis", {})
     selection = {
         key: simple.get(key)
-        for key in ("strategy", "trackingFit", "relink", "cohort", "topN", "quality", "stability", "regionWidths")
+        for key in (
+            "strategy",
+            "trackingFit",
+            "relink",
+            "cohort",
+            "topN",
+            "quality",
+            "stability",
+            "regionWidths",
+            "regionPolicy",
+        )
     }
     selection.update({key: smart.get(key) for key in ("clearOnly", "clearStrictness", "ranges")})
     return dict(
@@ -208,7 +235,7 @@ def _signal(observation, channel):
     )
 
 
-def _record(o, info, level, kept):
+def _record(o, info, level, kept, gaps=None):
     # Keep project listings and metadata-only agent calls free of image-processing imports.
     from guvstudio.measurement.morphology import KEYS, values
 
@@ -217,7 +244,20 @@ def _record(o, info, level, kept):
     shape = values(o)
     circle = info.get("circle_size") is True
     diameter, area = final_size(o, circle)
+    region = info.get("region_sampling")
+    sampling = {}
+    if region:
+        gap = (gaps or {}).get(o[0], region["gapPx"])
+        sampling["sampling_px"] = dict(
+            inward=region["inwardPx"],
+            outward=region["outwardPx"],
+            gap=gap,
+            base_gap=region["gapPx"],
+            adjusted=gap < region["gapPx"],
+            interior_beyond=region["inwardPx"] + gap,
+        )
     return dict(
+        **sampling,
         track=o[0],
         x_px=o[1],
         y_px=o[2],
@@ -268,7 +308,7 @@ def observations(scope, project, field=None, frame=None, track=None, offset=0, l
             if frame is not None:
                 for tid in spans:
                     if offset <= len(rows) < offset + limit:
-                        r = _record(observation(spans, tid), info, level, kept)
+                        r = _record(observation(spans, tid), info, level, kept, fr.get("region_gaps"))
                         rows.append(dict(common, **r))
                     else:
                         rows.append(None)
@@ -277,7 +317,11 @@ def observations(scope, project, field=None, frame=None, track=None, offset=0, l
                 if offset <= len(rows) < offset + limit:
                     o = observation(spans, track)
                     rows.append(
-                        dict(common, observed=o is not None, measurement=_record(o, info, level, kept))
+                        dict(
+                            common,
+                            observed=o is not None,
+                            measurement=_record(o, info, level, kept, fr.get("region_gaps")),
+                        )
                     )
                 else:
                     rows.append(None)

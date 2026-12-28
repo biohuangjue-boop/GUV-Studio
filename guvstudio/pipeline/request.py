@@ -42,6 +42,7 @@ class ReuseState:
     verified_locators: dict | None = None
     catalog_parent: "Project | None" = None
     saved_fields: "SavedMeasurements | None" = None
+    region_policy: dict | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

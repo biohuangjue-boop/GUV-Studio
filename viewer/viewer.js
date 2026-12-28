@@ -971,7 +971,7 @@ function start(study) {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    if(selected)bands?.draw(ctx,o,previewPerNative,size);
+    if(selected)bands?.draw(ctx,o,previewPerNative,size,t);
     if ($("fit-circle").checked && o[18] && circleValue(o,false)!=null) {
       const [cx,cy,r] = o[18];
       ctx.strokeStyle="#df7bff";
@@ -1440,11 +1440,10 @@ function start(study) {
   if(!simple){
     const hasBands=study.fields.some(f=>f.regionFluorescence);
     for(const id of ["show-membrane","show-interior","show-whole"])$(id).parentElement.hidden=!hasBands;
-    if(hasBands)bands={draw:GUVBands.overlay(()=>{
+    if(hasBands)bands={draw:GUVBands.overlay((o,t)=>{
       const f=state.field?.regionFluorescence;
       if(!f)return null;
-      const a=f.inwardPx??f.membraneHalfWidthPx??1.5;
-      return [a,f.outwardPx??f.membraneHalfWidthPx??1.5,f.gapPx??((f.interiorInsetPx??3)-a)];
+      return GUVSignalColumns.widths(state.field,state.field.frames[t],o[0]);
     },paintAll)};
   }
   if (simple) {
@@ -1458,24 +1457,55 @@ function start(study) {
       (flow.confirmed?"正式汇总表与发布图可从本版正式统计打开。":"确认本版后，软件会另存正式汇总图表。");
     $("selection-review").hidden=false;$("selection-trend").hidden=false;
     $("top-review").hidden=false;
-    bands=GUVBands.panel(model?$("measurement"):$("top-review"),flow.def.regionWidths,(w,ok)=>{
-      if(!ok||!flow.same(w,regionEvidence?.widths))regionEvidence=null;
-      flow.setRegions(w);applyControls();
+    bands=GUVBands.panel(model?$("measurement"):$("top-review"),flow.def.regionWidths,(w,ok,p)=>{
+      if(!ok||!flow.same(w,regionEvidence?.widths)||p.channelName)regionEvidence=null;
+      flow.setRegions(w,p);applyControls();
     },paintAll,!!model);
     if(model){
+      const previewGaps=new WeakMap();
+      const signature=()=>JSON.stringify([bands.get(),bands.policy()]);
+      const changedBands=()=>!flow.same(bands.get(),flow.def.regionWidths)||!flow.same(bands.policy(),flow.def.regionPolicy);
+      bands.useOverlay((o,t)=>{
+        const field=state.field,frame=field?.frames[t];
+        if(!frame||!o)return null;
+        const base=bands.base(field);
+        if(!bands.policy().adaptive)return base;
+        if(!changedBands())return GUVSignalColumns.widths(field,frame,o[0]);
+        const sample=previewGaps.get(o);
+        return sample?.key===signature()?sample.widths:base;
+      });
       updateRegionSample=GUVRegionPreview($("region-settings"),{online:flow.online,onApply:()=>applyRegionSettings(),
-        onSuggest:(w,reply)=>{
+        onSuggest:(w,reply,policy)=>{
           regionEvidence=reply;
-          bands.suggest(w);
+          bands.suggest(w,reply,policy);
           updateRegionSample();
         },context:()=>{
         const field=state.field,frame=field?.frames[state.time];
         if(!frame)return null;
-        const widths=bands.get(),missing=!field.regionFluorescence;
-        const changed=!flow.same(widths,flow.def.regionWidths);
-        return {widths,field,frame,row:frame.lookup.get(state.id),id:state.id,valid:bands.valid(),
+        const widths=bands.get(),missing=!field.regionFluorescence,policy=bands.policy(),row=frame.lookup.get(state.id);
+        const changed=changedBands(),key=signature();
+        return {widths,policy,base:bands.base(field),evidence:bands.reference(field),proposal:bands.proposal(),
+          fields:study.fields,selectField:k=>setField(k,0),referenceFor:bands.reference,
+          locateReference:ref=>{
+            if(state.field!==field||ref.field!==field.key)return "视野已切换，请重新选择。";
+            const t=field.frames.findIndex(fr=>fr.sourceFrame===ref.frame);
+            const object=field.frames[t]?.objects.find(o=>o[0]===ref.representative);
+            if(!object)return "校准时的参考球在当前版本已无观测，仍可查看原校准记录。";
+            stopPlayback();
+            const target=publicId(object),wasSelectedOnly=onlySelected();
+            const options=Array.from($("image-channel").options,o=>o.value);
+            const image=options.includes("c"+ref.channel)?"c"+ref.channel:
+              ref.channel===membraneChannel(field)&&options.includes("at647")?"at647":null;
+            if(image){state.channel=image;$("image-channel").value=image;}
+            setFrame(t);selectTrack(target,true);renderGallery();
+            return "已定位 "+target+"。"+(image?"":"未保存参考通道图，保留当前显示通道。")+
+              (wasSelectedOnly&&!onlySelected()?"已显示全部编号，入选名单未变。":"");
+          },
+          actual:!changed&&row?GUVSignalColumns.widths(field,frame,row[0]):null,
+          showActual:w=>{if(row&&w&&previewGaps.get(row)?.key!==key){previewGaps.set(row,{key,widths:w});paintAll();}},
+          field,frame,row,id:state.id,valid:bands.valid(),
           channel:Number($("trace-channel").value),unit:field.signalUnit,net:$("reading").value==="net",
-          changed,missing,otherChanges:!flow.same({...flow.previewSettings(),regionWidths:flow.def.regionWidths},flow.def),
+          changed,missing,otherChanges:!flow.same({...flow.previewSettings(),regionWidths:flow.def.regionWidths,regionPolicy:flow.def.regionPolicy},flow.def),
           locked:regionBlocked,canApply:!flow.read()?.incomplete};
       }});
     }
@@ -1574,7 +1604,7 @@ function start(study) {
         if(i>=0)setFrame(i);
         if(id!=null)selectTrack(state.field.key+"_G"+String(Math.abs(id)).padStart(2,"0"),true);
       });
-      windowPreview=GUVWindowPreview(study,flow,()=>({field:state.field,frame:state.field.frames[state.time],original:state.field.frames[state.time].lookup.get(state.id),locked:regionBlocked}));
+      windowPreview=GUVWindowPreview(study,flow,()=>({field:state.field,frame:state.field.frames[state.time],original:state.field.frames[state.time].lookup.get(state.id),locked:regionBlocked,regionBase:bands.base(state.field)}));
     }
     setupFlow();
   }
@@ -1719,13 +1749,13 @@ function start(study) {
       $("flow-admission").value=visible.stability;
       showStrength(visible.stability,visible.relink);
       const widths=visible.regionWidths||flow.def.regionWidths;
-      if(pending?.issue!=="regions")bands.set(widths);
+      if(pending?.issue!=="regions")bands.set(widths,false,visible.regionPolicy);
       regionBlocked=!!shift;
       expert.lock(regionBlocked);
       $("flow-start-here").disabled=$("flow-anchor-here").disabled=$("flow-reference-here").disabled=$("flow-all").disabled=regionBlocked;
       $("flow-all").hidden=!model||visible.cohort.mode==="all";
       bands.lock(regionBlocked);
-      flow.setRegions(widths);
+      flow.setRegions(widths,visible.regionPolicy);
       for(const id of ["flow-clear","tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=!!shift;
       bars.lock(!!shift);
       $("clear-strictness").disabled=$("flow-clear").disabled||!visible.clearOnly;
@@ -1786,8 +1816,8 @@ function start(study) {
         issue==="topN"?"每视野目标数需为 1–500 的整数。":
         issue?"请补全高级设置中的参数。":
         draft&&flow.rebuildScope(draft.cohort)?"当前显示已保存的编号和范围。更新后按新范围重读原图并建立编号。":
-        draft&&flow.online&&!flow.same(widths,flow.def.regionWidths)&&flow.same(widths,study.simpleAnalysis.previousRegions?.widths)?"当前显示原读数。应用后优先恢复上一组。":
-        draft&&!flow.same(widths,flow.def.regionWidths)?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
+        draft&&flow.online&&flow.same(widths,study.simpleAnalysis.previousRegions?.widths)&&flow.same(visible.regionPolicy,study.simpleAnalysis.previousRegions?.regionPolicy||{channelName:"",adaptive:false})?"当前显示原读数。应用后优先恢复上一组。":
+        draft&&(!flow.same(widths,flow.def.regionWidths)||!flow.same(visible.regionPolicy,flow.def.regionPolicy))?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
         !eventReview?.valid()&&model?"请检查 Event 检测阈值，修正后即可确认。":
         draft&&!flow.online&&!live?"离线仅预览，无法重新测量原图。":
         draft&&model&&!live?"":
@@ -1823,7 +1853,7 @@ function start(study) {
       if(!measureRegions&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
           !window.confirm("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
-      const calibrated=!searchMissing&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
+      const calibrated=!searchMissing&&!settings.regionPolicy?.channelName&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
       if(calibrated&&study.fields.length>1&&!window.confirm("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。"+
           (regionEvidence.differentFields?"其中 "+regionEvidence.differentFields+" 个视野的边界方法或标定不同，可能漏掉亮环。":"请确认各视野的标定和成像条件可比。")+"继续？"))return;
       begin();

@@ -18,11 +18,11 @@ window.GUVSignalColumns=(()=>{
   const regionHeaders=regions.flatMap(zone=>[...names(zone),...["像素数","达到编码上限(%)","定量状态"].map(k=>zones[zone]+k)]);
   const delta="膜区减内部平均荧光差（原始）";
   const widthHeaders=["膜区内宽(px)","膜区外宽(px)","内部间隔(px)"];
-  function widths(field){
+  function widths(field,frame,id){
     const info=field.regionFluorescence;
     if(!info)return [null,null,null];
     const half=info.membraneHalfWidthPx??1.5,inner=info.inwardPx??half;
-    return [inner,info.outwardPx??half,info.gapPx??((info.interiorInsetPx??3)-inner)];
+    return [inner,info.outwardPx??half,frame?.regionGaps?.[id]??info.gapPx??((info.interiorInsetPx??3)-inner)];
   }
   const unavailable=(saved,offset)=>offset===10&&saved?.length===10?"未保存全轮廓读数":"未保存分区读数";
   const validReading=(raw,n,clipped,status)=>status==="实测"&&Number.isFinite(raw)&&
@@ -65,9 +65,9 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   const {widths,widthHeaders}=columns;
   const signalHeaders=[...columns.names("core"),"强度单位","固定核心定量状态","固定核心像素数","背景P20",
     ...(hasRegions?[...columns.regionHeaders,columns.delta,...widthHeaders]:[])];
-  function signalValues(field,v){
+  function signalValues(field,v,frame,id){
     return [v?.mean,v?.net,field.signalUnit,v?.status??"缺测",v?.pixels,v?.bg,
-      ...(hasRegions?[...columns.regionValues(v?.regions,v?undefined:"缺测"),v?.delta,...widths(field)]:[])];
+      ...(hasRegions?[...columns.regionValues(v?.regions,v?undefined:"缺测"),v?.delta,...widths(field,frame,id)]:[])];
   }
   const spatialScale=field=>study.preview/field.native;
 
@@ -336,7 +336,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
           for(const channel of field.channels){
             const v=o.signals[channel.id];
             write([field.key,field.label,frame.n,frame.minute,o.id,o.provisional?"身份待定":"明确",
-              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o),columns.outlineSource(field.frames[t],o.id)]);
+              o.d,o.area,field.spatialUnit,channel.id+1,channel.name,...signalValues(field,v,field.frames[t],o.raw?.[0]??o.id),...shapeValues(o),columns.outlineSource(field.frames[t],o.id)]);
           }
         }
       }
@@ -358,7 +358,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
         const v=o?.signals[channel.id];
         write([field.key,field.label,fr.sourceFrame,fr.minute,id,kept?"是":"否",note,
           !o?"缺测":o.provisional?"身份待定":"明确",o?.detectedDiameter,o?.d,o?.area,field.spatialUnit,
-          channel.id+1,channel.name,...signalValues(field,v),...shapeValues(o),o?columns.outlineSource(fr,id):"缺测"]);
+          channel.id+1,channel.name,...signalValues(field,v,fr,o?.raw?.[0]??id),...shapeValues(o),o?columns.outlineSource(fr,id):"缺测"]);
       }
     });
     save();
@@ -418,17 +418,24 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     for(const name of ["等效直径","截面积",...columns.names("core"),...extraMetrics]){
       headers.push(name+"有效数",name+"均值",name+"样本标准差");
     }
+    const adaptive=fields.some(f=>f.regionFluorescence?.adaptive);
     if(hasRegions)headers.push(...widthHeaders);
+    if(adaptive)headers.splice(-1,1,"基础内部间隔(px)","最小实际间隔(px)","缩短间隔球数");
     write(headers.map(columns.labelFor(fields)));
     for(const field of fields){
-      for(const {frame:{n,minute,objects}} of selectedFrames(field)){
+      for(const {frame:{n,minute,objects},index} of selectedFrames(field)){
         const d=groupValues(objects,o=>o.d),area=groupValues(objects,o=>o.area);
+        const base=widths(field),extraWidths=[];
+        if(adaptive){
+          const gaps=objects.map(o=>widths(field,field.frames[index],o.raw?.[0]??o.id)[2]).filter(Number.isFinite);
+          extraWidths.push(gaps.length?gaps.reduce((a,b)=>Math.min(a,b)):null,gaps.filter(g=>g<base[2]).length);
+        }
         for(const ch of field.channels){
           const raw=groupValues(objects,o=>o.signals[ch.id].mean);
           const net=groupValues(objects,o=>o.signals[ch.id].net);
           const extra=hasRegions?columns.regions.flatMap(zone=>["mean","net"].flatMap(k=>groupValues(objects,o=>o.signals[ch.id][zone][k]))):[];
           write([field.key,field.label,n,minute,ch.id+1,ch.name,objects.length,field.spatialUnit,
-            field.spatialUnit+"²",field.signalUnit,...d,...area,...raw,...net,...extra,...(hasRegions?[...groupValues(objects,o=>o.signals[ch.id].delta),...widths(field)]:[])]);
+            field.spatialUnit+"²",field.signalUnit,...d,...area,...raw,...net,...extra,...(hasRegions?[...groupValues(objects,o=>o.signals[ch.id].delta),...base,...extraWidths]:[])]);
         }
       }
     }

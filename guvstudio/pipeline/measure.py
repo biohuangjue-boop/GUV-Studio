@@ -127,6 +127,16 @@ def measure_frames(job: Execution, item, label, pool, field_options, detected, t
     )
     csv_path = reference_file(stage / "results", item) if legacy and not req.live else None
     slots = reference_slots(tracks, item, field_options) if legacy and not job.is_open else []
+    policy = req.reuse.region_policy
+    gap_results = None
+    if req.review and not req.live and policy and any(policy.values()):
+        from guvstudio.measurement.region_policy import prepare
+
+        progress(0, len(detected), f"确定膜区取样范围 · {label}")
+        widths = prepare(item, dataset_meta, tracks, detected[0], policy, field_options.region_widths)
+        field_options = replace(field_options, region_widths=widths)
+        if policy["adaptive"]:
+            gap_results = {}
     with csv_path.open("x", encoding="utf-8", newline="") if csv_path else nullcontext() as reference_handle:
         reference_writer = csv.writer(reference_handle) if reference_handle else None
         if reference_writer:
@@ -139,6 +149,7 @@ def measure_frames(job: Execution, item, label, pool, field_options, detected, t
             cancel,
             (reference_writer, slots),
             pool=pool if req.review and job.is_open else None,
+            gap_results=gap_results,
         )
         if not req.live:
             progress(0, len(detected), f"逐帧定量 · {label}")
@@ -168,6 +179,8 @@ def measure_frames(job: Execution, item, label, pool, field_options, detected, t
                     np.asarray(o["poly"], dtype="float32").ravel().tolist()
                     for o in detected[t]["outsideCohort"]
                 ]
+            if gap_results:
+                frame["regionGaps"] = dict(gap_results)
             frames.append(frame)
             # Only the legacy analysis writes aggregate summaries at this stage.
             job.measured += sum(o[5] is not None for o in objects)

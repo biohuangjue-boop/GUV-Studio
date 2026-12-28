@@ -112,9 +112,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _json(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf8")
-        self._headers(status, "application/json; charset=utf-8", len(body))
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        try:
+            self._headers(status, "application/json; charset=utf-8", len(body))
+            if self.command != "HEAD":
+                self.wfile.write(body)
+        except (ConnectionError, TimeoutError):
+            # A tab may have moved to another frame/version while a read was in flight.
+            self.close_connection = True
 
     def _route(self):
         session = self.server.session
@@ -174,6 +178,9 @@ class _Handler(BaseHTTPRequestHandler):
             with session.lock:
                 state = project.status.copy()
             self._json(200, state)
+            return
+        if parts == ["review-api", "region-progress"]:
+            self._json(200, session.region_preview.progress(project.root))
             return
         if parts[0] == "review-api":
             self._json(405, dict(message="此操作不接受读取请求"))
@@ -424,7 +431,7 @@ class _Handler(BaseHTTPRequestHandler):
                 except (ValueError, OSError, KeyError, IndexError, TypeError, RuntimeError) as exc:
                     self._json(422, dict(message="无法估计膜区。" + str(exc)))
                     return
-                if result.get("ok"):
+                if result.get("ok") and result.get("scope") != "fields":
                     token = secrets.token_urlsafe(20)
                     with session.lock:
                         if len(project.profiles)>=32:
@@ -439,7 +446,7 @@ class _Handler(BaseHTTPRequestHandler):
                 except (ValueError, OSError, KeyError, IndexError, RuntimeError) as exc:
                     self._json(422, dict(message="本帧预览未完成。" + str(exc)))
                     return
-                self._json(200, dict(values=value))
+                self._json(200, value if isinstance(value, dict) else dict(values=value))
                 return
             if marks:
                 if not isinstance(decoded, dict):
@@ -451,7 +458,12 @@ class _Handler(BaseHTTPRequestHandler):
             if proof is not None:
                 with session.lock:
                     result = project.profiles.get(proof) if isinstance(proof,str) else None
-                if (not result or params.get("action")!="full" or params.get("regionWidths")!=result["widths"]):
+                if (
+                    not result
+                    or params.get("action") != "full"
+                    or params.get("regionWidths") != result["widths"]
+                    or (params.get("regionPolicy") or {}).get("channelName")
+                ):
                     raise ValueError("膜区建议已失效，请在原图重新估计或改用手动参数。")
                 params = dict(params, _regionCalibration=result)
         except (
@@ -660,13 +672,26 @@ class DesktopReviewServer:
                                         contour_snapshot=cached))
                 else:
                     self.contour_preview.take(None)
+                    # A preview is immutable until handed to a single analysis job.
+                    snapshot = (
+                        self.region_preview.take(project.root) if settings["action"] == "full" else None
+                    )
+                    extra = dict(contour_snapshot=snapshot) if snapshot is not None else {}
                     if "_regionCalibration" in settings:
                         request = dict(settings)
                         evidence = request.pop("_regionCalibration")
-                        output = Path(apply(project.root, request, progress, self.cancelled.is_set,
-                                            region_calibration=evidence))
+                        output = Path(
+                            apply(
+                                project.root,
+                                request,
+                                progress,
+                                self.cancelled.is_set,
+                                region_calibration=evidence,
+                                **extra,
+                            )
+                        )
                     else:
-                        output = Path(apply(project.root, settings, progress, self.cancelled.is_set))
+                        output = Path(apply(project.root, settings, progress, self.cancelled.is_set, **extra))
             page, message = {
                 "trial": ("GUV预览.html", "试跑完成"),
                 "full": ("单球原图与轨迹.html", "全段测量完成，请复核"),

@@ -6,7 +6,7 @@ const {JSDOM,VirtualConsole}=require("jsdom");
 const sleep=n=>new Promise(resolve=>setTimeout(resolve,n));
 const read=name=>fs.readFileSync(path.join(__dirname,"..","viewer",name+".js"),"utf8");
 
-function open(t,{pixels=[.2,.2],seed={version:"test",revision:0,value:{}},port=1111,deny=false}={}){
+function open(t,{pixels=[.2,.2],seed={version:"test",revision:0,value:{}},port=1111,deny=false,inline=false}={}){
   const dom=new JSDOM('<small id="flow-context"></small><select id="field"><option>A</option><option>B</option></select>'+
     '<input type="checkbox" id="show-membrane"><input type="checkbox" id="show-interior"><div id="panel"></div>',{
     url:"http://127.0.0.1:"+port+"/test/review.html",runScripts:"outside-only",virtualConsole:new VirtualConsole()});
@@ -24,15 +24,44 @@ function open(t,{pixels=[.2,.2],seed={version:"test",revision:0,value:{}},port=1
   };
   for(const script of ["clear_rules","quality_controls","relink_review","reliable_tracks","stability_review","review_flow"])w.eval(read(script));
   const flow=w.GUVReviewFlow(w.GUV_STUDY);
-  const panel=w.GUVBands.panel($("panel"),flow.def.regionWidths,(regionWidths,ok)=>{
-    if(ok)flow.storeDraft({...flow.def,regionWidths});else flow.incomplete("regions");
-  },()=>{});
+  const panel=w.GUVBands.panel($("panel"),flow.def.regionWidths,(regionWidths,ok,regionPolicy)=>{
+    if(ok)flow.storeDraft({...flow.def,regionWidths,regionPolicy});else flow.incomplete("regions");
+  },()=>{},inline);
   function input(id,v,type="input"){
     $(id).value=v;
     $(id).dispatchEvent(new w.Event(type,{bubbles:true}));
   }
   return {w,$,flow,panel,input,sent};
 }
+
+test("per-field evidence is separate from fallback widths across fields, draft and reset",async t=>{
+  const {$,panel,input,sent,w}=open(t,{inline:true});
+  const [a,b]=w.GUV_STUDY.fields;
+  const policy={channelName:"Cy5",adaptive:true};
+  panel.suggest([1.5,1.5,1.5],{scope:"fields",fields:{
+    A:{ok:true,scope:"reference",representative:"A_G13",channelName:"Cy5",widths:[3,1,2]},
+    B:{ok:false,scope:"fixed",channelName:"Cy5",widths:[1.5,1.5,1.5]}}},policy);
+  const box=$("region-settings"),fallback=box.querySelector(".mp-fallback");
+  assert.match(box.querySelector(".mp-active").textContent,/单球参考 G13/);
+  assert.equal(fallback.open,false);
+  assert.ok(fallback.contains($("band-0")));
+  fallback.open=true;
+  input("band-0",.4);
+  assert.deepEqual([...panel.base(a)],[3,1,2]);
+  assert.deepEqual([...panel.base(b)],[2,1.5,1.5]);
+  input("field","B","change");
+  assert.match(box.querySelector(".mp-active").textContent,/备用宽度/);
+  await sleep(170);
+  assert.deepEqual(sent.at(-1).value.draft.regionPolicy,policy);
+  fallback.querySelector("button").click();
+  assert.equal(panel.policy().channelName,"Cy5");
+  assert.deepEqual([...panel.base(b)],[1.5,1.5,1.5]);
+  $("region-uniform").click();
+  assert.equal(panel.policy().channelName,"");
+  assert.equal($("region-adaptive").checked,true);
+  assert.equal(fallback.hidden,true);
+  assert.ok(!fallback.contains($("band-0")));
+});
 
 test("same scale defaults to physical widths but submits native half-pixels; changing units is reversible",async t=>{
   const {$,panel,input,sent}=open(t);

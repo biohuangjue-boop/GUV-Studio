@@ -103,6 +103,10 @@ def write_manifest(root, study, metadata):
     if parent:
         header["derivedFrom"] = parent
     metadata = dict(metadata, project_info=header)
+    if cfg.get("regionPolicy"):
+        metadata["region_fields"] = {f["key"]: f["regionFluorescence"] for f in fields}
+    else:
+        metadata.pop("region_fields", None)
     if cfg:
         metadata.update(simple_analysis=cfg, smart_analysis=study["smartAnalysis"])
     (Path(root) / MANIFEST).write_text(

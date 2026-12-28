@@ -9,11 +9,27 @@
 .mem-profile .mp-status:not(:empty) { color:#144f55; font-weight:600; margin:5px 0 }
 .mem-profile .mp-help { font-size:11px; color:#50686f; margin-top:5px }
 .mem-profile .mp-actions button { margin-top:6px }
-#region-profile-plot { border:1px solid #dbe8e8; border-radius:7px; padding:6px 8px; background:#fff; font-size:11px; line-height:1.55 }
-#region-profile-plot svg { display:block; width:100%; max-width:445px; height:auto; margin:6px auto 0; background:#fff }
-#region-profile-plot .mp-title { color:#235362; font-weight:600; font-size:12px }
-#region-profile-plot .mp-band { font-weight:600; margin:2px 0 }
-#region-profile-plot .mp-loss { color:#833d0f; background:#fff3df; padding:4px 6px; margin:4px 0; border-radius:4px; font-weight:600 }
-#region-profile-plot details { margin:4px 0 0; padding:0; background:none; border:0; color:#50656c }
-#region-profile-plot details summary { font-size:11px; color:#246367; cursor:pointer; padding:0 }
+.mem-profile .mp-proof { border:1px solid #dbe8e8; border-radius:7px; padding:6px 8px; background:#fff; font-size:11px; line-height:1.55 }
+.mem-profile .mp-proof svg { display:block; width:100%; max-width:445px; height:auto; margin:6px auto 0; background:#fff }
+.mem-profile .mp-proof .mp-title { color:#235362; font-weight:600; font-size:12px }
+.mem-profile .mp-proof .mp-band { font-weight:600; margin:2px 0 }
+.mem-profile .mp-proof .mp-loss { color:#833d0f; background:#fff3df; padding:4px 6px; margin:4px 0; border-radius:4px; font-weight:600 }
+.mem-profile .mp-proof details { margin:4px 0 0; padding:0; background:none; border:0; color:#50656c }
+.mem-profile .mp-proof details summary { font-size:11px; color:#246367; cursor:pointer; padding:0 }
 .mem-profile [hidden] { display:none!important }
+
+#region-settings .mp-rule {font-size:11px;color:#47616a;line-height:1.5;margin:6px 0}
+#region-settings .mp-rule label {font-size:13px;display:flex;align-items:center;gap:6px;color:#125653;font-weight:600}
+#region-settings .mp-rule input {margin:0;width:16px;min-width:16px;height:16px;accent-color:#007669}
+.mp-active:not(:empty) {font-weight:600;font-size:12px;color:#00554b;background:#e1f1ed;padding:6px 8px;border-radius:6px;margin:3px 0}
+#region-settings .mp-fallback[hidden],#region-settings .mp-fields-list[hidden] {display:none!important}
+#region-settings .mp-fallback>summary,#region-settings .mp-fields-list>summary,#region-settings .mp-evidence>summary {font-size:12px;line-height:1.6;cursor:pointer}
+#region-settings .mp-fallback {margin:5px 0}
+#region-settings .mp-fallback>summary {color:#62513a}
+#region-settings #band-previous {margin-left:4px}
+#region-settings #region-uniform {margin:3px 0 6px}
+.mp-fields-list>div {display:grid;max-height:160px;overflow:auto;gap:3px;margin:4px 0}
+.mp-fields-list>div button {text-align:left;overflow-wrap:anywhere}
+.mp-fields-list [aria-current=true] {background:#d7eee9;color:#00564f;border-color:#1f756d}
+.mp-actual {font-size:12px;line-height:1.5;color:#215356}
+.mp-reduced {font-weight:600;color:#8a4707;background:#ffefd9;padding:4px 6px;border-radius:5px;margin:3px 0}

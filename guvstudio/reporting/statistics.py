@@ -22,6 +22,7 @@ from guvstudio.reporting.confirmed_stats import (
     _signal,
     _yn,
 )
+from guvstudio.reporting.region_audit import method as region_method
 from guvstudio.selection import quality as quality_rules
 from guvstudio.selection.best_tracks import (
     AUDIT_HEADERS,
@@ -270,7 +271,6 @@ def _write_field(
     frames = _canonical(
         field, {"baseline": {}}, "baseline", check, clear_strictness if clear_only else "standard"
     )
-    widths = region_signal.saved_widths(field)
     meta = {f["sourceFrame"]: f for f in field["frames"]}
     size_range = field["smartSizeRange"]
     spec = SelectionSpec(minimum=size_range[0], maximum=size_range[1], clear_only=clear_only)
@@ -525,7 +525,7 @@ def _write_field(
                     regions = [
                         *regions,
                         region_signal.paired_difference(regions),
-                        *widths,
+                        *region_signal.saved_widths(field, meta[t], o.id),
                     ]
                 writers["signals"].writerow(
                     [
@@ -1092,7 +1092,7 @@ def write_results(
             stability,
             events,
             event_counts,
-            fields[0].get("regionFluorescence"),
+            region_method(fields),
             references,
             overview=overview,
             has_sheet=sheet_roster is not None,
@@ -1161,8 +1161,13 @@ def write_results(
                         if top_n is not None
                         else "本帧入选且身份明确，至少一侧相邻原始帧同号、身份亦明确，邻帧适用相同形态条件、允许大小变化。"
                     ),
-                    regionFluorescence=fields[0].get("regionFluorescence"),
-                    **({"regionCalibration": options["regionCalibration"]} if options.get("regionCalibration") else {}),
+                    regionFluorescence=region_method(fields),
+                    **({"regionPolicy": options["regionPolicy"]} if options.get("regionPolicy") else {}),
+                    **(
+                        {"regionCalibration": options["regionCalibration"]}
+                        if options.get("regionCalibration")
+                        else {}
+                    ),
                     signals="固定核心平均荧光取母项目首次观测确定的中心圆。分区取各自掩膜内的像素均值。扣背景值为原始值减同帧同通道的外部背景P20。饱和、缺测或未保存时留空。",
                 ),
                 handle,

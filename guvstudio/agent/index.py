@@ -74,6 +74,7 @@ def _build(file, fields, level):
                 t=frame["sourceFrame"],
                 minute=frame.get("minute"),
                 spans=spans,
+                region_gaps=frame.get("regionGaps", {}),
                 summary=dict(
                     detected=len(observations),
                     suspected_contact_regions=len(frame.get("contactRegions") or []),
@@ -102,7 +103,7 @@ def _key(stat, fields, level):
     # Windows can report creation time for path.stat().st_ctime and change time for fstat().
     created = getattr(stat, "st_birthtime_ns", stat.st_ctime_ns)
     return [
-        3,  # measured equivalent diameters replace detector sizes
+        4,  # retain sparse per-observation gap adjustments
         stat.st_size,
         stat.st_mtime_ns,
         created,

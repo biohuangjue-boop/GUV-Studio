@@ -37,6 +37,27 @@ function page(t,online=true){
   }};
 }
 
+test("the saved per-field trace is inspectable offline and cannot locate a stale reference",t=>{
+  const {ctx,$,sync,requests,applied}=page(t,false);
+  const ref={...suggestion,scope:"frame",field:ctx.field.key,frame:1,representative:"01_00_G20",accepted:3,examined:6};
+  ctx.policy={channelName:"Cy5",adaptive:true};
+  ctx.evidence=ref;ctx.fields=[ctx.field];ctx.referenceFor=()=>ctx.evidence;
+  let selected=null;
+  ctx.locateReference=e=>{selected=e.representative;return "已定位";};
+  sync();
+  assert.match($(".mp-evidence summary").textContent,/G20/);
+  assert.match($(".mp-evidence svg").textContent,/轮廓/);
+  $("#region-locate").click();
+  assert.equal(selected,"01_00_G20");
+  assert.equal($(".mp-locate-note").textContent,"已定位");
+  ctx.evidence={ok:false,scope:"fixed",reason:"没有可靠峰",frame:1};
+  selected=null;sync();
+  assert.equal($("#region-locate").hidden,true);
+  assert.match($(".mp-evidence .mp-proof").textContent,/没有可靠峰/);
+  $("#region-locate").click();
+  assert.equal(selected,null);assert.equal(requests.length,0);assert.equal(applied.length,0);
+});
+
 test("reference is independent, user-triggered, suggested values remain a draft until apply and can be undone",async t=>{
   const {$,ctx,sync,requests,saved,applied,files}=page(t);
   sync();assert.equal(requests.length,0);

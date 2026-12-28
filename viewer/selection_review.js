@@ -301,7 +301,7 @@
 
     function zoneTip(o,key,i){
       const net=el("reading").value==="net",info=field.regionFluorescence||{};
-      const [a,b,gap]=GUVSignalColumns.widths(field);
+      const [a,b,gap]=GUVSignalColumns.widths(field,field.frames[i],o?.raw?.[0]??o?.id);
       const signal=currentSignal(o,key),core=currentSignal(o,"core");
       const unit=field.signalUnit?" "+field.signalUnit:"";
       const r=o?.raw?.[3];
@@ -319,6 +319,7 @@
         lines.push("剔除与邻球重叠的像素。外侧较暗时，增加外宽会拉低均值。");
       }else{
         lines.push("从边界向内跳过 "+a+" px 膜带和 "+gap+" px 间隔，只取距边界超过 "+(a+gap)+" px 的内部像素。");
+        if(gap<info.gapPx)lines.push("本球间隔由 "+info.gapPx+" px 缩短到 "+gap+" px，可能混入膜信号。");
         lines.push("剔除与邻球重叠的像素。球越小，剩余像素可能越少。");
       }
       if(!o)return [...lines,"本帧没有可用观测，缺测留空。"].join("\n");

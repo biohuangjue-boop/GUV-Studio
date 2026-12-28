@@ -171,8 +171,9 @@ def _measure_plane(
         slots += [(None, {})] * (requested - len(slots))
     apertures = {id_: roi_aperture(o, r, plan) for id_, o, r, _ in active}
     stats = {id_: {} for id_, _, _, _ in active}
+    gaps = {} if plan.get("adaptiveGap") else None
     zones = region_signal.apertures(
-        active, plan, SIDE, options.region_widths, [o["poly"] for o in plan.get("neighbours", ())]
+        active, plan, SIDE, options.region_widths, [o["poly"] for o in plan.get("neighbours", ())], gaps=gaps
     )
     regions = {key: {} for key in zones}
     refs = {}
@@ -194,10 +195,11 @@ def _measure_plane(
         for id_, _, _, _ in active:
             stats[id_][str(c)] = read_intensity(raw, apertures[id_], bg, None, status)
             regions[id_][str(c)] = region_signal.measure(raw, zones[id_], bg, status)
-    return qualities, stats, refs, backgrounds, regions, slots if is_open and ref_writer else None
+    result = qualities, stats, refs, backgrounds, regions, slots if is_open and ref_writer else None
+    return (*result, gaps) if gaps is not None else result
 
 
-def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=None):
+def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=None, gap_results=None):
     source = plan["source"]
     data = source_io.source_data(source)
     is_open = options.cohort_mode == "all_frames"
@@ -240,6 +242,9 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
         if k in plan
     }
 
+    if gap_results is not None:
+        context["adaptiveGap"] = True
+
     def inputs():
         for t, (frame, source_time) in enumerate(zip(frames, plan["times"])):
             cancel()
@@ -278,7 +283,10 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
     for (t, source_time, indices, active), result in ordered_frames(
         pool, limit, _measure_plane, inputs(), cancel
     ):
-        qualities, stats, refs, backgrounds, regions, current_slots = result
+        if gap_results is not None:
+            gap_results.clear()
+            gap_results.update(result[6])
+        qualities, stats, refs, backgrounds, regions, current_slots = result[:6]
         if current_slots is not None:
             slots = current_slots
         # F/F0 uses the original ID's anchor only. Saturated and missing values

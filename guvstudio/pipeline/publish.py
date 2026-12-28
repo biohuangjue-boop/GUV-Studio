@@ -170,6 +170,9 @@ def write_payload(job: Execution, schema: TableSchema):
             clearStrictness=req.selection.clear_strictness,
         )
         payload["previewOnly"] = bool(options.frame_limit)
+        from guvstudio.measurement.region_policy import store as store_region_policy
+
+        store_region_policy(payload["simpleAnalysis"], req.reuse.region_policy)
         if req.reuse.catalog_parent:
             from guvstudio.review.region_calibration import audit
 
@@ -207,6 +210,10 @@ def write_payload(job: Execution, schema: TableSchema):
     from guvstudio.reporting.shape_report import write_shapes
 
     write_csv(stage, project, cancel)
+    if payload.get("simpleAnalysis", {}).get("regionPolicy"):
+        from guvstudio.reporting.region_audit import write as write_region_audit
+
+        write_region_audit(stage, payload, cancel)
     if not payload.get("previewOnly"):
         write_shapes(stage / "results", project, cancel)
 

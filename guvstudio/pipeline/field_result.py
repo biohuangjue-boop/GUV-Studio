@@ -23,7 +23,7 @@ def field_record(
     names = dataset_meta.channel_names
     membrane = item.get("displayMembrane", source.membrane)
     field = dict(
-        regionFluorescence=region_signal.method(field_options.region_widths),
+        regionFluorescence=item.get("regionInfo") or region_signal.method(field_options.region_widths),
         key=item["key"],
         file=item["file"],
         label=item["label"],

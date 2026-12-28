@@ -1,4 +1,6 @@
-# GUV Studio 1.58.3 · 给 AI 的说明
+# GUV Studio 1.58.4 · 给 AI 的说明
+
+读取项目时检查 parameters.regionPolicy。channelName 非空表示逐视野独立校准，regionWidths 只表示备用宽度。视野的 region_sampling.calibration.scope 取 frame、reference、fixed，分别代表多球共识、单球参考、备用。adaptive 为真时，每条观测的 sampling_px.gap 为实际间隔，base_gap 为基础间隔，adjusted 表示是否缩短。按帧报告调整数、内部有效数和像素数。区分观测条数、编号数和连续入选轨迹数，避免把缩短间隔后的信号变化解释为分子变化。旧版未提供的字段保留未知。
 
 区分分析对象、筛选和报告。保留杆状和异形时，分析请求使用 `candidate_mode=free_outline`，显式指定 `clear_only=false`。仅需要已有轮廓的详细形状时，在复核页改「形状导出」，无需重新寻找目标。换找球方法后不要按新旧编号直接配对。
 

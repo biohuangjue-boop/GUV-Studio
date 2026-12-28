@@ -99,6 +99,12 @@ class WindowPreview:
 
     def read(self, root, request):
         keys = {"field", "frame", "start", "strategy", "trackingFit", "relink", "regionWidths", "workers"}
+        adaptive = False
+        if isinstance(request, dict) and "adaptive" in request:
+            keys.add("adaptive")
+            adaptive = request["adaptive"]
+            if type(adaptive) is not bool:
+                raise ValueError("请指定是否自适应内部间隔。")
         if not isinstance(request, dict) or set(request) != keys:
             raise ValueError("局部预览参数不完整。")
         k = request["field"]
@@ -312,19 +318,21 @@ class WindowPreview:
                 self.cache[signature] = result
             result = self.cache[signature]
             field = result["field"]
-            if result["widths"] != widths:
-                region_key = (signature, t, widths)
+            if result["widths"] != widths or adaptive:
+                region_key = (signature, t, widths, adaptive)
                 if region_key not in self.region_cache:
                     plan = result["plan"]
                     j = plan["times"].index(t - 1)
                     frame = field["frames"][j]
                     rows = [list(o) for o in frame["objects"]]
+                    gaps = {} if adaptive else None
                     zones = region_signal.apertures(
                         region_signal.saved_contours(rows),
                         plan,
                         geometry.SIDE,
                         widths,
                         frame.get("neighbourOutlines", ()),
+                        gaps=gaps,
                     )
                     for o in rows:
                         o[25] = {}
@@ -336,6 +344,8 @@ class WindowPreview:
                             signal = o[13].get(channel) or o[13].get(str(channel))
                             o[25][channel] = region_signal.measure(raw, zones.get(o[0]), signal[2], status)
                     self.region_cache[region_key] = dict(frame, objects=rows)
+                    if gaps:
+                        self.region_cache[region_key]["regionGaps"] = gaps
                     if len(self.region_cache) > 3:
                         self.region_cache.pop(next(iter(self.region_cache)))
                 field = dict(

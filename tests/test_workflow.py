@@ -274,6 +274,58 @@ class Workflow(unittest.TestCase):
         for fr, old in zip(load_project(restored).fields[0]["frames"], self.field["frames"], strict=True):
             self.assertEqual(fr["objects"], old["objects"])
 
+    def test_field_policy_frozen_across_filter_rebuild_and_offline_switch(self):
+        from guvstudio.reporting.region_audit import FILE
+        from guvstudio.review.region_preview import RegionPreview
+
+        policy = dict(channelName="At647", adaptive=True)
+        cfg = self.project.study["simpleAnalysis"]
+        w = cfg["regionWidths"]
+        viewer = RegionPreview()
+        preview = viewer.profile(
+            self.full, dict(scope="fields", field=self.key, channel=0, fallback=w, adaptive=True)
+        )
+        suggested = preview["fields"][self.key]
+        # These five Free Outline contours are outside the optical band.
+        # The per-field policy must record the fallback, not force a fit.
+        self.assertFalse(preview["ok"], preview)
+        self.assertEqual(suggested["scope"], "fixed")
+        self.assertEqual(suggested["widths"], w)
+        changed = apply(self.full, settings(regionPolicy=policy))
+        result = load_project(changed)
+        self.assertEqual(result.study["simpleAnalysis"]["updatePlan"]["kind"], "regions")
+        self.assertEqual(result.study["simpleAnalysis"]["regionPolicy"], policy)
+        info = result.fields[0]["regionFluorescence"]
+        self.assertEqual(info["calibration"], {k: v for k, v in suggested.items() if k != "coverage"})
+        self.assertTrue(info["adaptive"])
+        self.assertTrue((changed / "results" / FILE).is_file())
+        frame = result.fields[0]["frames"][0]
+        o = frame["objects"][0]
+        sample = viewer.read(
+            self.full,
+            dict(field=self.key, frame=1, id=o[0], channel=1, widths=suggested["widths"], adaptive=True),
+        )
+        self.assertEqual(sample["values"], o[25]["1"])
+        off = dict(channelName="", adaptive=False)
+        with patch("guvstudio.imaging.sources.source_data", side_effect=AssertionError("不应访问原图")):
+            rerank = apply(changed, settings(topN=2))
+            self.assertEqual(load_project(rerank).fields[0]["regionFluorescence"], info)
+            reset = apply(changed, settings(regionPolicy=off))
+            self.assertFalse((reset / "results" / FILE).exists())
+            self.assertNotIn("regionPolicy", load_project(reset).study["simpleAnalysis"])
+            restored = load_project(apply(reset, settings(regionPolicy=policy)))
+        self.assertEqual(restored.fields[0]["regionFluorescence"], info)
+        self.assertEqual(restored.fields[0]["frames"], result.fields[0]["frames"])
+        # Recalculating detection must re-anchor the band on the new saved contours.
+        rebuilt = load_project(apply(changed, settings(searchMissing=True)))
+        self.assertEqual(rebuilt.study["simpleAnalysis"]["regionPolicy"], policy)
+        self.assertEqual(rebuilt.fields[0]["regionFluorescence"]["calibration"]["channelName"], "At647")
+        self.assertTrue((rebuilt.root / "results" / FILE).is_file())
+        self.assertTrue(
+            all(len(o[25]["0"]) == 15 for fr in rebuilt.fields[0]["frames"] for o in fr["objects"])
+        )
+        self.assertNotIn("regionPolicy", load_project(self.full).study["simpleAnalysis"])
+
     def test_quality_settings_go_through_live_confirmation_and_reuse(self):
         from guvstudio.selection.best_tracks import AUDIT_NAME
 

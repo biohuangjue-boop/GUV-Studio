@@ -184,9 +184,12 @@ window.GUVReviewFlow=function(study){
   const online=location.protocol==="http:"&&location.hostname==="127.0.0.1";
   const key="guv-review-settings:"+GUVDrafts.scope+":"+stage+":"+study.study+(cfg.reviewSelection?":"+JSON.stringify(cfg.reviewSelection):""), def={regionWidths:GUVBands.valid(cfg.regionWidths)?cfg.regionWidths:GUVBands.defaults,stability:GUVStability.valid(cfg.stability)?cfg.stability:"off",clearOnly:!!smart.clearOnly,clearStrictness:GUVStrict.normalize(smart.clearStrictness||cfg.clearStrictness),trackingFit:cfg.trackingFit||"recommended",
     ranges:smart.ranges||{},cohort:cfg.cohort||{mode:"all",frames:{}},strategy:cfg.strategy||{},
+    regionPolicy:cfg.regionPolicy||{channelName:"",adaptive:false},
     relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN),quality:GUVQuality.normalize(cfg.quality)};
   let topN=def.topN,quality=def.quality,clearOnly=def.clearOnly,level=def.clearStrictness,stability=def.stability,relink=def.relink,ranges={...def.ranges};
   let strategy=def.strategy,cohort=def.cohort,trackingFit=def.trackingFit,regionWidths=def.regionWidths;
+  let regionPolicy=def.regionPolicy;
+  const namePolicy=p=>(p?.channelName?"逐视野 · "+p.channelName:"统一宽度")+(p?.adaptive?" · 小球自适应":" · 固定间隔");
   const savedIds=new WeakMap();
   const tracking={recommended:"自动推荐",conservative:"严格匹配",adaptive:"允许更大变化",legacy:"传统基线"};
   const policyNames={detection_policy:"检测偏好",candidate_mode:"分析对象",area_boundary:"面积边界",segmentation_strategy:"描边",core:"核心比例",
@@ -211,7 +214,8 @@ window.GUVReviewFlow=function(study){
     if(!record(raw))return null;
     const d={...def,clearStrictness:"standard",...raw};
     const validRange=r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isFinite(n)&&n>=0)&&(!r[1]||r[0]<=r[1]);
-    if(!GUVBands.valid(d.regionWidths)||!GUVStability.valid(d.stability)||!GUVStrict.valid(d.clearStrictness)||
+    if(!GUVBands.valid(d.regionWidths)||typeof d.regionPolicy?.channelName!=="string"||typeof d.regionPolicy?.adaptive!=="boolean"||
+       !GUVStability.valid(d.stability)||!GUVStrict.valid(d.clearStrictness)||
        typeof d.clearOnly!=="boolean"||!GUVRelink.valid(d.relink)||!Object.hasOwn(tracking,d.trackingFit)||
        !record(d.ranges)||!Object.values(d.ranges).every(validRange)||!record(d.strategy)||
        !["all","reference","since","anchor","forward"].includes(d.cohort?.mode)||!record(d.cohort.frames)||
@@ -261,7 +265,7 @@ window.GUVReviewFlow=function(study){
     const overrides=Object.entries(s.strategy||{}).map(([k,v])=>(policyNames[k]||k)+" "+policyValue(k,v));
     const strength=GUVStability.strengthNumber(s.relink||def.relink);
     return ["接回力度 "+GUVStability.strengthText(strength),"时间入选条件 · "+GUVStability.hint(s.stability||"off"),s.clearOnly?"只要清晰单球（"+GUVStrict.names[GUVStrict.normalize(s.clearStrictness)]+"）":"全部形态",limits.join(" / "),"追踪 "+(tracking[s.trackingFit]||s.trackingFit),refs,
-      "膜区内宽、外宽、间隔 "+(s.regionWidths||def.regionWidths).join(" / ")+" px",
+      namePolicy(s.regionPolicy)+(s.regionPolicy?.channelName?" · 备用":" · ")+"内宽、外宽、间隔 "+(s.regionWidths||def.regionWidths).join(" / ")+" px",
       overrides.length?overrides.join("，"):"自动检测与测量",GUVRelink.summary(s.relink||def.relink),
       s.topN?"每视野固定最多 "+s.topN+" 颗可靠轨迹 · "+GUVQuality.description(s.quality):"数量不限"].join(" · ");
   }
@@ -287,6 +291,7 @@ window.GUVReviewFlow=function(study){
     add("追踪匹配",def.trackingFit,s.trackingFit,k=>tracking[k]||k);
     add("接回",def.relink,s.relink,v=>GUVStability.strengthText(GUVStability.strengthNumber(v))+"（"+GUVRelink.summary(v)+"）");
     add("膜区内宽 / 外宽 / 间隔（px）",def.regionWidths,s.regionWidths,v=>v.join(" / "));
+    add("分界方式",def.regionPolicy,s.regionPolicy,namePolicy);
     for(const k of new Set([...Object.keys(def.strategy),...Object.keys(s.strategy)]))
       add(policyNames[k]||k,def.strategy[k],s.strategy[k],v=>policyValue(k,v));
     return rows;
@@ -309,7 +314,8 @@ window.GUVReviewFlow=function(study){
     if(changed("ranges"))edits.push("等效直径 "+Object.entries(s.ranges).map(([u,[lo,hi]])=>(lo||0)+"–"+(hi||"不限")+" "+u).join(" / "));
     if(changed("quality")&&s.topN)edits.push(GUVQuality.description(s.quality));
     if(changed("topN"))edits.push(s.topN?"每视野最多 "+s.topN+" 颗":"数量不限");
-    if(changed("regionWidths"))edits.push("膜区内宽 / 外宽 / 间隔 "+s.regionWidths.join(" / ")+" px");
+    if(changed("regionWidths"))edits.push((s.regionPolicy?.channelName?"备用":"膜区")+"内宽 / 外宽 / 间隔 "+s.regionWidths.join(" / ")+" px");
+    if(changed("regionPolicy"))edits.push(namePolicy(s.regionPolicy));
     if(changed("trackingFit"))edits.push("匹配 "+tracking[s.trackingFit]);
     if(changed("cohort")){
       const scope=s.cohort;
@@ -349,9 +355,9 @@ window.GUVReviewFlow=function(study){
       }).length;
       if(dirty){
         kind="track";
-        const partial=stage!=="trial"&&!changed("cohort")&&!changed("regionWidths")&&dirty<study.fields.length;
+        const partial=stage!=="trial"&&!changed("cohort")&&!changed("regionWidths")&&!changed("regionPolicy")&&dirty<study.fields.length;
         work=(partial?"预计 "+dirty+"/"+study.fields.length+" 个视野需重新追踪和实测，其余沿用。":"从原图重新追踪和实测。")+"沿用可用的检测校准。";
-      }else if(changed("regionWidths")){
+      }else if(changed("regionWidths")||changed("regionPolicy")){
         kind="regions";work="保留追踪，仅更新膜区与内部荧光。";
       }else{
         if(changed("trackingFit")||changed("relink"))kind="reuse";
@@ -456,9 +462,9 @@ window.GUVReviewFlow=function(study){
     setTracking(mode,settings){stability=GUVStability.valid(mode)?mode:"off";relink=GUVRelink.normalize(settings);},
     setStrategy(value){strategy=value;},
     setScope(value,fit){cohort=value;trackingFit=fit;},
-    setRegions(w){regionWidths=w;},
+    setRegions(w,p){regionWidths=w;if(p)regionPolicy=p;},
     setRanges(v){ranges={...v};},
-    previewSettings:()=>({...def,strategy,regionWidths,clearOnly,clearStrictness:level,topN,quality,stability,relink,ranges,cohort,trackingFit}),
+    previewSettings:()=>({...def,strategy,regionWidths,regionPolicy,clearOnly,clearStrictness:level,topN,quality,stability,relink,ranges,cohort,trackingFit}),
     clear:()=>put(null),watch(fn){addEventListener("guv-draft-sync",fn);addEventListener("pageshow",fn);addEventListener("focus",fn);addEventListener("storage",e=>{if(!e.key||e.key===key||e.key===GUVManual.key)fn();});}};
 };
 
@@ -475,20 +481,37 @@ window.GUVBands=(()=>{
         "在膜带内缘与内部之间留空，减少膜亮光对内部均值的影响。这段空隙仍计入全轮廓内平均荧光。"
       ][i]+'">'+label+' <input id="band-'+i+'" type="number" required min="0" max="20" step="0.5" style="width:78px"></label>').join(" ")+
       ' <button type="button" class="soft">恢复默认</button></div>'+
-      '<p class="hint" aria-live="polite"></p><div class="hint">核对亮峰是否落在膜区，偏向外侧时可增加外宽。工具栏可显示 <b style="color:#a04a00">橙色膜区</b> · <b style="color:#00767a">青色内部</b> · 这两区均剔除邻球重叠。</div>';
+      '<p class="hint" aria-live="polite"></p><div class="hint" title="核对亮峰是否落在膜区。偏向外侧时可增加外宽。这两区均剔除邻球重叠。">在图上查看 <b style="color:#a04a00">橙色膜区</b> · <b style="color:#00767a">青色内部</b></div>';
     if(inline){
       box.classList.add("inline-bands");
       box.querySelector("summary").firstChild.textContent="膜区检测参数 ";
     }
     before.before(box);
     const fields=Array.from(box.querySelectorAll("input")),reset=box.querySelector("button");
-    const prior=window.GUV_STUDY.simpleAnalysis?.previousRegions?.widths;
+    const saved=window.GUV_STUDY.simpleAnalysis||{},prior=saved.previousRegions?.widths;
+    const blank=()=>({channelName:"",adaptive:false});
+    let policy=saved.regionPolicy||blank(),proposal=null,override=null,locked=false;
+    const rule=document.createElement("section");
+    rule.className="mp-rule";
+    rule.innerHTML='<div class="mp-active" role="status"></div><button type="button" id="region-uniform" class="soft" hidden>改用统一宽度</button>'+
+      '<label><input type="checkbox" id="region-adaptive"> 小球自适应</label>'+
+      '<span title="按每个球的实测轮廓计算。膜带和全轮廓均不变。保留至少 1 px 的间隔，仍不足 9 像素时留空。">仅在内部不足 9 像素时缩短间隔，可能混入膜信号。</span>';
+    const adaptive=rule.querySelector("input"),uniform=rule.querySelector("button"),active=rule.querySelector(".mp-active");
+    const toolbar=box.querySelector(".chart-toolbar"),fallback=document.createElement("details");
+    fallback.className="mp-fallback";
+    fallback.innerHTML='<summary title="仅用于没有可靠膜峰或找不到同名通道的视野。">备用宽度</summary>';
+    fallback.hidden=true;
+    if(inline)toolbar.before(rule,fallback);
+    adaptive.onchange=()=>{policy={...policy,adaptive:adaptive.checked};update();};
+    uniform.onclick=()=>{policy={...policy,channelName:""};update();};
     const previous=document.createElement("button");
     if(valid(prior)){
       previous.className="soft";previous.type="button";previous.id="band-previous";
       previous.textContent="上一组";previous.dataset.tip="内 "+prior[0]+" · 外 "+prior[1]+" · 间隔 "+prior[2]+" px。应用时优先恢复已保存读数。";
-      previous.onclick=()=>{set(prior);update();};
-      reset.after(previous);
+      const earlier=saved.previousRegions?.regionPolicy||blank();
+      if(earlier.channelName||earlier.adaptive)previous.dataset.tip=(earlier.channelName?"逐视野 · "+earlier.channelName:"统一宽度")+(earlier.adaptive?" · 小球自适应":"")+"。应用后恢复上一组读数。";
+      previous.onclick=()=>{policy=earlier;set(prior);update();};
+      if(inline)uniform.after(previous);else reset.after(previous);
     }
     // Keep the server contract in native half-pixels. Never use the preview
     // magnification or raw file metadata in place of the applied calibration.
@@ -501,8 +524,21 @@ window.GUVBands=(()=>{
     const scales=new Map(studies.map(field=>[field.key,scale(field)]));
     const unique=new Set(scales.values()),common=unique.size===1?scale(studies[0]):null;
     const format=n=>Number(n.toPrecision(7));
-    const labels=(w,factor)=>"内 "+format(w[0]*factor)+" · 外 "+format(w[1]*factor)+" · 间隔 "+format(w[2]*factor);
+    const small=n=>Number(n.toPrecision(4));
+    const labels=(w,factor)=>"内 "+small(w[0]*factor)+" · 外 "+small(w[1]*factor)+" · 间隔 "+small(w[2]*factor);
     let widths=initial,shownField;
+    function reference(field){
+      if(!policy.channelName||!field)return null;
+      const here=field.regionFluorescence?.calibration;
+      const older=saved.previousRegions?.regions?.[field.key]?.calibration;
+      const requested=proposal?.fields?.[field.key];
+      return [requested,here,older].find(p=>p?.channelName===policy.channelName)||null;
+    }
+    function base(field){
+      if(!policy.channelName)return widths;
+      const ref=reference(field);
+      return ref?(ref.ok?ref.widths:widths):null;
+    }
     const preference="guv-band-unit:"+GUVDrafts.scope;
     unit.disabled=!common;
     if(common){
@@ -522,19 +558,40 @@ window.GUVBands=(()=>{
       const [a,b,g]=widths;
       shownField=selector?.value;
       const applied=scales.get(shownField)??(scales.has(shownField)?null:scale(studies[0]));
-      box.querySelector("summary span").textContent=labels(widths,factor())+" "+unit.value;
+      const field=studies.find(f=>f.key===shownField)||studies[0],ref=reference(field),current=base(field);
+      const perField=!!policy.channelName;
+      uniform.hidden=!perField;adaptive.checked=policy.adaptive;
+      const source={frame:"多球共识",reference:"单球参考 "+(ref?.representative?.split("_").at(-1)||""),fixed:"备用宽度"}[ref?.scope]||"待校准";
+      active.textContent=perField?"逐视野 · "+policy.channelName+" · "+source+(current?" · "+labels(current,1)+" px":""):"";
+      active.title=ref?.reason||"";
+      box.querySelector("summary span").textContent=(perField?"逐视野 · ":"")+(current?labels(current,factor())+" "+unit.value:"待校准")+(policy.adaptive?" · 自适应":"");
+      box.classList.toggle("mp-fields",perField);
       const ok=valid(values());
+      if(inline){
+        if(perField&&toolbar.parentElement!==fallback){
+          fallback.append(toolbar,note);
+          fallback.open=false;
+        }else if(!perField&&toolbar.parentElement===fallback){
+          fallback.after(toolbar,note);
+        }
+        fallback.hidden=!perField;
+        fallback.querySelector("summary").textContent="备用宽度 · "+labels(widths,1)+" px";
+        if(perField&&!ok)fallback.open=true;
+        reset.textContent=perField?"重置备用宽度":"恢复默认";
+      }
       note.style.color=ok?"":"#a02222";
       const reason=common?"":unique.size>1?"视野标定不一致，只能统一设为 px。":"未标定，只能按原图 px 设置。";
       if(!ok){
         note.textContent="各项填 0–"+format(20*factor())+" "+unit.value+"，"+(physical()?"换算至最近 0.5 px 后":"步长 0.5 px，")+"内外宽不能同时为 0。";
         return;
       }
-      note.textContent=reason+(physical()?"按 0.5 px 就近取整。":"")+"实际取样 "+labels(widths,1)+" px。"+
+      note.textContent=perField?"仅用于无可靠膜峰或缺少同名通道的视野。":
+        reason+(physical()?"按 0.5 px 就近取整。":"")+(policy.adaptive?"基础宽度 ":"实际取样 ")+labels(widths,1)+" px。"+
         (applied?(common?"":"当前视野 ")+format(applied)+" µm/px，"+labels(widths,applied)+" µm。":unique.size>1?"当前视野未标定。":"")+
-        "膜区总宽 "+(a+b)+" px，内部距轮廓超过 "+(a+g)+" px。";
+        "膜区总宽 "+(a+b)+" px，"+(policy.adaptive?"常规":"")+"内部距轮廓超过 "+(a+g)+" px。";
     }
-    function set(w,force=false){
+    function set(w,force=false,p=null){
+      if(p)policy=p;
       widths=valid(w)?w:defaults;
       const current=values();
       fields.forEach((e,i)=>{
@@ -553,19 +610,25 @@ window.GUVBands=(()=>{
     selector?.addEventListener("change",describe);
     function update(){
       if(valid(values()))widths=values();
-      describe();change(widths,valid(values()));repaint();
+      describe();change(widths,valid(values()),policy);repaint();
     }
     for(const el of fields){
       el.oninput=update;
       el.onblur=()=>{if(physical()&&valid(values()))set(widths,true);};
     }
-    reset.onclick=()=>{set(defaults,true);update();};
+    reset.onclick=()=>{if(!policy.channelName)policy=blank();set(defaults,true);update();};
     set(initial);
     box.ontoggle=()=>{describe();repaint();};
-    const draw=overlay(()=>valid(values())?widths:null,repaint);
-    return {set,draw,suggest(w){if(valid(w)){set(w,true);update()}},get(){if(selector?.value!==shownField)describe();return widths;},
-      valid:()=>valid(values()),focus(){box.open=true;(fields.find(e=>!e.checkValidity())||fields[0]).focus();},
-      lock(v){unit.disabled=v||!common;for(const e of [...fields,reset,previous])e.disabled=v;}};
+    const draw=overlay((o,t)=>valid(values())?(override?override(o,t):widths):null,repaint);
+    return {set,draw,base,reference,policy:()=>policy,proposal:()=>proposal,useOverlay(fn){override=fn;},
+      suggest(w,reply,p){
+        if(!valid(w)||locked)return;
+        if(reply?.scope==="fields")proposal=reply;
+        policy=p||reply?.regionPolicy||{...policy,channelName:""};
+        set(w,true);update();
+      },get(){if(selector?.value!==shownField)describe();return widths;},
+      valid:()=>valid(values()),focus(){box.open=true;if(!fallback.hidden)fallback.open=true;(fields.find(e=>!e.checkValidity())||fields[0]).focus();},
+      lock(v){locked=v;unit.disabled=v||!common;for(const e of [...fields,reset,previous,adaptive,uniform])e.disabled=v;}};
   }
   function overlay(current,repaint){
     let canvas,last;
@@ -578,9 +641,9 @@ window.GUVBands=(()=>{
         last=null;repaint();
       };
     }
-    return function draw(ctx,o,ratio,size){
+    return function draw(ctx,o,ratio,size,t){
       if(!membrane.checked&&!interior.checked&&!whole?.checked)return;
-      const widths=current();
+      const widths=current(o,t);
       const poly=o?.[19]!=null&&(o[21]||o[10]);
       if(!valid(widths)||!poly||poly.length<6)return;
       const [a,b,g]=widths;

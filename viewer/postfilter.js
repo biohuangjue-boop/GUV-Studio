@@ -221,7 +221,7 @@
         const extra=s.clear?[strictStatus,row.codes.join("|"),shapeText(row.codes)]:[];
         const status=v?.[7]||(row.status==="shape_blocked"?"形态排除":o?"通道缺测":s.clear?"当帧未检出":"追踪缺测");
         const saved=o?.[25]?.[String(channel.id)];
-        const regions=hasRegions?[...cols.regionValues(saved,o?undefined:status),cols.difference(saved),...cols.widths(field)]:[];
+        const regions=hasRegions?[...cols.regionValues(saved,o?undefined:status),cols.difference(saved),...cols.widths(field,frames[t],original?.[0]??row.id)]:[];
         append([row.id,reason[row.status],(provisional.has(row.id)||original?.[8]==="身份待定")?"身份待定":"",original?.[1],original?.[2],
           o?.[23],o?.[20],o?.[19],diameter(o),GUVReliable.area(o,field.circleSize),channel.id+1,channel.name,v?.[0],v?.[2],v?.[3],relative(row,channel.id,p,b),b.f0,b.at,
           o?.[3],v?.[6],field.signalUnit,status,...regions,...extra]);

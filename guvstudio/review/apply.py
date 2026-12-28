@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from guvstudio.core.models import Cancelled
-from guvstudio.measurement import region_signal
+from guvstudio.measurement import region_policy, region_signal
 from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.smart import calibration_seeds, run, saved_relink_version, write_landing
 from guvstudio.pipeline.smart_overrides import normalize as normalize_strategy
@@ -27,7 +27,7 @@ from guvstudio.selection.track_control import bracket_enabled, relink_level
 from guvstudio.tracking.track_relink import CURRENT_RELINK_VERSION
 
 
-def _rescreen(project, settings, progress, check):
+def _rescreen(project, settings, progress, check, *, sources=None):
     from guvstudio.core.runtime import StageLog
 
     timer = StageLog("准备独立副本")
@@ -45,15 +45,32 @@ def _rescreen(project, settings, progress, check):
         missing_regions = settings.get("measureRegions") is True and any(
             not f.get("regionFluorescence") for f in project.fields
         )
-        remeasure = missing_regions or tuple(settings["regionWidths"]) != region_signal.normalize(
-            study["simpleAnalysis"].get("regionWidths")
+        remeasure = (
+            missing_regions
+            or settings["regionPolicy"]
+            != region_policy.normalize(study["simpleAnalysis"].get("regionPolicy"))
+            or tuple(settings["regionWidths"])
+            != region_signal.normalize(study["simpleAnalysis"].get("regionWidths"))
         )
         copy_for_review(project, stage, check, study_id=final.name, remeasure=remeasure)
         if remeasure:
             timer.begin("更新膜区与内部荧光")
-            region_signal.remeasure(project, stage, settings["regionWidths"], progress, check)
+            region_signal.remeasure(
+                project,
+                stage,
+                settings["regionWidths"],
+                progress,
+                check,
+                policy=settings["regionPolicy"],
+                sources=sources,
+            )
         timer.begin("更新筛选条件与名单")
         study["simpleAnalysis"]["regionWidths"] = settings["regionWidths"]
+        region_policy.store(study["simpleAnalysis"], settings["regionPolicy"])
+        if remeasure:
+            from guvstudio.reporting.region_audit import write as write_region_audit
+
+            write_region_audit(stage, study, check)
         study["simpleAnalysis"].setdefault("detectorRanges", study["smartAnalysis"]["ranges"])
         study["simpleAnalysis"]["workers"] = settings["workers"]
         study["simpleAnalysis"]["updatePlan"] = settings["updatePlan"]
@@ -126,6 +143,7 @@ def _rescreen(project, settings, progress, check):
         record.update(
             updatePlan=settings["updatePlan"],
             regionWidths=settings["regionWidths"],
+            regionPolicy=settings["regionPolicy"],
             stage=state,
             awaitingConfirmation=True,
             study=final.name,
@@ -199,7 +217,10 @@ def apply(
     from guvstudio.review.region_calibration import audit as calibration_record
 
     calibration = calibration_record(original, settings["regionWidths"], region_calibration)
-    if calibration is not None:
+    if calibration is not None and not settings["regionPolicy"]["channelName"]:
+        if calibration.get("coverageAdaptive", False) != settings["regionPolicy"]["adaptive"]:
+            calibration.pop("coverage", None)
+            calibration.pop("coverageAdaptive", None)
         original["regionCalibration"] = calibration
     else:
         original.pop("regionCalibration", None)
@@ -252,7 +273,7 @@ def apply(
                 check()
                 progress(1, 1, "参数和名单未变，继续使用当前项目")
                 return project.root
-        return _rescreen(project, settings, progress, check)
+        return _rescreen(project, settings, progress, check, sources=sources)
     try:
         sources = _attach(project, sources)
     except (FileNotFoundError, ValueError, OSError) as e:
@@ -329,6 +350,7 @@ def apply(
             original.get("detectorRanges") or project.study["smartAnalysis"]["ranges"],
         )
     reuse = ReuseState(
+        region_policy=settings["regionPolicy"],
         detector_ranges=detector_ranges,
         calibration_prior=seeds,
         field_calibrations=field_calibrations,

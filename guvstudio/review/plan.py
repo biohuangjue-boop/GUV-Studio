@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from guvstudio.measurement import region_signal
+from guvstudio.measurement import region_policy, region_signal
 from guvstudio.pipeline.smart_overrides import normalize as normalize_strategy
 from guvstudio.review.reuse import same_links
 from guvstudio.selection.best_tracks import validate_limit
@@ -31,6 +31,7 @@ PARAMETERS = {
     "trackingFit": "追踪匹配",
     "relink": "断轨接回",
     "regionWidths": "膜区宽度与间隔",
+    "regionPolicy": "逐视野分界与小球自适应",
     "trialFrames": "计算范围",
     "workers": "进程上限",
     "searchMissing": "原图补找",
@@ -198,7 +199,8 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
     missing = raw.get("measureRegions") is True and any(
         not f.get("regionFluorescence") for f in project.fields
     )
-    same_regions = not missing and widths == old_widths
+    old_policy = region_policy.normalize(original.get("regionPolicy"))
+    same_regions = not missing and widths == old_widths and raw.get("regionPolicy", old_policy) == old_policy
     base = dict(
         ranges=smart["ranges"],
         clearOnly=smart["clearOnly"],
@@ -210,6 +212,7 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
         quality=quality_profile(original.get("quality")),
         stability=saved_stability(study),
         regionWidths=list(old_widths),
+        regionPolicy=old_policy,
         workers=original.get("workers", Options.workers),
         trialFrames=original.get("trialFrames"),
         searchMissing=False,

@@ -66,6 +66,7 @@ $curve.items | ForEach-Object {
 - `detected` 是当帧观测数，`clear_in_range` 使用已保存的大小范围和清晰度规则。`uncertain` 表示身份待定。`selected_count` 和单球 `selected` 仅在确认项目的正式统计窗口内有值。未确认、窗口外或缺测返回空值，不能换成 0。未保存的网页调整不进入接口。
 - `screening_diameter` 与 `diameter` 均为正式统计的实测等效直径。检测直径由 `detection_diameter` 单独提供，仅用于核查定位。设限时不使用检测值填补缺测，`shape_reasons` 是当前清晰度规则给出的形态排除原因。大小排除不会改变形态标签。
 - `diameter` 是所选测量边界的等效直径，`area` 是二维截面积。单位由 `size_unit` 给出，面积取平方单位。中心为原图像素。通道顶层数值为固定核心平均荧光。`membrane`、`interior` 和 `whole` 分别提供膜区、内部和全轮廓内读数，均带像素数和定量状态。旧项目未测的全轮廓值为空。`raw` 表示直接读数，`net` 表示扣背景。合并 RGB 仅代表导出像素值。
+- 视野的 `region_sampling.calibration` 给出参考通道、原始帧及校准来源。`scope` 为 `frame`（多球共识）、`reference`（单球参考）或 `fixed`（备用）。Agent 接口的通道号从 1 开始。读取单球观测时优先报告 `sampling_px` 中的实际间隔 `gap`、基础间隔 `base_gap`、是否缩短 `adjusted` 及内部阈值 `interior_beyond`。缺少这些字段的旧版本不要推断是否自适应。靠近膜的读数可能混入膜信号。
 
 | 工具 | 用途 |
 | --- | --- |

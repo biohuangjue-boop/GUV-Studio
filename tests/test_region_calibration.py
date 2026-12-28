@@ -136,6 +136,14 @@ class Calibration(unittest.TestCase):
 
         for bad in [dict(scope="auto"), dict(channel=5), dict(frame=1.5), dict(id="missing")]:
             post("region-profile", dict(body, **bad), 422)
+        query = dict(field=field["key"], channel=0, scope="fields", fallback=[1.5] * 3, adaptive=True)
+        for bad in [dict(fields={}), dict(adaptive=1), dict(fallback=[0, 0, 1]), dict(channel=5)]:
+            post("region-profile", dict(query, **bad), 422)
+        field_estimate = post("region-profile", query)
+        self.assertTrue(field_estimate["ok"])
+        self.assertEqual(field_estimate["fields"][field["key"]]["scope"], "frame")
+        self.assertGreater(len(field_estimate["fields"][field["key"]]["profile"]), 2)
+        self.assertNotIn("token", field_estimate)
         suggestion = post("region-profile", body)
         self.assertTrue(suggestion["ok"])
         self.assertGreaterEqual(suggestion["accepted"], 3)
@@ -189,6 +197,24 @@ class Calibration(unittest.TestCase):
         self.assertEqual(inspect_result(final)["parameters"]["regionCalibration"], proof)
         reset = apply(state.output, dict(requested, regionWidths=[1.5] * 3))
         self.assertNotIn("regionCalibration", load_project(reset).study["simpleAnalysis"])
+
+        calibrated = load_project(
+            apply(
+                project, dict(requested, regionWidths=[1.5] * 3, regionPolicy=field_estimate["regionPolicy"])
+            )
+        )
+        expected = field_estimate["fields"][field["key"]]
+        actual = calibrated.fields[0]["regionFluorescence"]
+        self.assertEqual(actual["calibration"], {k: v for k, v in expected.items() if k != "coverage"})
+        from guvstudio.agent.results import _agent_region
+
+        compact = _agent_region(actual)["calibration"]
+        self.assertNotIn("profile", compact)
+        self.assertEqual(compact["channel"], 1)
+        self.assertEqual(actual["calibration"]["profile"], expected["profile"])
+        self.assertTrue(actual["adaptive"])
+        self.assertEqual([actual[k] for k in ("inwardPx", "outwardPx", "gapPx")], expected["widths"])
+        self.assertNotIn("regionCalibration", calibrated.study["simpleAnalysis"])
 
 
 if __name__ == "__main__":

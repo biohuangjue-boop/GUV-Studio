@@ -13,7 +13,7 @@ from guvstudio.core.geometry import SIDE
 from guvstudio.imaging.sources import source_data
 from guvstudio.measurement import manual_measure as measure
 from guvstudio.measurement import quantification as quant
-from guvstudio.measurement import region_signal
+from guvstudio.measurement import region_policy, region_signal
 from guvstudio.measurement.manual_edges import validate_outline
 from guvstudio.measurement.size import final_size
 from guvstudio.pipeline.smart import write_landing
@@ -147,6 +147,7 @@ def _apply_frame(project, field, i, track, edit, plan, widths, anchor):
     keys = frame.get("candidateKeys")
     profiles = (field.get("simpleFits") or {}).get("profiles", {})
     if new is None:
+        frame.get("regionGaps", {}).pop(track, None)
         rows.pop(slot)
         if keys is not None:
             keys.pop(slot)
@@ -182,7 +183,7 @@ def _refresh_restored(plan, field, index, row, widths):
     """A restored automatic outline may have been measured with other region widths."""
     frame = field["frames"][index]
     regions = region_signal.PreviewContours(frame["objects"], frame.get("neighbourOutlines", ()), plan, SIDE)
-    aperture = regions.aperture(row[0], widths)
+    aperture = regions.aperture(row[0], widths, gaps=region_policy.gap_map(field, frame))
     for ch in plan["channels"]:
         status = plan["availability"][index][ch]
         plane = None if status else raw_plane(plan, index, ch)
@@ -288,7 +289,7 @@ def save_contours(project, settings, progress, check, sources=None):
         raise ValueError("缺测帧需要先补画锚点。")
     resolved = _attach(project, sources)
     plan = verified_plan(project, field, set(edits) | {anchor}, check, resolved)
-    widths = region_signal.normalize(opts.get("regionWidths"))
+    widths = region_policy.widths_for(field, opts.get("regionWidths"))
     selection, old_links, _, masks, _, removed, _, _, added = prepare_selection(
         study,
         settings.get("selection"),
@@ -346,6 +347,10 @@ def save_contours(project, settings, progress, check, sources=None):
         _write_audit(stage, history, previous_id, name)
         progress(0, 1, "更新实测明细、固定区域参考表和邻球取样")
         measure.rewrite_tables(stage, field, changed_ids, check)
+        if opts.get("regionPolicy"):
+            from guvstudio.reporting.region_audit import write as write_region_audit
+
+            write_region_audit(stage, study, check)
         _reference(stage, project, field, plan, track, edits)
         if old_links != opts.get("relink"):
             for f in study["fields"]:

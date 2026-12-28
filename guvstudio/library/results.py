@@ -342,6 +342,7 @@ def _summary(root, check):
             "trackingFit",
             "shapeMode",
             "regionWidths",
+            "regionPolicy",
             "regionCalibration",
             "cohort",
             "stability",

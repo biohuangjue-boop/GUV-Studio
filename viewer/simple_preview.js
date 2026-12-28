@@ -305,7 +305,7 @@
     for(const id of ["applyFull","applyTrial","tracking-strength","stability-mode","clear","fit","lo","hi","loBar","hiBar","n","subset","trial-workers","trial-reset","field"])get(id).disabled=value;
   }
   function settings(){
-    return {regionWidths:bands.get(),stability:get("stability-mode").value,clearStrictness:get("clear-strictness").value,clearOnly:get("clear").checked,trackingFit:get("fit").value,ranges,
+    return {regionWidths:bands.get(),regionPolicy:flow.def.regionPolicy,stability:get("stability-mode").value,clearStrictness:get("clear-strictness").value,clearOnly:get("clear").checked,trackingFit:get("fit").value,ranges,
       strategy:advanced.strategy(),cohort:advanced.cohort(),relink:relink.settings(),topN:top.get(),quality:top.quality()};
   }
   function draftChanged(){

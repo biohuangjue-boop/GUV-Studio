@@ -7,7 +7,7 @@ import numpy as np
 
 from guvstudio.core.geometry import SIDE
 from guvstudio.imaging import sources as source_io
-from guvstudio.measurement import morphology, region_signal
+from guvstudio.measurement import morphology, region_policy, region_signal
 from guvstudio.measurement.manual_edges import validate_outline
 from guvstudio.measurement.quantification import circle_pixels, read_intensity
 from guvstudio.measurement.validity import core_valid
@@ -123,7 +123,9 @@ def remeasure(plan, field, index, track, points, *, core, widths, circle=False):
     # Use the same stored contour coordinates as subsequent membrane-width previews.
     proxy = [None] * 22
     proxy[0], proxy[10], proxy[19] = track, poly, area
-    zones = region_signal.PreviewContours([proxy, *neighbours], outside, plan, SIDE).aperture(track, widths)
+    zones = region_signal.PreviewContours([proxy, *neighbours], outside, plan, SIDE).aperture(
+        track, widths, gaps=region_policy.gap_map(field, frame)
+    )
     locator = plan["locator"]
     plane, _ = _raw(plan, index, locator)
     if plane is None:
@@ -215,7 +217,8 @@ def refresh_neighbours(plan, field, index, track, *, widths, previous=None):
     nearby = [rows[j] for j in np.flatnonzero(relevant) if rows[j][0] != track]
     if not nearby:
         return set()
-    zones = {r[0]: contours.aperture(r[0], widths) for r in nearby}
+    gaps = region_policy.gap_map(field, frame)
+    zones = {r[0]: contours.aperture(r[0], widths, gaps=gaps) for r in nearby}
     changed = set()
     for c in plan["channels"]:
         raw, status = _raw(plan, index, c)

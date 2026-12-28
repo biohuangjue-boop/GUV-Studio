@@ -170,6 +170,22 @@ test("legacy region rows never reuse pixels, shift subsequent cells, or invent a
   assert.deepEqual(Array.from(old.metrics,m=>m.key),["raw"]);
 });
 
+test("individual exports use actual interior separation, group sheets give the range",async t=>{
+  const {model,rows,w,field}=fixture(t);
+  field.regionFluorescence.adaptive=true;
+  field.frames[0].regionGaps={A_G1:1.5};
+  for(const download of [()=>model.downloadSingle(field,"A_G1"),()=>model.download(),()=>w.document.getElementById("values").click()]){
+    download();
+    const [first]=await rows();
+    assert.equal(first["内部间隔(px)"],"1.5");
+  }
+  model.downloadGroup();
+  const [group]=await rows();
+  assert.equal(group["基础内部间隔(px)"],"3");
+  assert.equal(group["最小实际间隔(px)"],"1.5");
+  assert.equal(group["缩短间隔球数"],"1");
+});
+
 test("review and post-filter summaries reject clipped or inconsistent signals but preserve source",async t=>{
   const {model,rows,w,field}=fixture(t);
   const [first,second]=field.frames[0].objects;

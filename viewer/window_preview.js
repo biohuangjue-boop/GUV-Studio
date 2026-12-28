@@ -138,7 +138,8 @@ window.GUVWindowPreview=function(study,flow,context){
     panel.hidden=false;lastSettings=s;
     const start=s.cohort.mode==="forward"?(s.cohort.frames[field.key]??field.frames[0].sourceFrame):null;
     const body={field:field.key,frame:frame.sourceFrame,start,strategy:s.strategy,trackingFit:s.trackingFit,relink:s.relink,
-      regionWidths:s.regionWidths,workers:Math.min(3,Math.max(1,el("expert-workers").valueAsNumber||1))};
+      regionWidths:context().regionBase||s.regionWidths,...(s.regionPolicy?.adaptive?{adaptive:true}:{}),
+      workers:Math.min(3,Math.max(1,el("expert-workers").valueAsNumber||1))};
     const sig=JSON.stringify(body);
     if(sig===key&&!requested){if(shown){
       const screenKey=JSON.stringify([s.cohort,s.ranges,s.clearOnly,s.clearStrictness,s.stability,s.topN,s.quality]);

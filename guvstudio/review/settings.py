@@ -58,6 +58,7 @@ def validate_update(raw):
             "stability",
             "searchMissing",
             "regionWidths",
+            "regionPolicy",
             "measureRegions",
             "workers",
         }
@@ -97,6 +98,12 @@ def validate_update(raw):
             raise ValueError("直径上限小于下限")
         normalized[unit] = [float(low), float(high)]
     value = dict(raw, ranges=normalized)
+    if "regionPolicy" in raw:
+        from guvstudio.measurement.region_policy import normalize as region_policy
+
+        if raw["regionPolicy"] is None:
+            raise ValueError("分界方式无效。")
+        value["regionPolicy"] = region_policy(raw["regionPolicy"])
     if "workers" in raw:
         from guvstudio.core.models import validate_workers
 
