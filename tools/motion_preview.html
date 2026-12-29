@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>漂移追踪与分裂候选 · GUV Studio</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;color:#142f3f;background:#f3f6f7;font:14px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}main,header>div{width:min(1370px,96%);margin:auto}header{background:#102e39;color:white}header>div,.row,.toolbar,.play,.keys,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header>div{min-height:58px;padding:10px 0}.brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:16px;font-weight:650}.brand svg{color:#70ebce}header a{color:#d1f4ee}.chip{display:inline-block;background:#22515a;color:#b9f5e8;padding:4px 10px;border-radius:6px;font-size:12px}main{padding:20px 0 36px}h1,h2,p,ul{margin:0}h1{font-size:23px;letter-spacing:.3px}h2{font-size:16px}small,.muted{font-size:13px;color:#536c78}a{color:#006961;text-underline-offset:3px}button,select,input{font:inherit;color:inherit}button,select{cursor:pointer;border:1px solid #cfdbdf;background:white;border-radius:8px;min-height:35px;padding:6px 11px}select{max-width:100%}button:hover{border-color:#128076;background:#f0faf8}button:disabled{cursor:default;opacity:.48}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #159383;outline-offset:2px}button.action{background:#006d63;border-color:#006d63;color:white}button.action:hover{background:#00534d}input{accent-color:#078377}input[type=checkbox]{width:15px;height:15px;vertical-align:middle}.toolbar{margin-bottom:17px;justify-content:space-between}.toolbar label{font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}.columns{display:grid;grid-template-columns:222px minmax(380px,1.4fr) minmax(318px,1fr);align-items:start;gap:14px}.panel{background:white;border-radius:14px;border:1px solid #dbe5e9;padding:16px;min-width:0}.panel+.panel{margin-top:14px}.line{justify-content:space-between;gap:8px}.stack{display:grid;gap:10px;margin:12px 0 18px}.stack button{text-align:left;padding:12px 10px;width:100%}.stack button[aria-pressed=true]{background:#e8f6f3;box-shadow:inset 3px 0 #058477;border-color:#389e90}.stack button b{display:block;font-size:15px}.stack button span{display:block;color:#486674;font-size:12px;margin-top:4px}.caps{color:#00675c;background:#e2f5f0;font-size:12px;padding:3px 8px;border-radius:5px}.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px 6px;margin:14px 0}.stats strong{display:block;font-size:21px;line-height:1.24;font-weight:640}.stats span{font-size:12px;color:#4b6570}.note{border-radius:9px;background:#fff5df;color:#77491a;font-size:13px;padding:10px 12px}.caption{margin-top:7px;font-size:12px;color:#516976}.stage{background:#07171f;border-radius:10px;position:relative;overflow:hidden;margin:11px 0 6px}.stage canvas{display:block;width:100%;aspect-ratio:1.68;min-height:0}.stage strong{position:absolute;top:10px;left:10px;font-weight:550;padding:4px 9px;background:#102f3be8;color:white;border-radius:6px;font-size:13px}#signal{position:absolute;bottom:9px;left:9px;background:#182935e0;color:#ebf4f6;border-radius:5px;padding:3px 8px;font-size:12px}#time{width:100%;margin:8px 0;cursor:pointer}.play{gap:6px;justify-content:space-between}.play button{padding:4px 10px}.snapshots{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}.snapshots button{padding:6px;overflow:hidden}.snapshots canvas{display:block;width:100%;aspect-ratio:auto;background:#081820;border-radius:5px}.snapshots span{font-size:12px;margin-top:4px;display:block}.snapshots button[aria-current=true]{border-color:#048276;box-shadow:0 0 0 1px #048276}.keys{gap:13px;font-size:12px;color:#455f6e}.keys i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:0}.toggle{font-size:13px;white-space:nowrap}.info{font-size:13px;color:#3f5f6f;margin-top:9px}#plot{display:block;width:100%;aspect-ratio:2.28;margin-top:8px}.intro{font-size:13px;color:#516b77;margin-top:3px}.rule{border:0;border-top:1px solid #e2ebee;margin:15px 0}#mark{width:100%;margin:7px 0 8px}.wide{width:100%}.links a{display:block;padding:4px 0}details{margin:14px 0}summary{cursor:pointer;font-weight:600}details p{margin:9px 0 3px;max-width:1100px}#demo table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border-bottom:1px solid #e0e9ec;text-align:left;padding:8px 6px}th{background:#f1f7f8}#demo{overflow:auto}#demo td:not(:first-child){font-variant-numeric:tabular-nums;white-space:nowrap}#demo tr.chosen{background:#ebf8f4}#leftNotes{overflow-wrap:anywhere}.sr{position:absolute;clip:rect(0,0,0,0);height:1px;width:1px;overflow:hidden}[hidden]{display:none!important}
+@media(max-width:1100px){.columns{grid-template-columns:202px minmax(340px,1.3fr) minmax(284px,1fr);gap:10px}.panel{padding:12px}.stats strong{font-size:19px}.snapshots{gap:5px}.snapshots span{font-size:11px}}
+@media(max-width:906px){.columns{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}aside{grid-column:1/-1;display:grid;grid-template-columns:1.3fr 1fr;gap:12px}aside .panel+.panel{margin:0}.stack{grid-template-columns:repeat(auto-fit,minmax(134px,1fr));margin:8px 0}}
+@media(max-width:675px){main,header>div{width:94%}main{padding-top:12px}.columns,aside{display:flex;flex-direction:column}.columns>*,aside>*{width:100%}h1{font-size:20px}header>div{gap:8px}.brand{font-size:14px}.toolbar label{width:100%}.toolbar select{flex:1;min-width:0}.stack{margin-bottom:0}.links{display:flex;gap:14px;flex-wrap:wrap}.snapshots button{padding:4px}#leftNotes{display:none}aside section:nth-child(2){order:1}.panel{border-radius:11px}.chip{font-size:11px}#save{width:auto}#mark{width:auto;margin-right:8px}#decision p{display:none}.info{font-size:12px}}
+.modeBar{display:flex;gap:4px;border-radius:10px;background:#dfe8ea;padding:4px}.modeBar button{border-color:transparent;background:transparent;min-height:32px}.modeBar button[aria-pressed=true]{background:#fff;color:#006c61;box-shadow:0 1px 4px #68839929;font-weight:650}#pickTrack{margin:12px 0;max-width:100%;width:100%}#hot{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}#hot button{padding:2px 7px;min-height:28px}.stack{max-height:47vh;overflow:auto}.trackKeys span:nth-child(n+2){display:none}.trackKeys i{background:#647af0}
+</style>
+</head>
+<body>
+<header><div>
+<span class="brand"><svg width="31" height="28" viewBox="0 0 31 28" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="14" r="7.5"/><circle cx="24" cy="7" r="4.8"/><circle cx="24" cy="21" r="4.8"/></g></svg>GUV Studio</span>
+<span id="badge" class="chip">独立原型</span>
+<a id="source" hidden href="../index.html">完整视频与分割对照</a>
+<a href="疑似分裂.csv" download>候选 CSV</a>
+<a href="逐帧漂移轨迹.csv" download>轨迹 CSV</a>
+</div></header>
+<main>
+<div class="toolbar">
+<div><h1>漂移追踪与分裂候选</h1><p class="intro" id="intro"></p></div>
+<div class="modeBar" id="modes" hidden><button id="splitMode" aria-pressed="true">分裂候选</button><button id="trackMode" aria-pressed="false">单球轨迹</button></div>
+<label>序列与分割方法<select id="series"></select></label>
+</div>
+<div class="columns" id="workspace">
+<aside>
+<section class="panel" id="trackPanel" hidden>
+<div class="line"><h2><label for="pickTrack">选择单球</label></h2><span class="caps" id="trackTotal"></span></div>
+<select id="pickTrack"></select>
+<p class="muted" id="trackDescription"></p>
+<hr class="rule"><b>需关注的帧</b><div id="hot"></div>
+<p class="caption" id="riskInfo"></p>
+</section>
+<section class="panel" id="eventPanel">
+<div class="line"><h2>一变二候选</h2><span class="caps" id="total"></span></div>
+<div id="events" class="stack"></div>
+<div id="leftNotes" class="muted"></div>
+</section>
+<section class="panel" id="decision">
+<label for="mark"><b>我的判断</b></label>
+<select id="mark"><option>待核对</option><option>支持一变二</option><option>重叠后分开</option><option>轮廓误切</option><option>证据不足</option></select>
+<button class="wide" id="save">导出复核记录</button>
+<p class="caption">判断仅保留在此页。关闭前请导出，项目编号与统计保持不变。</p>
+</section>
+</aside>
+<section id="player" class="panel">
+<div class="line"><h2 id="playerTitle">跟随目标</h2>
+<div class="toggle"><label><input id="follow" type="checkbox" checked> 跟随</label>　<label><input id="edges" type="checkbox" checked> 轮廓</label></div></div>
+<div class="stage">
+<canvas id="scene" width="1008" height="600" aria-label="单球逐帧复核"></canvas>
+<strong id="now"></strong><span id="signal"></span>
+</div>
+<div class="line"><div class="keys" id="stageLegend"><span><i style="background:#647af0"></i>原球</span><span><i style="background:#0aac91"></i>分支 A</span><span><i style="background:#eb9945"></i>分支 B</span></div><small id="support"></small></div>
+<label class="sr" for="time">来源帧</label><input id="time" type="range" min="0" max="0" value="0">
+<div class="play"><div class="row" style="gap:5px"><button id="prev" aria-label="上一帧">‹</button><button class="action" id="play">播放</button><button id="next" aria-label="下一帧">›</button></div><small id="frameInfo" aria-live="polite"></small></div>
+<div class="snapshots" id="snaps"></div>
+<p class="caption" id="caption">点击关键帧对比，← → 可逐帧移动。关闭轮廓可单独查看图像。</p>
+</section>
+<section id="explain">
+<div class="panel">
+<div class="line"><h2 id="why">判断依据</h2><span class="caps" id="status"></span></div>
+<div class="stats" id="stats"></div>
+<p class="note" id="caution"></p>
+</div>
+<div class="panel">
+<h2 id="chartTitle">两个中心之间的膜信号</h2>
+<div class="keys" id="lines"></div>
+<canvas id="plot" width="770" height="340" aria-label="两中心间的膜通道强度曲线"></canvas>
+<div class="info" id="extraction"></div>
+</div>
+</section>
+<section id="empty" class="panel" hidden><h2>本视野没有满足条件的候选</h2><p class="info">可能没有一变二，或缺少连续的单体和双体实测。可导出轨迹 CSV 查看空档和近邻竞争。</p></section>
+</div>
+<section class="panel" id="demo" style="margin-top:14px" hidden>
+<div class="line"><h2>合成视频核对</h2><a href="漂移追踪核验.csv" download>核验 CSV</a></div>
+<p class="info">比较共同匀速漂移、共同转向和每颗球独立漂移，每段用两种方法分割。只在检测结束后用预设答案核对。</p>
+<table><thead><tr><th>序列</th><th>稳定区实测</th><th>只用上一位置</th><th>计入运动</th><th>编号不连续的目标</th><th>候选 / 预设</th></tr></thead><tbody id="checks"></tbody></table>
+<p class="caption" id="checkNote"></p>
+</section>
+<details class="panel"><summary>如何计算，哪些情况需要人工确认</summary>
+<p><b>运动</b> 　 每个视野分别估计共同位移，至少需要 3 对大小相近、方向一致的参照物。证据不足时只用各目标自己的运动。扣除共同位移后估算短期速度，转弯平滑时加入加速度。每个实测目标最多分给一条临时轨迹，最多跨过 2 个空帧，空帧仍然留空。从末帧反向再追一次。两次连接不一样的帧会标出，两端一致也不能保证身份一定正确。</p>
+<p><b>连续片段</b> 　 轨迹 CSV 保留临时对应关系，另列连续片段起点帧。几何连续段在接触、匹配有争议或正反向不一致时留空。编号明确片段还会排除原项目编号待定的观测。遇到缺测或一变二时，后续实测重新分段。使用同一序列、视野、临时轨迹和起点帧确定一个片段。</p>
+<p><b>进入候选</b> 　 默认从最后一次单体实测向前取 6 帧，至少 3 帧有尺寸相近的单体实测，随后 2 个较小的目标都须连续实测至少 3 帧。两者的面积加权质心距预测中心不超过原直径的 31%。前后重复出现两球、原球仍按原路线移动或双轮廓很快恢复为一个时，优先排除。</p>
+<p><b>面积比</b> 　 双轮廓起始 3 帧的两者投影面积之和取中位数，除以前段单体投影面积中位数。只保留 0.55 至 1.60 之间的候选。投影面积受焦面和边界算法影响，不能据此判断体积守恒。</p>
+<p><b>膜间隔</b> 　 只在明确指定且与项目配准的原始膜图上，沿两中心连线及两侧共 5 条平行线取样。曲线为逐点中位数平滑值。首次双轮廓起最多核对 6 帧，两个峰需在预期膜边附近，相距至少 2.5 像素，谷深达到较低峰相对基线高度的 45%，并有至少 3 条线支持，连续两帧满足才记首帧。峰间距不等于真实膜间距。只有轮廓时不判断膜信号。</p>
+<p><b>证据边界</b> 　 阈值是原型设置。不同焦面上的两球、临时重叠、掉焦、一个物体被分割出两瓣，都可能形成相似外观。二维影像不能单独证明膜已断开。接触期间的编号可能不唯一，分支 A 和 B 的顺序也不表示哪一颗继承了母球。预览使用项目内通道图，实线为已保存的轮廓，缺失时才用虚线标等效直径。</p>
+</details>
+</main>
+<script id="payload" type="application/json">$$MOTION_DATA$$</script>
+<script>
+'use strict';
+
+const $=id=>document.getElementById(id),set=(id,text)=>$(id).textContent=text;
+const {cases,demo}=JSON.parse($('payload').textContent);
+const colors=['#a7b3ff','#62ebce','#ffb560'];
+const short=id=>id.split('_').pop();
+const user=new Map(), sources=new Map();
+let data, eventIndex=0, candidate, times=[], current=0, timer=null, renderId=0, single=false;
+function el(parent,tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;parent.append(n);return n}
+function number(n){return Number(n).toLocaleString('zh-CN',{maximumFractionDigits:2})}
+function idFor(i,j){return String(i)+'/'+j}
+function key(){return idFor($('series').selectedIndex,eventIndex)}
+function srcImage(src){
+  if(!src)return Promise.resolve(null);
+  if(!sources.has(src))sources.set(src,new Promise(resolve=>{const im=new Image(); im.onload=()=>resolve(im);im.onerror=()=>resolve(null);im.src=src;}));
+  return sources.get(src)
+}
+function points(t){
+  const f=data.frames[t];
+  if(!f)return [];
+  return (t<candidate.pair?[candidate.parent]:[candidate.a,candidate.b]).map((k,i)=>{
+    const row=f.rows[k]; return row?{...row,color:colors[t<candidate.pair?0:i+1],index:k}:null
+  }).filter(Boolean)
+}
+function center(t){
+  const pts=points(t);
+  if(!pts.length){
+    let refTime=candidate.ref;
+    if(single)for(const n of times){if(n>t)break;if(points(n).length)refTime=n}
+    const ref=points(refTime)[0];
+    const a=data.frames[t].shift,b=data.frames[refTime].shift;
+    return [ref.x+a[0]-b[0],ref.y+a[1]-b[1]]
+  }
+  const area=pts.reduce((s,o)=>s+o.area,0);
+  return ['x','y'].map(axis=>pts.reduce((s,o)=>s+o[axis]*o.area,0)/area)
+}
+function details(n){
+  if(single){
+    const o=points(n)[0];
+    return !o?'本帧缺测':o.dispute?'正反向不一致':o.unsure?'匹配待核对':o.pending?'原编号待定':o.near?'近邻接触':'单球实测'
+  }
+  if(n===candidate.gap)return '首次持续双峰';
+  if(n===candidate.pair)return '首次双轮廓';
+  if(n===candidate.ref)return '参考单体';
+  if(!points(n).length)return '本帧缺少实测';
+  if(n<candidate.pair)return '双轮廓之前';
+  if(n>candidate.end)return '连续观测结束';
+  return '双轮廓持续观测'
+}
+async function draw(canvas,n,small,token){
+  const f=data.frames[n],im=await srcImage(f.src);
+  if(renderId!==token)return;
+  const ctx=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
+  const moving=small||$('follow').checked;
+  const [x,y]=moving?center(n):center(candidate.ref);
+  const span=Math.max(38,candidate.d*(moving?(small?2.45:3.2):4.3));
+  const zoom=w/span;
+  const tx=u=>(u-x)*zoom+w/2, ty=v=>(v-y)*zoom+h/2;
+  ctx.fillStyle='#081922';ctx.fillRect(0,0,w,h);
+  if(im){
+    const scale=data.native*zoom/im.naturalWidth;
+    ctx.drawImage(im,tx(-.5),ty(-.5),im.naturalWidth*scale,im.naturalHeight*scale);
+  }else{
+    ctx.fillStyle='#a7bac4';ctx.font=small?'15px sans-serif':'25px sans-serif';
+    ctx.textAlign='center';ctx.fillText('图像不可用 · 仅位置',w/2,h-12)
+  }
+  const pts=points(n);
+  if($('edges').checked){
+    for(const o of pts){
+      ctx.save();ctx.lineWidth=small?1.65:3.4;ctx.strokeStyle=o.color;
+      if(!small){
+        ctx.beginPath();let start=true;
+        for(let t=n-7;t<=n;t++){
+          if((n<candidate.pair)!==(t<candidate.pair)){start=true;continue}
+          const old=data.frames[t]?.rows[o.index];
+          if(!old||old.dispute){start=true;continue}
+          if(start)ctx.moveTo(tx(old.x),ty(old.y));else ctx.lineTo(tx(old.x),ty(old.y));
+          start=false;
+        }
+        ctx.stroke();ctx.beginPath();ctx.fillStyle=o.color;ctx.arc(tx(o.x),ty(o.y),5,0,Math.PI*2);ctx.fill()
+      }
+      ctx.beginPath();
+      if(o.edge.length>=6){
+        for(let i=0;i<o.edge.length-1;i+=2){
+          const x1=tx(o.edge[i]),y1=ty(o.edge[i+1]);
+          if(!i)ctx.moveTo(x1,y1);else ctx.lineTo(x1,y1)
+        }
+        ctx.closePath()
+      }else{ctx.setLineDash([6,5]);ctx.arc(tx(o.x),ty(o.y),o.d*zoom/2,0,2*Math.PI)}
+      ctx.stroke();ctx.restore();
+      if(!small){
+        ctx.save();ctx.font='bold 26px Segoe UI, sans-serif';ctx.textAlign='center';
+        const xx=tx(o.x),yy=Math.max(48,ty(o.y-o.d/2)-10),text=o.id+(o.unsure||o.dispute||o.pending?' ?':'');
+        const m=ctx.measureText(text).width;
+        ctx.fillStyle='#0b2631e5';ctx.fillRect(xx-m/2-8,yy-28,m+16,36);
+        ctx.fillStyle=o.color;ctx.fillText(text,xx,yy);ctx.restore()
+      }
+    }
+  }
+  if(!small){
+    const scale=data.um||1,desired=Math.max(1e-7, candidate.d*scale/4),unit=Math.pow(10,Math.floor(Math.log10(desired)));
+    const value=[1,2,5,10].map(f=>f*unit).sort((a,b)=>Math.abs(a-desired)-Math.abs(b-desired))[0];
+    const distance=value/scale;
+    ctx.strokeStyle='#f2f6fb';ctx.fillStyle='#f2f6fb';ctx.lineWidth=4;
+    ctx.beginPath();ctx.moveTo(w-30-distance*zoom,h-27);ctx.lineTo(w-30,h-27);ctx.stroke();
+    ctx.font='22px Segoe UI, sans-serif';ctx.textAlign='right';ctx.fillText(number(value)+(data.um?' µm':' px'),w-30,h-42);
+    set('signal',im?data.channel+' · '+(pts.length?pts.map(o=>o.id).join(' / '):'本帧无实测'):'此帧无通道预览');
+    canvas.dataset.ready=String(n)
+  }
+}
+function drawPlot(){
+  const c=$('plot'),p=c.getContext('2d'),w=c.width,h=c.height;
+  const e=candidate; const order=[...new Set([e.pair,e.gap].filter(n=>e.profiles[n]))];
+  if(order.length<2){
+    const first=Object.keys(e.profiles).map(Number).find(t=>!order.includes(t));
+    if(first!=null)order.push(first)
+  }
+  $('lines').replaceChildren();c.hidden=!order.length;
+  if(!order.length){set('extraction',data.raw?'连线过短或超出原图范围，不能可靠取样。':'未提供已配准的原始膜通道，仅能检查几何变化。');return}
+  p.clearRect(0,0,w,h);
+  const left=92,right=24,top=44,bottom=57;
+  const ys=order.flatMap(t=>e.profiles[t][1]);
+  const hi=Math.max(1,Math.ceil(Math.max(...ys)*1.05)),lo=Math.min(0,Math.floor(Math.min(...ys)));
+  const x=u=>left+u*(w-right-left),y=v=>top+(hi-v)*(h-top-bottom)/(hi-lo);
+  p.font='22px Segoe UI, Microsoft YaHei';p.fillStyle='#476170';
+  p.textAlign='left';p.fillText('膜通道强度 · 原始读数',left,25);
+  for(let k=0;k<=2;k++){
+    const v=lo+k*(hi-lo)/2;p.textAlign='right';p.fillText(number(Math.round(v)),left-11,y(v)+6);
+    p.strokeStyle='#dce6e9';p.lineWidth=2;p.beginPath();p.moveTo(x(0),y(v));p.lineTo(x(1),y(v));p.stroke()
+  }
+  p.textAlign='left';p.fillText('A 中心',x(0),h-14);p.textAlign='center';p.fillText('连线中点',x(.5),h-14);
+  p.textAlign='right';p.fillText('B 中心',x(1),h-14);
+  order.forEach((t,i)=>{
+    const line=e.profiles[t][1],color=i?'#007c70':'#9360cb';
+    const item=el($('lines'),'span','第 '+t+' 帧');item.style.color=color; item.style.fontWeight='650';
+    p.strokeStyle=color;p.lineWidth=4;p.beginPath();
+    line.forEach((val,j)=>{if(!j)p.moveTo(x(0),y(val));else p.lineTo(x(j/(line.length-1)),y(val))});
+    p.stroke()
+  });
+  const peak=e.peaks[e.gap];
+  set('extraction',peak?'第 '+e.gap+' 帧，两峰相距 '+number(peak[0])+' px'+(data.um?'（'+number(peak[0]*data.um)+' µm）':'')+'，谷深约为较低峰高的 '+Math.round(peak[1]*100)+'%。连续两帧都能看到间隔。':'在核对窗口内，未找到连续两帧都有清楚间隔的双峰。')
+}
+function stop(){
+  if(timer!==null)clearInterval(timer);timer=null;set('play','播放')
+}
+function render(){
+  const n=times[current],pts=points(n); const token=++renderId;
+  set('playerTitle',$('follow').checked?'跟随目标':'固定视野');
+  $('time').value=String(current);$('time').setAttribute('aria-valuetext','第 '+n+' 帧');
+  $('prev').disabled=current===0;$('next').disabled=current===times.length-1;
+  set('now','第 '+n+' 帧 · '+details(n));
+  set('support',data.frames[n].support?data.frames[n].support+' 对参照物':'无共同位移估计');
+  set('frameInfo',pts.some(o=>o.dispute)?'正反向追踪不一致':pts.some(o=>o.unsure)?'有竞争匹配，需核对编号':pts.some(o=>o.near)?'近邻接触，注意轮廓':pts.some(o=>o.pending)?'原编号待定':'第 '+n+' 帧 / 复核区间 '+times[0]+'–'+times.at(-1));
+  draw($('scene'),n,false,token);
+  if(single)pathPlot(n);
+  for(const btn of $('snaps').children){
+    const t=Number(btn.dataset.frame);
+    btn.setAttribute('aria-current',String(t===n));draw(btn.firstElementChild,t,true,token)
+  }
+}
+function change(i){
+  stop();current=Math.min(times.length-1,Math.max(0,i));render()
+}
+function choose(i){
+  stop();eventIndex=i;candidate=data.events[i];
+  for(const [j,button] of [...$('events').children].entries())button.setAttribute('aria-pressed',String(i===j));
+  const e=candidate;
+  times=Object.keys(data.frames).map(Number).filter(t=>t>=Math.min(e.pair-8,e.ref)&&t<=e.pair+10).sort((a,b)=>a-b);
+  $('time').max=times.length-1;$('mark').value=user.get(key())||'待核对';
+  set('status',e.status);
+  $('stats').replaceChildren();
+  const stats=[['首次双轮廓','第 '+e.pair+' 帧'],['首次持续双峰',e.gap?'第 '+e.gap+' 帧':'未确认'],['双体 / 单体投影面积',e.ratio.toFixed(3)],['质心误差 / 单体直径',(e.error*100).toFixed(1)+'%']];
+  for(const [label,value] of stats){const cell=el($('stats'),'div');el(cell,'span',label);el(cell,'strong',value)}
+  set('caution',(e.pending?'原项目有待定编号。':'')+(e.ambiguous?'首次双轮廓有多种匹配，分支编号需核对。':'')+(e.pair-e.last>1?'双轮廓之前有 '+(e.pair-e.last-1)+' 帧缺测。':'')+
+    (e.gap?'可见分离迹象，二维画面无法单独证实膜已断开。':'请检查重叠、离焦或轮廓误切。'));
+  $('snaps').replaceChildren();
+  for(const [n,label] of [[e.ref,'参考单体'],[e.pair,'双轮廓'],[e.gap||Math.min(e.end,e.pair+2),e.gap?'持续双峰':'后续实测']]){
+    const button=el($('snaps'),'button');button.dataset.frame=n;
+    const c=el(button,'canvas');c.width=324;c.height=244;
+    el(button,'span',label+' · '+n+' 帧');button.onclick=()=>change(times.indexOf(n))
+  }
+  drawPlot();change(times.indexOf(e.gap||e.pair));
+}
+function setMode(useSingle){
+  stop();renderId++;single=!!useSingle;
+  const has=single||!!data.events.length;
+  $('splitMode').setAttribute('aria-pressed',String(!single));
+  $('trackMode').setAttribute('aria-pressed',String(single));
+  $('trackPanel').hidden=!single;$('eventPanel').hidden=single;
+  $('decision').hidden=single||!has;$('empty').hidden=has;
+  $('player').hidden=$('explain').hidden=!has;
+  $('stageLegend').classList.toggle('trackKeys',single);
+  $('stageLegend').firstElementChild.lastChild.textContent=single?'单球':'原球';
+  set('chartTitle',single?'轨迹与视野位移':'两个中心之间的膜信号');
+  set('why',single?'这条轨迹':'判断依据');
+  if(single)chooseTrack();
+  else if(has)choose(Math.min(data.events.length-1,eventIndex))
+}
+function chooseTrack(){
+  stop();
+  const row=data.paths[$('pickTrack').selectedIndex];
+  times=Object.keys(data.frames).map(Number).filter(t=>t>=row.first&&t<=row.last).sort((a,b)=>a-b);
+  const start=data.frames[row.first].rows[row.k],end=data.frames[row.last].rows[row.k];
+  candidate={parent:row.k,ref:row.first,pair:Infinity,d:start.d};
+  const nDiff=row.last-row.first+1-row.count;
+  const v=times.map(n=>[n,data.frames[n].rows[row.k]]);
+  const issues=v.filter(([n,o])=>!o||o.near||o.unsure||o.dispute);
+  const pending=v.filter(([,r])=>r?.pending).length;
+  const ids=[...new Set(v.filter(([,o])=>o).map(([,o])=>o.id))];
+  const split=data.events.find(e=>e.parent===row.k||e.a===row.k||e.b===row.k);
+  set('status',issues.length?'有需复核的帧':pending?'原编号待定':'无近邻报警');
+  set('trackDescription','原始编号 '+ids.join('、')+'。'+(pending?'其中 '+pending+' 帧的编号待定。':'')+(split?'这条路径涉及一变二候选。':'按运动连续性生成的临时路径。'));
+  $('hot').replaceChildren();
+  for(const [n,o] of issues){
+    const btn=el($('hot'),'button',n+' · '+(!o?'缺测':o.dispute?'正反不符':o.unsure?'待核对':'接触'));
+    btn.onclick=()=>change(times.indexOf(n))
+  }
+  if(!issues.length)el($('hot'),'small','未发现明显竞争或区间内缺测');
+  if(split){
+    const btn=el($('hot'),'button','看第 '+split.pair+' 帧一变二');
+    btn.onclick=()=>{eventIndex=data.events.indexOf(split);setMode(false)}
+  }
+  set('riskInfo','正反不符表示从末帧往回追时，配对关系改变了。空帧不补数值，争议处的轨迹线断开。');
+  $('time').max=times.length-1;$('stats').replaceChildren();
+  const s=data.frames[row.first].shift,e=data.frames[row.last].shift;
+  const dx=end.x-start.x,dy=end.y-start.y;
+  const contested=v.some(([,r])=>r&&(r.dispute||r.unsure||r.near));
+  const supported=times.slice(1).filter(t=>data.frames[t].support>0).length;
+  candidate.corrected=supported>0;
+  const dist=(x,y)=>contested||split||pending?'暂不合并':number(Math.hypot(x,y)*(data.um||1))+(data.um?' µm':' px');
+  const stats=[['实测帧 / 跨度',row.count+' / '+(row.last-row.first+1)],['区间内缺测',nDiff+' 帧'],['首尾净位移',dist(dx,dy)],['扣除共同位移后',!supported?'参照不足':supported!==times.length-1?'部分帧缺参照':dist(dx-e[0]+s[0],dy-e[1]+s[1])]];
+  for(const [label,value] of stats){const cell=el($('stats'),'div');el(cell,'span',label);el(cell,'strong',value)}
+  set('caution',split?'包含一变二。这里仅展示一对一匹配时的一条路径，不能据此认定哪一支继承原球。':contested||pending?'存在接触或身份争议，暂不合算首尾位移。可在轨迹 CSV 中按连续片段查看。':!supported?'未找到方向一致的参照物。这条临时路径只采用目标自己的运动，不扣除共同位移。':ids.length>1?'这条临时路径对应多个项目编号，请核对近邻交叉或掉帧。':'共同位移取自同一视野中多个目标的运动。若多数球一起流动，扣除后也会去除这部分真实流动。');
+  $('snaps').replaceChildren();
+  const mid=issues[0]?.[0]??times[Math.floor(times.length/2)];
+  for(const [n,label] of [[row.first,'起始'],[mid,issues.length?'需关注':'中间'],[row.last,'结束']]){
+    const button=el($('snaps'),'button');button.dataset.frame=n;
+    const c=el(button,'canvas');c.width=324;c.height=244;
+    el(button,'span',label+' · '+n+' 帧');button.onclick=()=>change(times.indexOf(n))
+  }
+  $('plot').hidden=false;$('lines').replaceChildren();
+  const f=el($('lines'),'span','图像坐标');f.style.color='#8952c9';
+  if(supported){const g=el($('lines'),'span',supported===times.length-1?'扣除共同位移':'仅扣除可估计的共同位移');g.style.color='#006f62'}
+  set('extraction',(supported?'从同一个起点比较两条轨迹。':'缺少共同位移证据，只画图像坐标。')+'大圆点表示当前实测，空档和正反不符处断线。横向向右，纵向向下。');
+  change(times.indexOf(mid))
+}
+function pathPlot(n){
+  const c=$('plot'),p=c.getContext('2d'),w=c.width,h=c.height;
+  const anchor=points(candidate.ref)[0],initial=data.frames[candidate.ref].shift;
+  const tracks=[[],[]],xs=[],ys=[];
+  for(const t of times){
+    const r=points(t)[0];if(!r)continue;
+    for(const j of (candidate.corrected?[0,1]:[0])){
+      const diff=data.frames[t].shift;
+      const x=r.x-anchor.x-j*(diff[0]-initial[0]),y=r.y-anchor.y-j*(diff[1]-initial[1]);
+      tracks[j].push({t,x,y,dispute:r.dispute});xs.push(x);ys.push(y)
+    }
+  }
+  const minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys);
+  const scale=Math.min((w-92)/Math.max(1,maxX-minX),(h-104)/Math.max(1,maxY-minY));
+  const X=x=>w/2+(x-(minX+maxX)/2)*scale,Y=y=>h/2-14+(y-(minY+maxY)/2)*scale;
+  p.clearRect(0,0,w,h);
+  p.strokeStyle='#e0e9ee';p.lineWidth=2;p.beginPath();p.moveTo(X(0),12);p.lineTo(X(0),h-35);
+  p.moveTo(15,Y(0));p.lineTo(w-15,Y(0));p.stroke();
+  tracks.forEach((arr,i)=>{
+    const col=i?'#007b6e':'#8952c9';
+    p.strokeStyle=col;p.fillStyle=col;p.lineWidth=4;p.beginPath();
+    let last=-1;
+    for(const r of arr){
+      if(last+1!==r.t||r.dispute)p.moveTo(X(r.x),Y(r.y));else p.lineTo(X(r.x),Y(r.y));
+      last=r.dispute?-1:r.t
+    }
+    p.stroke();
+    for(const r of arr){
+      p.beginPath();p.arc(X(r.x),Y(r.y),r.t===n?10:3,0,Math.PI*2);p.fill()
+    }
+  });
+  const length=Math.pow(10,Math.floor(Math.log10(180*(data.um||1)/scale)));
+  const px=length/(data.um||1)*scale;
+  p.strokeStyle='#426576';p.lineWidth=4;p.beginPath();p.moveTo(20,h-15);p.lineTo(20+px,h-15);p.stroke();
+  p.font='22px Segoe UI, Microsoft YaHei';p.fillStyle='#426576';p.textAlign='left';
+  p.fillText(number(length)+(data.um?' µm':' px'),30+px,h-8)
+}
+$('splitMode').onclick=()=>setMode(false);$('trackMode').onclick=()=>setMode(true);
+$('pickTrack').onchange=chooseTrack;
+function series(){
+  stop();sources.clear();
+  data=cases[$('series').selectedIndex];
+  const has=!!data.events.length;
+  set('total',data.events.length+' 处');
+  set('intro',data.key+' 视野 · '+data.count+' 帧 · '+data.objects+' 次实测 · '+data.support+' 次估出共同位移');
+  set('leftNotes',(has?'按首次双轮廓的时间排列。':'')+'编号取自原项目。'+(data.raw?' 强度取自 '+data.raw+'。':' 仅检查几何变化。')+(data.warnings.length?' '+data.warnings.join(' '):''));
+  $('events').replaceChildren();
+  data.events.forEach((e,i)=>{
+    const btn=el($('events'),'button');el(btn,'b',short(e.id)+' → '+e.ids.map(short).join(' + '));
+    el(btn,'span','第 '+e.pair+' 帧出现双轮廓');el(btn,'span',e.gap?'第 '+e.gap+' 帧可见双峰间隔':'双峰间隔未确认');if(e.pending)el(btn,'span','原编号待核对');btn.onclick=()=>choose(i)
+  });
+  for(const id of ['player','decision','explain'])$(id).hidden=!has;
+  $('empty').hidden=has;
+  if(demo)for(const [i,r] of [...$('checks').rows].entries())r.classList.toggle('chosen',i===$('series').selectedIndex);
+  $('modes').hidden=!data.paths.length;
+  $('pickTrack').replaceChildren();
+  data.paths.forEach((row,i)=>el($('pickTrack'),'option',short(row.label)+' · '+row.first+'–'+row.last+' 帧').value=i);
+  set('trackTotal',data.paths.length+' 条');setMode(data.paths.length&&(single||!has))
+}
+function download(){
+  const rows=[];
+  cases.forEach((d,i)=>d.events.forEach((e,j)=>rows.push({series:d.label,field:d.key,referenceFrame:e.ref,
+    before:e.id,branches:e.ids,firstPair:e.pair,firstSustainedPeaks:e.gap,review:user.get(idFor(i,j))||'待核对'})));
+  const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,synthetic:!!demo,rows},null,2)],{type:'application/json;charset=utf-8'}));
+  const a=document.createElement('a');a.href=url;a.download='分裂候选人工复核.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+$('mark').onchange=()=>user.set(key(),$('mark').value);$('save').onclick=download;
+$('time').oninput=()=>change(Number($('time').value));$('prev').onclick=()=>change(current-1);$('next').onclick=()=>change(current+1);
+$('play').onclick=()=>{
+  if(timer!==null){stop();return}
+  if(current===times.length-1){current=0;render()}
+  set('play','暂停');timer=setInterval(()=>{if(current>=times.length-1)stop();else{current++;render()}},320)
+};
+$('edges').onchange=render;$('follow').onchange=render;
+document.addEventListener('keydown',e=>{
+  if((!single&&!data.events.length)||['INPUT','SELECT'].includes(e.target.tagName)||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();change(current+(e.key==='ArrowRight'?1:-1))}
+});
+$('series').onchange=series;
+cases.forEach((d,i)=>{el($('series'),'option',d.label).value=String(i)});
+if(demo){
+  $('demo').hidden=$('source').hidden=false;set('badge','合成演示 · 独立原型');
+  for(const row of demo.rows){const tr=el($('checks'),'tr');row.forEach(v=>el(tr,'td',v))}
+  set('checkNote',demo.note)
+}
+function openLocation(){
+  const match=/^#(event|track)=(\d+)\.(\d+)$/.exec(location.hash);
+  if(!match){series();return}
+  const group=Number(match[2])-1,index=Number(match[3])-1,d=cases[group];
+  const path=match[1]==='track';
+  if(!d||!(path?d.paths:d.events)[index]){series();return}
+  single=path;eventIndex=path?0:index;
+  $('series').selectedIndex=group;series();
+  if(path){$('pickTrack').selectedIndex=index;chooseTrack()}
+}
+window.addEventListener('hashchange',openLocation);
+openLocation();
+</script>
+</body>
+</html>
