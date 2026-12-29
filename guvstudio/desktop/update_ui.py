@@ -6,6 +6,8 @@ from queue import Empty, Queue
 from threading import Event, Thread
 from tkinter import ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio import __version__, updates
 
 
@@ -38,35 +40,35 @@ class UpdateWindow:
         self.queue = Queue()
         self.timer = self.ready = None
         window = self.window = tk.Toplevel(app.root)
-        window.title("检查更新 · GUV Studio")
+        window.title(tr("检查更新 · GUV Studio"))
         window.transient(app.root)
         window.protocol("WM_DELETE_WINDOW", self.close)
         window.bind("<Escape>", lambda _: self.close())
         panel = ttk.Frame(window, padding=(22, 18))
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text=f"GUV Studio  ·  当前版本 {__version__}", style="Hint.TLabel").pack(anchor="w")
+        ui.Label(panel, text=f"GUV Studio  ·  当前版本 {__version__}", style="Hint.TLabel").pack(anchor="w")
         self.title = tk.StringVar(window)
         self.detail = tk.StringVar(window)
-        ttk.Label(panel, textvariable=self.title, font=("Microsoft YaHei UI", 14, "bold")).pack(
+        ui.Label(panel, textvariable=self.title, font=("Microsoft YaHei UI", 14, "bold")).pack(
             anchor="w", pady=(8, 5)
         )
         span = int(440 * app.ui_scale)
-        ttk.Label(panel, textvariable=self.detail, wraplength=span, justify="left").pack(anchor="w")
+        ui.Label(panel, textvariable=self.detail, wraplength=span, justify="left").pack(anchor="w")
         self.progress = ttk.Progressbar(panel, length=span, maximum=100, style="Slim.Horizontal.TProgressbar")
         self.progress.pack(fill="x", pady=(15, 14))
         self.notice = app.desk.notice
         if self.notice:
             self.auto = tk.BooleanVar(window, self.notice.enabled)
-            self.auto_button = ttk.Checkbutton(
+            self.auto_button = ui.Checkbutton(
                 panel, text="启动时检查 GitHub 更新（每天最多一次，仅提示）",
                 variable=self.auto, command=self.set_notice,
             )
             self.auto_button.pack(anchor="w", pady=(0, 10))
         buttons = ttk.Frame(panel)
         buttons.pack(fill="x")
-        ttk.Button(buttons, text="版本页", command=lambda: open_link(app, updates.LATEST)).pack(side="left")
-        self.action = ttk.Button(buttons, style="Primary.TButton")
-        self.dismiss = ttk.Button(buttons, text="关闭", command=self.close)
+        ui.Button(buttons, text="版本页", command=lambda: open_link(app, updates.LATEST)).pack(side="left")
+        self.action = ui.Button(buttons, style="Primary.TButton")
+        self.dismiss = ui.Button(buttons, text="关闭", command=self.close)
         self.dismiss.pack(side="right")
         self.check()
         window.update_idletasks()

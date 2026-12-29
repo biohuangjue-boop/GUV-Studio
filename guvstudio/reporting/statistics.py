@@ -857,7 +857,7 @@ def _write_index(
         membership_note = (
             f"稳定性筛选为{STABILITY_LABELS[stability]}。{STABILITY_METHOD[stability]} "
             "先在所选统计时段内判断同号实测段，再应用大小、对照帧和固定编号数。"
-            "单帧视野保留其余证据合格的实测，稳定性标为无法判断。固定数量仍要求跨帧支持。"
+            "单帧视野保留其余证据合格的实测，稳定性标为无法判断。单帧优选只比较边界分。"
         )
     ranking_note = (
         ""
@@ -875,7 +875,8 @@ def _write_index(
 main{{max-width:1160px;margin:auto;padding:20px}}h1{{margin:.25em 0;font-size:30px}}h2{{font-size:19px}}section{{background:white;padding:14px 18px;
 border:1px solid #d6e1dc;border-radius:8px;margin-top:14px;overflow:auto}}nav,ul{{display:flex;gap:6px 22px;flex-wrap:wrap}}ul{{padding:0;list-style:none}}
 img{{max-width:100%;height:auto;display:block}}table{{border-collapse:collapse;font-size:14px}}th,td{{text-align:left;border-bottom:1px solid #d8e3df;padding:5px 9px}}a{{color:#07685d}}</style>
-<main><h1>GUV 正式统计</h1><p>{name} · 按视野和原始帧分别统计</p>
+<link rel="stylesheet" href="../workspace_ui.css"><script defer src="../ui_words.js"></script><script defer src="../review_words.js"></script><script defer src="../ui_locale.js"></script>
+<main><div style="display:flex;align-items:center;justify-content:space-between"><h1>GUV 正式统计</h1><button id="ui-language" type="button" lang="en" translate="no">English</button></div><p>{name} · 按视野和原始帧分别统计</p>
 <nav>{link("../单球原图与轨迹.html", "返回复核")}{link("../单球原图与轨迹.html#review-expert", "高级设置")}</nav>
 {overview}
 <section style="border-left:5px solid #087a69"><h2 title="按视野、帧和通道汇总入选数、直径、截面积与荧光。均值和样本标准差仅使用有效实测值。">入选组汇总 ⓘ</h2>

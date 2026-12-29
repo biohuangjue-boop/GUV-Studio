@@ -39,6 +39,8 @@
     return node;
   }
   const div=(cls,...kids)=>el("div",{class:cls},...kids);
+  // Experiment text can be identical to a translated button label.
+  const literal=text=>el("span",{translate:"no"},text);
   const small=text=>el("small",{},text),title=(n,text)=>el("h"+n,{},text);
   const button=(text,action,id,cls="",attrs={})=>el("button",{type:"button",id,class:cls,onclick:action,...attrs},text);
   const pill=(text,cls="")=>el("span",{class:"pill "+cls},text);
@@ -166,7 +168,7 @@
       groupedProjects.get(r.data.project).add(r.recordId);
     }
     $("projects").replaceChildren(...["",...projects].map(p=>button(
-      [el("strong",{},p||"全部项目"),small((p?groupedProjects.get(p).size:grouped.size)+" 条实验")],
+      [el("strong",p?{translate:"no"}:{},p||"全部项目"),small((p?groupedProjects.get(p).size:grouped.size)+" 条实验")],
       ()=>{project=p;query="";home();},null,"",{"aria-pressed":String(project===p)}
     )));
     member.replaceChildren(option("","全部成员"),...names.map(n=>option(n,n)));
@@ -202,7 +204,7 @@
     const search=el("input",{type:"search",id:"search",placeholder:"搜索样本、脂质、DNA、通道、结果或备注…",
       "aria-label":"搜索本页实验",value:query,oninput:e=>{query=e.target.value;display();}});
     const container=div("records"),count=small(""),exportVisible=button("导出筛选记录 CSV",()=>csv(matching()),"export-list");
-    const header=div("bar",title(1,project||"全部实验"),div("actions",exportVisible));
+    const header=div("bar",title(1,project?literal(project):"全部实验"),div("actions",exportVisible));
     const pending=library.pending;
     main.replaceChildren(header);
     if(pending){
@@ -238,8 +240,8 @@
       for(const r of rows){
         const d=r.data;
         container.append(button([
-          div("",el("strong",{},d.experiment),small(words(d.project,d.sample,d.condition))),
-          div("member",d.author,small(words(d.members.filter(n=>n!==d.author).join("、"),d.instrument))),
+          el("div",{translate:"no"},el("strong",{},d.experiment),small(words(d.project,d.sample,d.condition))),
+          el("div",{class:"member",translate:"no"},d.author,small(words(d.members.filter(n=>n!==d.author).join("、"),d.instrument))),
           div("date",small(experimentDate(d)),pill(resultStage(r.result),r.result?"":"soft"),
             multi.has(r.recordId)&&pill("并行版本","warn"),person&&!people(d).includes(person)&&pill("历史参与")),
           el("span",{class:"arrow","aria-hidden":"true"},"›")
@@ -346,7 +348,7 @@
     const versions=grouped.get(r.recordId),others=versions.filter(v=>v!==r);
     const list=panel(title(2,"保存历史"),small("每次修订都保留父版本。并行版本可分别查看和继续修订。"),
       table(["保存人","保存时间","版本","来源版本",""],versions.map(v=>[
-        v.data.author,when(v.savedAt),short(v.version),v.parent?short(v.parent):"初始",
+        literal(v.data.author),when(v.savedAt),short(v.version),v.parent?short(v.parent):"初始",
         r===v?pill("正在查看"):button("查看",()=>detail(v,"history"),null,"small",{"data-history":v.version})
       ]),"complex"));
     if(!others.length)return list;
@@ -367,9 +369,9 @@
     switcher.value=r.version;
     const tabs=div("tabbar");
     main.replaceChildren(trail("返回实验列表",home),
-      div("bar",title(1,d.experiment),div("actions",button("复制条件新建",()=>edit(r,true),"copy-record"),
+      div("bar",title(1,literal(d.experiment)),div("actions",button("复制条件新建",()=>edit(r,true),"copy-record"),
         button("修订记录",()=>edit(r),"edit-record","primary"))),
-      div("facts",words(d.project,experimentDate(d),d.condition),pill(resultStage(r.result),r.result?"":"soft")),
+      div("facts",literal(words(d.project,experimentDate(d),d.condition)),pill(resultStage(r.result),r.result?"":"soft")),
       div("bar",small("实验 "+short(r.recordId)),div("actions",small("查看版本"),switcher)));
     if(branches.length>1)main.append(notice("这条实验有 "+branches.length+" 个并行版本。进入「版本对比」核对差异，避免重复统计。",true));
     if(!branches.includes(r))main.append(notice("当前是历史版本。基于本版修订将另存为新分支。",true));
@@ -379,10 +381,10 @@
       tabs.replaceChildren(...[["data","条件与记录"],["results","结果与分析"],["history","版本对比 · "+versions.length],
         ["export","导出"]].map(([k,label])=>button(label,()=>show(k),"tab-"+k,"",{"aria-pressed":String(key===k)})));
       visible.replaceChildren();
-      const fields=(header,keys)=>panel(title(2,header),metadata(keys.map(k=>[labels[k],k==="members"?d.members.join("、"):d[k]])));
+      const fields=(header,keys)=>panel(title(2,header),metadata(keys.map(k=>[labels[k],literal((k==="members"?d.members.join("、"):d[k])||"—")])));
       const section=k=>panel(title(2,tableNames[k]),d[k].length?
-        table(Object.values(columns),d[k].map(row=>Object.keys(columns).map(c=>row[c])),"complex"):small("尚未填写"));
-      const prose=k=>panel(title(2,labels[k]),div("prose",d[k]||"尚未填写"));
+        table(Object.values(columns),d[k].map(row=>Object.keys(columns).map(c=>literal(row[c]))),"complex"):small("尚未填写"));
+      const prose=k=>panel(title(2,labels[k]),div("prose",d[k]?literal(d[k]):"尚未填写"));
       if(key==="data"){
         visible.append(fields("实验信息",["author","members","date","sample","batch","replicate","instrument","condition"]),
           panel(title(2,"标准实验模板"),experiment.summary(d.template)),
@@ -483,7 +485,7 @@
       choices.append(holder);choices.addEventListener("change",sync);sync();
     }
     function leave(){
-      if(busy||(dirty&&!window.confirm("放弃本次未保存的编辑？")))return;
+      if(busy||(dirty&&!window.confirm(window.GUVLocale?.translate("放弃本次未保存的编辑？")??"放弃本次未保存的编辑？")))return;
       if(r)detail(r);else home();
     }
     const save=el("button",{id:"save",type:"submit",class:"primary"},revision?"保存新版本":"保存实验");

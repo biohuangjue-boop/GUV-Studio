@@ -220,7 +220,7 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
   function close(){
     const s=session;
     if(!s||s.busy==="save")return;
-    if(edits(s).length&&!window.confirm("放弃尚未保存的轮廓修改？"))return;
+    if(edits(s).length&&!window.confirm(window.GUVLocale?.translate("放弃尚未保存的轮廓修改？")??"放弃尚未保存的轮廓修改？"))return;
     session=null;s.abort.abort();dialog.close();
   }
   button.onclick=open;

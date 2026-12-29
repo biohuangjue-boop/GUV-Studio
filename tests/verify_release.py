@@ -229,7 +229,7 @@ def verify_interrupted_install(setup, install, work):
 
 
 def verify_guides(bundle, resources):
-    for name in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
+    for name in ("使用说明.html", "Guide.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         original = Path(__file__).resolve().parents[1] / "viewer" / name
         check(digest(original) == digest(resources / "viewer" / name), "Stale in-app guide")
         if bundle is not None:
@@ -425,7 +425,9 @@ def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
     check(audit["totals"]["selected"] > 0 and not (full / "正式统计").exists(), "Unexpected confirmation")
     check((formal / "review_data.js").is_file(), "Missing review script")
     for folder in (trial, full, formal):
-        for name in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+        for name in ("使用说明.html", "Guide.html", "给AI的说明.md", "数据简表.html",
+                     "metric_export.js", "metric_export.css", "ui_locale.js", "review_nav.js",
+                     "ui_words.js", "review_words.js", "workspace_ui.css"):
             original = Path(__file__).resolve().parents[1] / "viewer" / name
             check(digest(original) == digest(folder / name), "Missing offline project help")
     check("../数据简表.html" in (formal / "正式统计/index.html").read_text("utf8"), "Missing metrics link")

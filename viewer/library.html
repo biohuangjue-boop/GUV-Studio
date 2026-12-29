@@ -7,8 +7,12 @@
   <title>项目库 · GUV Studio</title>
   <link rel="stylesheet" href="library.css">
   <link rel="stylesheet" href="experiment_template.css">
-  <script defer src="experiment_template.js"></script>
+    <script defer src="ui_words.js"></script>
+  <script defer src="review_words.js"></script>
+  <script defer src="ui_locale.js"></script>
+<script defer src="experiment_template.js"></script>
   <script defer src="library.js"></script>
+  <link rel="stylesheet" href="workspace_ui.css">
 </head>
 <body>
 <header>
@@ -20,6 +24,7 @@
     GUV Studio <span>项目库</span>
   </div>
   <div class="row">
+    <button type="button" id="ui-language" translate="no" lang="en">English</button>
     <span id="connection" class="connection" role="status">正在连接</span>
     <button id="refresh" title="从项目库读取最新版本">刷新</button>
     <button id="new-experiment" disabled>＋ 新建实验</button>
@@ -34,7 +39,7 @@
     <select id="member" disabled><option value="">全部成员</option></select>
     <section class="storage">
       <h3>当前项目库</h3>
-      <p id="library-name"></p>
+      <p id="library-name" translate="no"></p>
       <p id="library-id" title="跨设备协作时，请核对各端打开的库编号是否相同。"></p>
       <p class="library-note">切换目录请从桌面程序重新打开项目库。</p>
     </section>

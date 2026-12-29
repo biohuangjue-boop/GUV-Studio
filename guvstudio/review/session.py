@@ -206,6 +206,10 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.write(html)
                 return
             prefix = b""
+            if base == VIEWER and parts == ["ui_locale.js"]:
+                from guvstudio.language import page_language
+
+                prefix = page_language()
             if base == VIEWER and project.current_templates and parts == ["review_flow.js"]:
                 from guvstudio.review.drafts import script_seed
 

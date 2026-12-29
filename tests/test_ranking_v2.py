@@ -152,6 +152,12 @@ class Ranking(unittest.TestCase):
             sample(scene=7, drift=18, scale=0.31),
         ]
         fields[-1]["frames"][14]["objects"][2][1] += 40
+        fields.append(sample(n=1, gap=(), jump=False))
+        fields.append(sample(n=6, gap=(1, 2, 4, 5)))
+        for fr in fields[-1]["frames"]:
+            o = fr["objects"][-1]
+            o[24].update(edgeCoverage=0.13, gapFraction=0.76)
+            o[19] = o[20] = o[23] = None
         cases = [
             dict(field=f, profile=p)
             for f in fields
@@ -198,3 +204,59 @@ class Ranking(unittest.TestCase):
                     "selected",
                 ):
                     self.assertEqual(a[k], b[k], (k, a["id"]))
+
+    def test_only_rank_and_explicit_filters_limit_the_roster(self):
+        f = sample(n=1, scene=73, gap=(), jump=False)
+        obs = f["frames"][0]["objects"]
+        for o in obs:
+            o[24].update(keep=False, reasons=["weak_edge"], edgeCoverage=0.06, gapFraction=0.85)
+        obs[69][24] = None
+        obs[69][23] = obs[69][19] = obs[69][20] = None
+        obs[72][8] = "身份待定"
+        ranked = ranking.rank(f, top_n=70, clear_only=False)
+        self.assertEqual(ranked["eligible"], 72)
+        self.assertEqual(len(ranked["selected"]), 70)
+        self.assertEqual(ranked["minimumFrames"], 1)
+        self.assertEqual(rows(ranked)[73]["reason"], "provisional")
+        self.assertTrue(rows(ranked)[70]["eligible"])
+        self.assertEqual(rows(ranked)[70]["score"], 0)
+        self.assertEqual(rows(ranked)[70]["rank"], 72)
+        self.assertTrue(all(r["score"] == r["boundaryScore"] for r in ranked["rows"]))
+        self.assertEqual(choose(f)["eligible"], 0)
+        limited = ranking.rank(f, top_n=72, clear_only=False, size_range=[10, 30])
+        self.assertEqual(rows(limited)[70]["reason"], "outside_size")
+        self.assertEqual(len(limited["selected"]), 71)
+        audit = list(ranking.audit_rows(f, ranked, False, [0, 0], None))
+        self.assertEqual(len(audit), 73)
+        first = dict(zip(ranking.AUDIT_HEADERS, audit[0], strict=True))
+        self.assertEqual(first["本视野可排名编号数"], 72)
+        self.assertEqual(first["自动入选编号数"], 70)
+        self.assertEqual(first["综合分(千分)"], ranked["rows"][0]["score"])
+
+    def test_one_sparse_id_with_zero_measurements_is_rankable_without_a_gate(self):
+        f = sample(n=10, scene=1, gap=range(1, 10))
+        row = f["frames"][-1]["objects"][0]
+        row[19] = row[20] = row[23] = None
+        row[24].update(edgeCoverage=None, gapFraction=None, keep=False, reasons=["overlap"])
+        def run(**kw):
+            return ranking.rank(f, clear_only=False, top_n=70, **kw)
+        result = run()
+        self.assertEqual(result["selected"], [1])
+        self.assertEqual(result["kept"], [[]] * 9 + [[0]])
+        self.assertEqual(rows(result)[1]["boundaryScore"], 0)
+        self.assertEqual(rows(result)[1]["adjacentPairs"], 0)
+        self.assertEqual(rows(run(quality=dict(quality.DEFAULT, minimumCoverage=11)))[1]["reason"], "short")
+        self.assertEqual(rows(run(quality=dict(quality.DEFAULT, minimumMeasured=1)))[1]["reason"], "measurement")
+        self.assertEqual(rows(run(stability="balanced"))[1]["reason"], "stability")
+        self.assertEqual(rows(run(reference_frame=2))[1]["reason"], "no_reference")
+        self.assertEqual(run(reference_frame=10)["selected"], [1])
+
+    def test_old_bundled_limits_and_explicit_user_limits_are_distinct(self):
+        old = dict(quality.DEFAULT, minimumCoverage=50)
+        data = dict(quality=old, rankingVersion=3)
+        self.assertEqual(quality.from_config(data), quality.DEFAULT)
+        self.assertEqual(old["minimumCoverage"], 50)
+        self.assertEqual(quality.from_config(dict(data, qualityVersion=4)), old)
+        custom = dict(old, minimumCoverage=52)
+        self.assertEqual(quality.from_config(dict(data, quality=custom)), custom)
+        self.assertEqual(quality.minimum_frames(quality.DEFAULT, 300), 1)

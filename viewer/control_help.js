@@ -15,7 +15,7 @@
   });
   function hide(){
     changes.disconnect();
-    owner?.removeAttribute("aria-describedby");
+    if(owner && owner.getAttribute("aria-describedby")===bubble.id)owner.removeAttribute("aria-describedby");
     owner=null;
     bubble.hidden=true;
   }
@@ -27,7 +27,7 @@
     if(!message.trim()){hide();return;}
     hide();
     owner=target;ownerMessage=message;
-    const lines=message.split("\n");
+    const lines=(window.GUVLocale?.translate(message)||message).split("\n");
     if(lines.length>1){
       const title=document.createElement("strong");
       title.textContent=lines.shift();
@@ -37,9 +37,9 @@
         if(line.startsWith("本帧取样"))row.className="tip-sample";
         return row;
       }));
-    }else bubble.textContent=message;
+    }else bubble.textContent=lines[0];
     if(target.dataset.tip)changes.observe(target,{attributes:true,attributeFilter:["data-tip"]});
-    target.setAttribute("aria-describedby",bubble.id);
+    if(!target.hasAttribute("aria-describedby"))target.setAttribute("aria-describedby",bubble.id);
     bubble.hidden=false;
     place(target);
   }
@@ -55,11 +55,23 @@
     const ref=anchor&&(anchor.bottom+bubble.offsetHeight+10<innerHeight||anchor.top>bubble.offsetHeight+14)?anchor:rect;
     bubble.style.top=(ref.bottom+bubble.offsetHeight+10<innerHeight?ref.bottom+7:Math.max(6,ref.top-bubble.offsetHeight-8))+"px";
   }
-  document.addEventListener("pointerover",show);
+  let wait;
+  const dismiss=()=>{clearTimeout(wait);hide();};
+  window.addEventListener("guv-language",dismiss);
+  document.addEventListener("pointerover",event=>{
+    clearTimeout(wait);
+    const target=event.target.closest("[data-tip],[data-tip-source]");
+    if(!target)return hide();
+    if(target===owner)return;
+    // Use an intentional hover for forms, preserve immediate per-frame sample feedback.
+    if(target.closest("#zones,#regionHeading")||target.matches("button.help"))show(event);
+    else wait=setTimeout(()=>{if(target.isConnected)show({target});},300);
+  });
   document.addEventListener("focusin",show);
   document.addEventListener("focusout",hide);
-  document.addEventListener("pointerout",event=>{if(!(event.relatedTarget instanceof Node)||!owner?.contains(event.relatedTarget))hide();});
-  document.addEventListener("keydown",event=>{if(event.key==="Escape")hide();});
+  document.addEventListener("pointerout",event=>{if(!(event.relatedTarget instanceof Node)||!owner?.contains(event.relatedTarget))dismiss();});
+  document.addEventListener("pointerdown",dismiss);
+  document.addEventListener("keydown",event=>{if(event.key==="Escape")dismiss();});
   document.addEventListener("scroll",()=>{
     // Focusing a card on a narrow screen may scroll it into view after focusin.
     if(!owner?.closest("#zones,#regionHeading")||!owner.matches(":hover,:focus-visible")){hide();return;}

@@ -124,9 +124,9 @@ function membraneProfile(panel,context,online,onSuggest){
   const box=document.createElement("section");
   box.className="mem-profile";
   box.innerHTML='<div class="mp-options">'+
-    '<label>分界参考通道<select id="region-reference"></select></label>'+
-    '<label>依据<select id="region-scope"><option value="fields">逐视野首帧</option><option value="single">本球</option><option value="frame">本帧多球</option></select></label>'+
-    '<button type="button" id="region-smart" class="primary">智能分界</button></div>'+
+    '<label data-tip="选择膜边界最清楚的荧光通道。只用它估计膜带宽度，各通道仍分别测量荧光。">膜信号通道<select id="region-reference"></select></label>'+
+    '<label data-tip="逐视野模式分别用各自的首帧校准。选本球或本帧多球时，所有视野采用这一组宽度。">估计范围<select id="region-scope"><option value="fields">逐视野首帧</option><option value="single">本球</option><option value="frame">本帧多球</option></select></label>'+
+    '<button type="button" id="region-smart" class="primary" data-tip="读取原图，沿轮廓的内外方向寻找荧光峰并估计膜宽。先预览，应用后才会更新全段读数。">智能分界</button></div>'+
     '<div class="mp-help"></div><div class="mp-status" role="status"></div>'+
     '<details class="mp-fields-list" hidden><summary></summary><div></div></details>'+
     '<details class="mp-evidence" hidden><summary></summary><div class="mp-proof"></div>'+

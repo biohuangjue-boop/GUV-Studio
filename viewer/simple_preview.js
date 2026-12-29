@@ -137,7 +137,7 @@
   function draw(){
     ctx.fillStyle="#101b19";ctx.fillRect(0,0,canvas.width,canvas.height);
     if(frameImage)ctx.drawImage(frameImage,0,0);
-    else{ctx.fillStyle="white";ctx.fillText("定位图正在读取，或此帧缺少图像",15,24);}
+    else{ctx.fillStyle="white";ctx.fillText(window.GUVLocale?.translate("定位图正在读取，或此帧缺少图像")||"定位图正在读取，或此帧缺少图像",15,24);}
     for (const r of rows) {
       if (r.reasons.length && !get("excluded").checked) continue;
       const o=r.o,poly=o[21]||o[10],fit=circle(o);
@@ -155,7 +155,7 @@
       ctx.strokeStyle=ctx.fillStyle="#daaeff";ctx.lineWidth=1.4;ctx.setLineDash([4,3]);
       for(const [x,y,w,h] of frame.contactRegions){
         ctx.strokeRect(x*ratio,y*ratio,(w-x)*ratio,(h-y)*ratio);
-        ctx.fillText("疑似黏连",x*ratio,y*ratio-4);
+        ctx.fillText(window.GUVLocale?.translate("疑似黏连")||"疑似黏连",x*ratio,y*ratio-4);
       }
       ctx.setLineDash([]);
     }

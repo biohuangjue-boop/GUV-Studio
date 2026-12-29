@@ -10,6 +10,8 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import language, tr, use_language
 from guvstudio import updates
 from guvstudio.core.geometry import fixed_guv_id
 from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
@@ -22,6 +24,7 @@ from guvstudio.desktop.update_ui import check_updates, open_link
 from guvstudio.imaging.sources import spatial_unit
 from guvstudio.selection.diameter_preview import validate_range
 from guvstudio.selection.postselection import FieldSelection, SelectionSpec, load_project
+from guvstudio.selection.quality import from_config as saved_quality
 from guvstudio.selection.quality import normalize as quality_profile
 from guvstudio.selection.relink_settings import normalize as normalize_relink
 from guvstudio.selection.track_control import relink_level, relink_settings, saved_stability
@@ -73,7 +76,7 @@ class SimplePanel(ttk.Frame):
         self.scope_mode = "all"
         self.scope_number = tk.StringVar(self, "1")
         self.syncing_scope = False
-        self.advanced_hint = tk.StringVar(self, "按视野智能选择")
+        self.advanced_hint = tk.StringVar(self, "自动为每个视野选择检测方法")
         self.trial_count = tk.StringVar(self, "3")
         self.ranges = {}
         self.range_rows = {}
@@ -118,33 +121,40 @@ class SimplePanel(ttk.Frame):
         head.columnconfigure(1, weight=1)
         actions.grid(row=0, column=1, sticky="e")
         logo(brand)
-        tk.Label(brand, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
+        ui.PlainLabel(brand, text="GUV Studio", bg="#112D34", fg="white", font=("Segoe UI", 19, "bold")).pack(
             side="left"
         )
-        self.saved_button = ttk.Button(
+        self.language_button = ttk.Button(
+            actions, text="中文" if language() == "en" else "English", command=self.switch_language,
+            style="Language.TButton", width=0,
+        )
+        self.language_button.pack(side="right")
+        hint(self.language_button, lambda: "切换到中文。保留各项目和设置。" if language() == "en" else
+             "Switch to English. Projects, analysis settings and saved results stay unchanged.")
+        self.saved_button = ui.Button(
             actions, text="打开项目", style="Header.TButton", width=0, command=app.open_projects
         )
         self.saved_button.pack(side="right", padx=(0, 7))
-        self.library_button = ttk.Button(
+        self.library_button = ui.Button(
             actions, text="项目库", style="Header.TButton", width=0, command=app.open_library
         )
         self.library_button.pack(side="right", padx=(0, 7))
-        hint(self.library_button, "记录人员、条件与结果，或打开群晖共享目录中的实验版本。")
-        hint(self.saved_button, "按数据名、日期或进度查找结果，也可直接拖入项目文件夹。")
+        hint(self.library_button, "用于团队共享和归档。按实验人、条件和版本查找结果。只想继续本机分析时选「打开项目」。")
+        hint(self.saved_button, "继续上次分析。按数据名或日期查找结果，打开后可继续复核，无需重新导入原图。")
         if sys.platform == "win32":
-            self.update_button = ttk.Button(
+            self.update_button = ui.Button(
                 actions, text="检查更新", style="Header.TButton", width=0, command=lambda: check_updates(app)
             )
             self.update_button.pack(side="right", padx=(0, 7))
             if app.desk.notice:
                 app.desk.notice.register(self.update_button)
             hint(self.update_button, "可开启启动时检查。只提示版本，下载与安装须手动确认。")
-        self.manual_button = ttk.Button(
+        self.manual_button = ui.Button(
             actions, text="使用说明", style="Header.TButton", width=0, command=app.show_manual
         )
         self.manual_button.pack(side="right", padx=(0, 7))
         hint(self.manual_button, "离线查阅操作、参数、统计与 AI 接入方法（F1）。")
-        self.feedback_button = ttk.Button(
+        self.feedback_button = ui.Button(
             actions,
             text="反馈",
             style="Header.TButton",
@@ -155,7 +165,7 @@ class SimplePanel(ttk.Frame):
         hint(self.feedback_button, "到 GitHub 报告问题或提建议。内容公开，请先移除原图、样本名和本机路径。")
 
         def layout_header(event):
-            wrap = event.width < brand.winfo_reqwidth() + actions.winfo_reqwidth() + 48
+            wrap = (event.width if event else head.winfo_width()) < brand.winfo_reqwidth() + actions.winfo_reqwidth() + 48
             actions.grid_configure(
                 row=1 if wrap else 0,
                 column=0 if wrap else 1,
@@ -165,15 +175,16 @@ class SimplePanel(ttk.Frame):
             )
 
         head.bind("<Configure>", layout_header)
+        self._layout_header = lambda: layout_header(None)
 
         footer = ttk.Frame(self, style="Card.TFrame", padding=(16, 10))
         footer.pack(side="bottom", fill="x")
         activity = ttk.Frame(footer, style="Card.TFrame")
         activity.pack(fill="x")
-        ttk.Label(activity, textvariable=self.elapsed_text, style="Line.TLabel").pack(
+        ui.Label(activity, textvariable=self.elapsed_text, style="Line.TLabel").pack(
             side="right", padx=(8, 0)
         )
-        status = ttk.Label(activity, textvariable=app.status, style="Hint.TLabel", anchor="w", wraplength=650)
+        status = ui.Label(activity, textvariable=app.status, style="Hint.TLabel", anchor="w", wraplength=650)
         status.pack(side="left", fill="x", expand=True)
         activity.bind("<Configure>", lambda e: status.configure(wraplength=max(320, e.width - 120)))
         self.progress = ttk.Progressbar(footer, mode="determinate", style="Slim.Horizontal.TProgressbar")
@@ -181,16 +192,16 @@ class SimplePanel(ttk.Frame):
         buttons = ttk.Frame(footer, style="Card.TFrame")
         buttons.pack(fill="x")
         self.buttons = buttons
-        self.run_button = ttk.Button(buttons, text="开始试跑", style="Primary.TButton", command=self.primary)
+        self.run_button = ui.Button(buttons, text="开始试跑", style="Primary.TButton", command=self.primary)
         self.run_button.pack(side="right")
-        self.retry_button = ttk.Button(buttons, text="重新试跑", command=lambda: self.start(trial=True))
-        self.open_button = ttk.Button(buttons, text="正式统计", width=0, command=self.open_result)
-        self.review_button = ttk.Button(buttons, text="打开复核", width=0, command=self.open_review)
-        self.share_button = ttk.Button(buttons, text="打包分享", width=0, command=self.share)
-        self.cancel_button = ttk.Button(buttons, text="取消任务", command=app.request_cancel)
-        self.folder_result_button = ttk.Button(buttons, text="结果目录", width=0, command=self.open_folder)
-        self.note_label = ttk.Label(buttons, textvariable=self.run_note, style="Line.TLabel", wraplength=380)
-        self.note_label.pack(side="left", fill="x", expand=True)
+        self.retry_button = ui.Button(buttons, text="重新试跑", command=lambda: self.start(trial=True))
+        self.open_button = ui.Button(buttons, text="正式统计", width=0, command=self.open_result)
+        self.review_button = ui.Button(buttons, text="打开复核", width=0, command=self.open_review)
+        self.share_button = ui.Button(buttons, text="打包分享", width=0, command=self.share)
+        self.cancel_button = ui.Button(buttons, text="取消任务", command=app.request_cancel)
+        self.folder_result_button = ui.Button(buttons, text="结果目录", width=0, command=self.open_folder)
+        self.note_label = ui.Label(buttons, textvariable=self.run_note, style="Line.TLabel", wraplength=380)
+        self.note_label.pack(side="left", fill="x", expand=True, pady=(3,0))
         hint(self.run_button, self.run_note.get)
         hint(self.retry_button, self.retry_explanation)
         hint(self.review_button, "打开已完成的结果，预览当前筛选条件。")
@@ -206,6 +217,30 @@ class SimplePanel(ttk.Frame):
         self.trial_count.trace_add("write", self.setting_changed)
         self.use_trial.trace_add("write", self.setting_changed)
         app.directory.trace_add("write", self.setting_changed)
+
+    def switch_language(self):
+        """Keep jobs and drafts in place. Never recreate a project or write its settings."""
+        try:
+            use_language("zh" if language() == "en" else "en")
+        except OSError:
+            messagebox.showerror(tr("无法保存语言设置"), tr("请检查本机用户设置目录是否可写。"), parent=self)
+            return
+        desk = self.app.desk
+        ui.refresh(desk.root)
+        self.app.update_title()
+        for app, card in desk.cards.items():
+            panel = app.simple
+            panel.language_button.configure(text="中文" if language() == "en" else "English")
+            panel.group_menu.entryconfigure(0, label=tr("指定为同一序列…"))
+            panel.group_menu.entryconfigure(1, label=tr("每张独立分析…"))
+            for key, source in app.sources.items():
+                if source.locator_channel is None and panel.source_tree.exists(key):
+                    panel.source_tree.set(key, "locator", tr("自动选择"))
+            card.last = None
+            panel.after_idle(panel._layout_header)
+            panel.settings_card.schedule_layout()
+            panel.data_card.schedule_layout()
+        desk.refresh()
 
     def build_body(self):
         app = self.app
@@ -233,36 +268,37 @@ class SimplePanel(ttk.Frame):
         self.input = ttk.Frame(left, style="Card.TFrame")
         self.input.pack(fill="both", expand=True)
         self.saved_view = ttk.Frame(left, style="Card.TFrame", padding=(12, 14))
-        self.saved_stage = ttk.Label(self.saved_view, style="Badge.TLabel")
+        self.saved_stage = ui.Label(self.saved_view, style="Badge.TLabel")
         self.saved_stage.pack(anchor="w")
         self.saved_name = ttk.Label(self.saved_view, style="Title.TLabel", wraplength=540)
         self.saved_name.pack(anchor="w", pady=(14, 4))
-        self.saved_summary = ttk.Label(self.saved_view, style="Line.TLabel")
+        self.saved_summary = ui.Label(self.saved_view, style="Line.TLabel")
         self.saved_summary.pack(anchor="w", pady=(0, 6))
         self.saved_path = ttk.Label(self.saved_view, style="Hint.TLabel", wraplength=540)
         self.saved_path.pack(anchor="w")
-        self.saved_options = ttk.Button(
+        self.saved_options = ui.Button(
             self.saved_view, text="在复核页调整参数", style="Action.TButton", command=app.show_advanced
         )
         self.saved_options.pack(anchor="w", pady=(18, 10))
         hint(self.saved_options, "从已保存的项目继续复核。调整筛选与追踪参数后，在复核页确认或更新结果。")
         title = ttk.Frame(self.input, style="Card.TFrame")
         title.pack(fill="x")
-        ttk.Label(title, text="输入数据", style="Title.TLabel").pack(side="left")
-        ttk.Label(title, textvariable=self.summary, style="Badge.TLabel").pack(side="right")
-        self.drop_target = tk.Label(
+        ui.Label(title, text="1   导入数据", style="Title.TLabel", font=("Microsoft YaHei UI", 12, "bold")).pack(side="left")
+        ui.Label(title, textvariable=self.summary, style="Badge.TLabel").pack(side="right")
+        self.drop_target = ui.PlainLabel(
             self.input,
-            text="拖入图像、视频或图片文件夹",
+            text="拖入图像、视频或文件夹，或点击选文件",
             bg="#EBF7F6",
             fg="#006C72",
             font=("Microsoft YaHei UI", 12, "bold"),
-            pady=22,
+            pady=22, wraplength=440,
             cursor="hand2",
             takefocus=True,
             highlightthickness=1,
             highlightbackground="#A0CFCA",
             highlightcolor="#007776",
         )
+        self.drop_target.bind("<Configure>", lambda e: self.drop_target.configure(wraplength=max(120,e.width-38)))
         self.drop_target.pack(fill="both", expand=True, pady=(12, 10))
         for event in ("<Button-1>", "<Return>", "<space>"):
             self.drop_target.bind(event, lambda _: None if app.busy else app.browse())
@@ -271,31 +307,33 @@ class SimplePanel(ttk.Frame):
         self.drop_target.bind("<Leave>", lambda _: self.drop_target.configure(bg="#EBF7F6"), add="+")
         actions = ttk.Frame(self.input, style="Card.TFrame")
         actions.pack(fill="x")
-        self.add_button = ttk.Button(actions, text="添加文件", command=app.browse, style="Action.TButton", width=0)
+        self.add_button = ui.Button(actions, text="添加文件", command=app.browse, style="Action.TButton", width=0)
         self.add_button.pack(side="left")
-        self.group_button = ttk.Menubutton(actions, text="分组", width=4)
+        self.group_button = ui.Menubutton(actions, text="序列导入", width=0)
         self.group_menu = tk.Menu(self.group_button, tearoff=False)
-        self.group_menu.add_command(label="指定为同一序列…", command=app.browse_sequence)
-        self.group_menu.add_command(label="每张独立分析…", command=lambda: app.browse(series=False))
+        self.group_menu.add_command(label=tr("指定为同一序列…"), command=app.browse_sequence)
+        self.group_menu.add_command(label=tr("每张独立分析…"), command=lambda: app.browse(series=False))
         self.group_button.configure(menu=self.group_menu)
         self.group_button.pack(side="left", padx=(3, 0))
         hint(self.group_button, "自动分组与预期不符时，移除相应条目，再从这里选择文件。不同目录始终分开。")
-        self.folder_button = ttk.Button(actions, text="图片文件夹", width=0, command=app.browse_folder)
+        self.folder_button = ui.Button(actions, text="添加文件夹", width=0, command=app.browse_folder)
         self.folder_button.pack(side="left", padx=5)
-        self.remove_button = ttk.Button(actions, text="移除", width=0, command=self.remove_source)
+        self.remove_button = ui.Button(actions, text="移除", width=0, command=self.remove_source)
         self.remove_button.pack(side="right")
+        hint(self.add_button, "一次选择同一序列的所有图片。软件按文件名中的帧号排序，导入后可调整顺序。")
+        hint(self.folder_button, "选择存放连续图片的文件夹。不同文件夹和不同序列分别分析。")
         hint(self.remove_button, "从当前列表移除，原始文件保留。")
-        self.empty_hint = ttk.Label(
+        self.empty_hint = ui.Label(
             self.input,
-            text="同一序列按帧号连续读取，跨文件夹自动分开。",
+            text="连续图片按帧号排序。导入后可调整帧顺序、通道和比例尺。",
             style="Hint.TLabel",
-            wraplength=330,
+            wraplength=470,
         )
         self.empty_hint.pack(anchor="w", pady=(9, 0))
         self.sources_frame = ttk.Frame(self.input, style="Card.TFrame")
         table = ttk.Frame(self.sources_frame, style="Card.TFrame")
         table.pack(fill="both", expand=True, pady=(8, 5))
-        self.source_tree = ttk.Treeview(
+        self.source_tree = ui.Table(
             table, show="headings", columns=("name", "frames", "locator"), selectmode="browse", height=3
         )
         self.source_tree.heading("name", text="数据源")
@@ -314,40 +352,40 @@ class SimplePanel(ttk.Frame):
         hint(self.source_tree, "帧数显示首个视野的定位通道帧数。双击数据源可设置主定量通道、Z 层和空间标定。")
         locator_row = ttk.Frame(self.sources_frame, style="Card.TFrame")
         locator_row.pack(fill="x", pady=(5, 3))
-        ttk.Label(locator_row, text="定位通道", style="Card.TLabel").pack(side="left")
-        self.input_button = ttk.Button(locator_row, text="通道与标定", width=0, command=self.input_options)
+        ui.Label(locator_row, text="定位通道", style="Card.TLabel").pack(side="left")
+        self.input_button = ui.Button(locator_row, text="通道与标定", width=0, command=self.input_options)
         self.input_button.pack(side="right", padx=(6, 0))
         hint(self.input_button, "核对文件标定，或手动填写每个原图像素对应的微米数。可同时设置通道和 Z 层。")
-        self.locator_box = ttk.Combobox(locator_row, state="disabled", width=9)
+        self.locator_box = ui.Choice(locator_row, state="disabled", width=9)
         self.locator_box.pack(side="left", fill="x", expand=True, padx=(8, 0))
-        hint(self.locator_box, "只用于找球和追踪。定量通道仍分别测量。每份数据可单独指定。")
+        hint(self.locator_box, "用哪个通道识别并追踪囊泡？\n优先选整段都清楚的膜通道。切换定位通道会影响轮廓和编号，其他定量通道仍分别测量。")
         self.locator_box.bind("<<ComboboxSelected>>", self.set_locator_channel)
         self.source_tree.bind("<<TreeviewSelect>>", self.show_locator_channel)
-        calibration = ttk.Label(
+        calibration = ui.Label(
             self.sources_frame, textvariable=self.source_calibration, style="Line.TLabel", wraplength=315
         )
         calibration.pack(anchor="w", pady=(4, 0))
         hint(calibration, "有标定时，直径用 µm，面积用 µm²。点「通道与标定」可手动填写、恢复自动标定或改用 px。")
         detail_row = ttk.Frame(self.sources_frame, style="Card.TFrame")
         detail_row.pack(fill="x", pady=(2, 0))
-        self.order_button = ttk.Button(
+        self.order_button = ui.Button(
             detail_row, text="帧顺序…", width=0, command=self.edit_order, style="Action.TButton"
         )
         hint(self.order_button, "查看每一帧的文件名，按自然升降序排列或手动移动。只影响选中序列的新分析。")
-        self.detail_label = ttk.Label(
+        self.detail_label = ui.Label(
             detail_row, textvariable=self.source_detail, style="Hint.TLabel", wraplength=315
         )
         self.detail_label.pack(side="left")
         hint(self.detail_label, lambda: self.source_help)
-        self.return_trial = ttk.Button(self.input, text="返回试跑画面", command=self.show_preview_card)
+        self.return_trial = ui.Button(self.input, text="返回试跑画面", command=self.show_preview_card)
         self.preview = ttk.Frame(left, style="Card.TFrame")
         self.build_preview()
 
         section = ttk.Frame(settings, style="Card.TFrame")
         section.pack(fill="x", pady=(0, 12))
-        self.analysis_title = ttk.Label(section, text="开始前", style="Title.TLabel")
+        self.analysis_title = ui.Label(section, text="2   检测设置", style="Title.TLabel", font=("Microsoft YaHei UI", 12, "bold"))
         self.analysis_title.pack(side="left")
-        self.advanced_button = ttk.Button(
+        self.advanced_button = ui.Button(
             section, text="更多设置…", style="Action.TButton", width=0, command=app.show_advanced
         )
         self.advanced_button.pack(side="right")
@@ -357,43 +395,44 @@ class SimplePanel(ttk.Frame):
 
         row = ttk.Frame(settings, style="Card.TFrame")
         row.pack(fill="x", pady=(0, 4))
-        ttk.Label(row, text="检测偏好", style="Card.TLabel").pack(side="left")
-        self.detection_box = ttk.Combobox(
-            row, state="readonly", width=14, values=tuple(DETECTION_POLICIES.values())
+        ui.Label(row, text="检测侧重", style="Card.TLabel").pack(side="left")
+        self.detection_box = ui.Choice(
+            row, state="readonly", width=18, values=tuple(DETECTION_POLICIES.values())
         )
         self.detection_box.current(0)
         self.detection_box.pack(side="right")
         self.detection_box.bind("<<ComboboxSelected>>", self.change_detection_policy)
         hint(
             self.detection_box,
-            "圆球模式下，均衡和高质量分别推荐标准、严格的清晰筛选。尽可能多扩大找球范围并尝试分离黏连。含杆状或异形时默认不按圆度筛除。手动筛选优先。",
+            "第一次建议选「均衡」。\n「高质量」对圆球使用更严格的筛选。「尽可能多」扩大搜索范围并尝试分开相邻目标，可能增加误检。手动设置的筛选条件优先。",
         )
         preference_row = row
         row = ttk.Frame(settings, style="Card.TFrame")
         row.pack(before=preference_row, fill="x", pady=(0, 4))
-        ttk.Label(row, text="分析对象", style="Card.TLabel").pack(side="left")
-        self.outline_box = ttk.Combobox(
-            row, state="readonly", width=14, values=TARGETS
+        ui.Label(row, text="目标形状", style="Card.TLabel").pack(side="left")
+        self.outline_box = ui.Choice(
+            row, state="readonly", width=18, values=TARGETS
         )
         self.outline_box.current(0)
         self.outline_box.pack(side="right")
         self.outline_box.bind("<<ComboboxSelected>>", self.change_outline_mode)
         hint(
             self.outline_box,
-            "圆球为主会逐视野选择找球方法。含杆状或异形会从原图寻找闭合轮廓。改变对象需要重找并可能改变编号。形状统计可在复核时另选。",
+            "看原图选形状。\n圆形囊泡选「圆球为主」。有细杆或变形囊泡时选「含杆状或异形」，按闭合轮廓检测。更改后需重新检测，编号可能改变。",
         )
-        self.target_note = ttk.Label(settings, style="Hint.TLabel", wraplength=255, justify="left")
+        self.target_note = ui.Label(settings, style="Hint.TLabel", wraplength=310, justify="left")
         self.target_note.pack(fill="x", pady=(1, 0))
-        self.include_irregular = ttk.Button(
+        self.include_irregular = ui.Button(
             settings, text="关闭清晰单球筛选", style="Action.TButton", command=self.include_irregular_targets
         )
-        hint(self.include_irregular, "取消对圆度和清晰度的限制。可在「预设复核条件」重新打开。")
-        self.more_button = ttk.Button(
-            settings, text="预设复核条件  ▸", style="Action.TButton", command=self.toggle_more
+        hint(self.include_irregular, "取消圆度和清晰度限制。可在「筛选与追踪」里重新启用。")
+        self.more_button = ui.Button(
+            settings, text="筛选与追踪（可选）  ▸", style="Action.TButton", command=self.toggle_more
         )
+        hint(self.more_button, "可以先用默认值完成分析，再在复核页按直径、清晰度和轨迹筛选。调整筛选不会删除原始检测结果。")
         self.more = ttk.Frame(settings, style="Card.TFrame")
-        ttk.Label(self.more, text="统计范围", style="Caption.TLabel").pack(anchor="w", pady=(8, 2))
-        self.scope_box = ttk.Combobox(
+        ui.Label(self.more, text="统计范围", style="Caption.TLabel").pack(anchor="w", pady=(8, 2))
+        self.scope_box = ui.Choice(
             self.more,
             state="readonly",
             values=tuple(self.scope_modes.values()),
@@ -401,18 +440,18 @@ class SimplePanel(ttk.Frame):
         self.scope_box.current(0)
         self.scope_box.pack(fill="x")
         self.scope_row = ttk.Frame(self.more, style="Card.TFrame")
-        ttk.Label(self.scope_row, text="原始帧号", style="Card.TLabel").pack(side="left")
+        ui.Label(self.scope_row, text="原始帧号", style="Card.TLabel").pack(side="left")
         self.scope_entry = ttk.Spinbox(
             self.scope_row, from_=1, to=10000000, width=9, textvariable=self.scope_number
         )
         self.scope_entry.pack(side="left", padx=(6, 2))
         hint(
             self.scope_box,
-            "指定统计起点后允许新球加入。固定对照帧只跟随该帧入组的球。从指定帧重新追踪会从原图重新建号。",
+            "要数每帧有多少颗，选逐帧统计。\n要看同一批球的变化，固定入组帧。只有「从指定帧重新追踪」会从该帧重新编号。",
         )
         self.scope_box.bind("<<ComboboxSelected>>", self.edit_scope)
         self.scope_number.trace_add("write", self.edit_scope)
-        heading(self.more, "断轨接回力度", self.strength_hint.get)
+        heading(self.more, "断轨接回力度", self.strength_help)
         row = ttk.Frame(self.more, style="Card.TFrame")
         row.pack(fill="x")
         self.strength_box = tk.Scale(
@@ -434,17 +473,17 @@ class SimplePanel(ttk.Frame):
             sliderlength=19,
         )
         self.strength_box.pack(side="left", fill="x", expand=True)
-        ttk.Label(row, textvariable=self.strength_label, style="Card.TLabel", width=16, anchor="e").pack(
+        ui.Label(row, textvariable=self.strength_label, style="Card.TLabel", width=16, anchor="e").pack(
             side="right"
         )
         self.strength_value.trace_add("write", self.change_strength)
         self.strength_box.bind("<ButtonRelease-1>", self.change_strength)
-        hint(self.strength_box, self.strength_hint.get)
+        hint(self.strength_box, self.strength_help)
         row = ttk.Frame(self.more, style="Card.TFrame")
         row.pack(fill="x")
-        ttk.Label(row, text="轨迹入选", style="Card.TLabel").pack(side="left")
+        ui.Label(row, text="最少实测帧", style="Card.TLabel").pack(side="left")
         self.admission_modes = ("balanced", "cautious", "flexible", "off", "trajectory")
-        self.admission_box = ttk.Combobox(
+        self.admission_box = ui.Choice(
             row,
             state="readonly",
             width=17,
@@ -453,13 +492,13 @@ class SimplePanel(ttk.Frame):
         self.admission_box.current(self.admission_modes.index(self.stability))
         self.admission_box.pack(side="right")
         self.admission_box.bind("<<ComboboxSelected>>", self.change_admission)
-        hint(self.admission_box, "仅筛选已追踪的记录。调高断轨接回力度可改变关联，入选条件独立生效。")
+        hint(self.admission_box, "同一编号出现几次才计入统计？\n连续 2 帧可排除孤立检出。只有一张图时选「单帧合格即可」。此项不修改编号或补画缺失帧。")
         heading(
-            self.more, "GUV 等效直径", "按正式统计的等效直径筛选。固定编号时用入组帧的值。留空或填 0 表示该端不限。未标定时使用像素。"
+            self.more, "GUV 等效直径", "等效直径是与实测面积相同的圆的直径。\n固定名单只检查入组帧，逐帧统计则每帧检查。填 0 或留空表示不限。无标定时单位为 px。"
         )
         self.range_panel = ttk.Frame(self.more, style="Card.TFrame")
         self.range_panel.pack(fill="x")
-        self.unit_hint = ttk.Label(
+        self.unit_hint = ui.Label(
             self.range_panel, text="添加数据后设置直径范围", style="Hint.TLabel", wraplength=240
         )
         self.unit_hint.grid(row=0, column=0, columnspan=4, sticky="w", pady=3)
@@ -469,7 +508,7 @@ class SimplePanel(ttk.Frame):
         )
         shape = ttk.Frame(self.more, style="Card.TFrame")
         shape.pack(anchor="w")
-        self.clear_box = ttk.Checkbutton(
+        self.clear_box = ui.Checkbutton(
             shape, text="只选清晰单球", variable=self.clear_only, command=self.clarity_changed
         )
         self.clear_box.pack(side="left", padx=(0, 9))
@@ -478,63 +517,70 @@ class SimplePanel(ttk.Frame):
         self.strictness.pack(side="left")
         test = ttk.Frame(settings, style="Card.TFrame")
         test.pack(fill="x", pady=(16, 6))
-        self.trial_box = ttk.Checkbutton(test, text="先试跑", variable=self.use_trial)
+        self.trial_box = ui.Checkbutton(test, text="先试跑", variable=self.use_trial)
         self.trial_box.pack(side="left")
         self.count_box = ttk.Spinbox(test, from_=3, to=10, textvariable=self.trial_count, width=4)
         self.count_box.pack(side="left", padx=(3, 5))
-        ttk.Label(test, text="帧（3–10）", style="Card.TLabel").pack(side="left")
+        ui.Label(test, text="帧（3–10）", style="Card.TLabel").pack(side="left")
         for widget in (self.trial_box, self.count_box):
             hint(
                 widget,
-                "先看首视野的 3–10 帧。指定关键帧或对照帧后，优先预览相应位置。取消勾选可直接运行全段。",
+                "先检查轮廓是否贴合。\n只计算每份数据首个视野的 3–10 帧。有指定帧时优先看该位置。满意后可沿用设置分析全段。",
             )
         self.worker_box = app.desk.worker_box
         ttk.Separator(settings).pack(fill="x", pady=(12, 10))
         self.more_button.pack(fill="x")
-        self.summary_label = ttk.Label(
+        self.summary_label = ui.Label(
             settings, textvariable=self.parameter_summary, style="Hint.TLabel", wraplength=260
         )
         self.summary_label.pack(anchor="w", pady=(7, 0))
+        settings.bind("<Configure>", lambda e: [label.configure(wraplength=max(120, e.width-34)) for label in (self.target_note,self.summary_label)])
         hint(self.summary_label, self.advanced_hint.get)
-        ttk.Label(self.more, text="追踪匹配策略", style="Card.TLabel").pack(anchor="w")
-        self.profile_box = ttk.Combobox(self.more, state="readonly", values=tuple(PROFILES.values()))
+        ui.Label(self.more, text="追踪匹配策略", style="Card.TLabel").pack(anchor="w")
+        self.profile_box = ui.Choice(self.more, state="readonly", values=tuple(PROFILES.values()))
         self.profile_box.current(0)
         self.profile_box.pack(fill="x")
         self.profile_box.bind("<<ComboboxSelected>>", self.setting_changed)
         ranked = ttk.Frame(self.more, style="Card.TFrame")
         ranked.pack(fill="x", pady=(6, 2))
-        self.top_box = ttk.Checkbutton(ranked, text="预设复核优选数", variable=self.limit_enabled)
+        self.top_box = ui.Checkbutton(ranked, text="按质量取前", variable=self.limit_enabled)
         self.top_box.pack(side="left")
-        hint(self.top_box, "全场检测保留所有检出编号。可在完整复核中直接输入每个视野的优选数量。")
+        top_help = (
+            "每个视野按综合分取前 N 个编号。\n"
+            "先应用上面的筛选条件。默认不设最低分，优先考虑追踪连续、边界完整和有实测尺寸的轨迹。\n"
+            "同一帧可能只有部分编号出现。复核页可查看分数、调整权重和数量。"
+        )
+        hint(self.top_box, top_help)
         self.top_entry = ttk.Spinbox(
             ranked, from_=1, to=500, width=4, textvariable=self.limit_value, state="disabled"
         )
         self.top_entry.pack(side="left", padx=4)
-        ttk.Label(ranked, text="颗（每视野）", style="Card.TLabel").pack(side="left")
+        hint(self.top_entry, top_help)
+        ui.Label(ranked, text="颗 / 视野", style="Card.TLabel").pack(side="left")
         app.set_regions(app.region_widths)
-        self.region_button = ttk.Button(
+        self.region_button = ui.Button(
             self.more, textvariable=app.region_caption, style="Action.TButton", command=app.edit_regions
         )
         self.region_button.pack(anchor="w", pady=(5, 1))
         hint(self.region_button, "按原图像素设置膜区内宽、外宽和与内部的间隔。只改膜区时可沿用保存的轨迹。")
-        ttk.Label(self.more, textvariable=self.advanced_hint, style="Hint.TLabel", wraplength=260).pack(
+        ui.Label(self.more, textvariable=self.advanced_hint, style="Hint.TLabel", wraplength=260).pack(
             anchor="w"
         )
         ttk.Separator(settings).pack(fill="x", pady=12)
-        ttk.Label(settings, text="保存位置", style="Card.TLabel").pack(anchor="w")
+        ui.Label(settings, text="3   保存位置", style="Caption.TLabel", font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w")
         out = ttk.Frame(settings, style="Card.TFrame")
         out.pack(fill="x", pady=(4, 0))
         self.output_entry = ttk.Entry(out, width=10, textvariable=app.directory)
         self.output_entry.pack(side="left", fill="x", expand=True)
         hint(self.output_entry, lambda: app.directory.get() + "\n新项目会保存到这里。选择共享文件夹前，请核对可访问的成员。")
-        self.choose_output = ttk.Button(out, text="选择", width=0, command=app.choose_dir)
+        self.choose_output = ui.Button(out, text="选择", width=0, command=app.choose_dir)
         self.choose_output.pack(side="right", padx=(4, 0))
 
     def build_preview(self):
         top = ttk.Frame(self.preview, style="Card.TFrame")
         top.pack(fill="x")
-        ttk.Label(top, text="试跑预览", style="Title.TLabel").pack(side="left")
-        ttk.Button(top, text="查看数据源", command=self.show_input_card).pack(side="right")
+        ui.Label(top, text="试跑预览", style="Title.TLabel").pack(side="left")
+        ui.Button(top, text="查看数据源", command=self.show_input_card).pack(side="right")
         self.field_box = ttk.Combobox(self.preview, width=15, state="readonly")
         self.field_box.pack(fill="x", pady=(6, 3))
         self.field_box.bind("<<ComboboxSelected>>", self.change_field)
@@ -560,29 +606,29 @@ class SimplePanel(ttk.Frame):
         self.overlay = FrameOverlay(self.canvas)
         bar = ttk.Frame(self.preview, style="Card.TFrame")
         bar.pack(fill="x", pady=3)
-        self.prev_button = ttk.Button(bar, text="上一帧", width=0, command=lambda: self.move_frame(-1))
+        self.prev_button = ui.Button(bar, text="上一帧", width=0, command=lambda: self.move_frame(-1))
         self.prev_button.pack(side="left")
-        self.next_button = ttk.Button(bar, text="下一帧", width=0, command=lambda: self.move_frame(1))
+        self.next_button = ui.Button(bar, text="下一帧", width=0, command=lambda: self.move_frame(1))
         self.next_button.pack(side="left", padx=3)
-        self.frame_label = ttk.Label(bar, style="Hint.TLabel")
+        self.frame_label = ui.Label(bar, style="Hint.TLabel")
         self.frame_label.pack(side="left")
-        self.preview_review_button = ttk.Button(bar, text="详细预览", width=0, command=self.open_preview)
+        self.preview_review_button = ui.Button(bar, text="详细预览", width=0, command=self.open_preview)
         self.preview_review_button.pack(side="right")
         hint(self.preview_review_button, "打开交互预览，可在原图上调整参数并运行全段。")
         legend = ttk.Frame(self.preview, style="Card.TFrame")
         legend.pack(fill="x", pady=(4, 3))
         for text, color in [("入选", "#008364"), ("待定", "#AC6811"), ("排除", "#B55744")]:
-            ttk.Label(legend, text="● " + text, style="Hint.TLabel", foreground=color).pack(
+            ui.Label(legend, text="● " + text, style="Hint.TLabel", foreground=color).pack(
                 side="left", padx=(0, 8)
             )
-        self.raw_button = ttk.Button(legend, text="查看原图", style="Action.TButton", command=self.toggle_raw)
+        self.raw_button = ui.Button(legend, text="查看原图", style="Action.TButton", command=self.toggle_raw)
         self.raw_button.pack(side="right")
         hint(self.raw_button, "点击切换原图与标记图。点选画布后可按住空格查看原图，左右方向键翻帧。")
-        self.counts_label = ttk.Label(self.preview, style="Line.TLabel", wraplength=350)
+        self.counts_label = ui.Label(self.preview, style="Line.TLabel", wraplength=350)
         self.counts_label.pack(anchor="w")
-        self.track_label = ttk.Label(self.preview, style="Hint.TLabel", wraplength=350)
+        self.track_label = ui.Label(self.preview, style="Hint.TLabel", wraplength=350)
         self.track_label.pack(anchor="w")
-        self.stale_label = ttk.Label(self.preview, style="Card.TLabel", foreground="#925914", wraplength=335)
+        self.stale_label = ui.Label(self.preview, style="Card.TLabel", foreground="#925914", wraplength=335)
         self.stale_label.pack(anchor="w")
         self.preview.bind("<Configure>", self.preview_width)
 
@@ -664,8 +710,7 @@ class SimplePanel(ttk.Frame):
         if source is None:
             return
         labels = self.app.labels_for(key)
-        choice = self.locator_box.get()
-        channel = next((i for i, label in labels.items() if label == choice), None)
+        channel = (None, *labels)[self.locator_box.current()]
         if channel != source.locator_channel:
             self.app.sources[key] = replace(source, locator_channel=channel)
             self.sync_sources()
@@ -726,7 +771,7 @@ class SimplePanel(ttk.Frame):
             self.empty_hint.pack(anchor="w", pady=(9, 0))
             self.drop_target.pack_configure(fill="both", expand=True)
             title = (
-                "拖入图像、视频或图片文件夹" if self.drop_available else "点击选择显微图像、视频或连续图片"
+                "拖入图像、视频或文件夹，或点击选文件" if self.drop_available else "点击选择显微图像、视频或连续图片"
             )
             self.drop_target.configure(pady=25, text=title + "\n\nCZI  ·  TIFF  ·  PNG  ·  MP4  ·  AVI")
         self.data_card.schedule_layout()
@@ -738,7 +783,7 @@ class SimplePanel(ttk.Frame):
             label = "自动选择" if channel is None else app.labels_for(key)[channel]
             info = app.source_info.get(key)
             frames = info.count(source) if info else values[2]
-            row = (values[0], frames, label)
+            row = (values[0], frames, label if channel is not None else tr(label))
             if key in old:
                 self.source_tree.item(key, values=row)
             else:
@@ -769,11 +814,11 @@ class SimplePanel(ttk.Frame):
                         var.trace_add("write", self.setting_changed)
                 lo, hi = self.ranges[unit]
                 for label, var in (("最小", lo), ("最大", hi)):
-                    ttk.Label(row, text=label, style="Hint.TLabel").pack(side="left")
+                    ui.Label(row, text=label, style="Hint.TLabel").pack(side="left")
                     box = ttk.Entry(row, textvariable=var, width=6)
                     box.pack(side="left", padx=(3, 8))
                     hint(box, "与正式统计使用同一等效直径。留空或填 0 表示该端不限。")
-                ttk.Label(row, text=unit, style="Card.TLabel").pack(side="left")
+                ui.Label(row, text=unit, style="Card.TLabel").pack(side="left")
         self.sync_controls()
 
     def remove_source(self):
@@ -865,13 +910,19 @@ class SimplePanel(ttk.Frame):
     def toggle_more(self):
         if self.more.winfo_manager():
             self.more.pack_forget()
-            self.more_button.configure(text="预设复核条件  ▸")
+            self.more_button.configure(text="筛选与追踪（可选）  ▸")
             self.summary_label.pack(after=self.more_button, anchor="w", pady=(7, 0))
         else:
             self.more.pack(after=self.more_button, fill="x", pady=(2, 4))
-            self.more_button.configure(text="收起复核条件  ▾")
+            self.more_button.configure(text="收起筛选与追踪  ▾")
             self.summary_label.pack_forget()
         self.settings_card.schedule_layout()
+
+    def strength_help(self):
+        if not self.relink["enabled"]:
+            return "断轨接回已关闭。仍会逐帧追踪，但不额外合并中断的编号。"
+        return (f"同一颗球短暂消失后再出现，可尝试沿用原编号。\n"
+                f"当前最多跨过 {self.relink['max_gap']} 帧。提高力度可接回更多轨迹，但相邻囊泡更容易串号。缺测帧不会用插值填充。")
 
     def change_admission(self, *_):
         self.stability = self.admission_modes[self.admission_box.current()]
@@ -1049,7 +1100,7 @@ class SimplePanel(ttk.Frame):
         app = self.app
         busy = app.busy
         self.sync_saved_view()
-        self.analysis_title.configure(text="试跑参数" if self.trial and not self.finished else "开始前")
+        self.analysis_title.configure(text="试跑参数" if self.trial and not self.finished else "2   检测设置")
         self.show_locator_channel()
         for btn in (
             self.add_button,
@@ -1102,6 +1153,7 @@ class SimplePanel(ttk.Frame):
         brief = " · ".join(
             (
                 "清晰单球" if self.clear_only.get() else "不限形态",
+                self.admission_box.choices[self.admission_modes.index(self.stability)],
                 self.strength_label.get().split(" · ")[0] + " 接回"
                 if self.strength_label.get() != "自定义"
                 else "自定义接回",
@@ -1110,15 +1162,15 @@ class SimplePanel(ttk.Frame):
         )
         self.parameter_summary.set(brief)
         title = "运行全段并复核"
-        note = "保留所有检出结果，复核后生成正式统计"
+        note = "先检测和追踪全部目标。复核入选名单后再生成正式统计。"
         if not app.sources:
-            note = "拖入原图或打开已有项目"
+            note = "新分析先添加文件。继续上次分析请点「打开项目」。"
             if self.detached_trial:
                 title = "继续试跑复核"
                 note = "可在试跑复核页调整设置并运行全段"
         if preview and app.sources:
             title = "开始试跑"
-            note = "先看首个视野，调整后可沿用设置全跑"
+            note = "先看少数帧的结果，确认后再分析全段。"
         elif resume:
             title = "继续复核"
             note = "已保存全段结果"
@@ -1138,6 +1190,10 @@ class SimplePanel(ttk.Frame):
             }.get(app.task, "正在处理")
             if app.cancelling.is_set():
                 title = "正在取消"
+        if busy and not self.progress.winfo_manager():
+            self.progress.pack(fill="x", pady=(6, 8), before=self.buttons)
+        if not busy:
+            self.progress.pack_forget()
         self.run_note.set("" if busy else note)
         ready = app.sources or resume or self.detached_trial
         self.run_button.configure(text=title, state="normal" if ready and not busy else "disabled")
@@ -1202,7 +1258,7 @@ class SimplePanel(ttk.Frame):
             count = self.selected_count() if trial else None
             workers = app.worker_count()
         except ValueError as exc:
-            messagebox.showwarning("请检查分析设置", str(exc), parent=app.root)
+            messagebox.showwarning(tr("请检查分析设置"), tr(str(exc)), parent=app.root)
             return
 
         def progress(done, total, message):
@@ -1302,7 +1358,7 @@ class SimplePanel(ttk.Frame):
             else (f"{scope_label} {self.reference_frame}" if self.reference_frame is not None else "")
         )
         overrides = f"手动指定 {len(self.strategy)} 项" if self.strategy else ""
-        self.advanced_hint.set(" · ".join(filter(None, (refs, overrides))) or "按视野智能选择")
+        self.advanced_hint.set(" · ".join(filter(None, (refs, overrides))) or "自动为每个视野选择检测方法")
 
     def adopt_browser_run(self, path, *, trial, loaded=None):
         """Update the native controls only when the browser was analysing these same inputs."""
@@ -1325,7 +1381,7 @@ class SimplePanel(ttk.Frame):
             config = data["simpleAnalysis"]
             settings = data["smartAnalysis"]
             strategy = normalize(config.get("strategy"))
-            quality = quality_profile(config.get("quality"))
+            quality = saved_quality(config)
             scope = normalize_cohort(config.get("cohort"))
             relink = normalize_relink(config.get("relink"), legacy="relink" not in config)
             stability = saved_stability(data)
@@ -1407,9 +1463,9 @@ class SimplePanel(ttk.Frame):
                 return False
             changed = "、".join(web.changed(local)) or "分析设置"
             decision = messagebox.askyesnocancel(
-                "选择本次分析参数",
-                f"桌面和试跑页都改过参数，差异项为 {changed}。\n\n"
-                "是：使用试跑网页的参数\n否：使用当前桌面参数\n取消：返回检查",
+                tr("选择本次分析参数"),
+                tr(f"桌面和试跑页都改过参数，差异项为 {changed}。\n\n"
+                "是：使用试跑网页的参数\n否：使用当前桌面参数\n取消：返回检查"),
                 parent=self.app.root,
             )
             if decision is None:
@@ -1439,7 +1495,7 @@ class SimplePanel(ttk.Frame):
             return self.sync_trial_draft(root, read_draft(root), launching=True)
         except (OSError, ValueError, KeyError, RuntimeError, TypeError) as exc:
             messagebox.showwarning(
-                "未能核对试跑参数", f"{exc}\n请在试跑网页核对后运行全段。", parent=self.app.root
+                tr("未能核对试跑参数"), tr(f"{exc}\n请在试跑网页核对后运行全段。"), parent=self.app.root
             )
             return False
 
@@ -1847,7 +1903,7 @@ class SimplePanel(ttk.Frame):
                 if self.synced_trial and self.run_settings() == self.synced_trial:
                     params = {k: v for k, v in params.items() if k in ("field", "frame", "workers", "trialFrames")}
             except ValueError as exc:
-                messagebox.showwarning("请检查分析设置", str(exc), parent=self.app.root)
+                messagebox.showwarning(tr("请检查分析设置"), tr(str(exc)), parent=self.app.root)
                 return
             if self.highlight:
                 params["guv"] = self.highlight

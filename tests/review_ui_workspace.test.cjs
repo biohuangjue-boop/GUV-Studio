@@ -305,6 +305,8 @@ test("explain the existing ranking without changing the roster, draft or weights
     assert.match(result,/01_00_G01 · 990 分/);
     assert.match(result,/1000 × 60% ＋ 974 × 40%/);
     assert.match(result,/97.0%/);
+    assert.match(result,/追踪贡献 600 分/);
+    assert.match(result,/合计取整 990/);
     assert.match(result,/96.0%/);
     d.querySelector(".score-head button").click();
     assert.equal(JSON.stringify(w.localStorage),ranked);
@@ -317,6 +319,9 @@ test("quality changes ranks and coverage in place, formulas and confirmation agr
   const data=fixture();
   for(const fr of data.fields[0].frames){
     const a=fr.objects[0];a[24].edgeCoverage=.7;a[24].gapFraction=.18;
+    // v4 ranks the weak edge in G02 as well. Keep its components below G01
+    // without relying on the old implicit exclusion of weak outlines.
+    const weak=fr.objects[1];weak[24].edgeCoverage=.2;weak[24].gapFraction=.7;weak[20]=weak[19]=null;
     if(fr.sourceFrame>1)a[20]=a[19]=null;
     if(fr.sourceFrame>1){const b=fr.objects[2];b[24].edgeCoverage=1;b[24].gapFraction=0;}
   }
@@ -335,8 +340,12 @@ test("quality changes ranks and coverage in place, formulas and confirmation agr
   event("quality-minimumCoverage","input","67");
   assert.match(row(),/G01/);
   event("quality-minimumMeasured","input","50");
-  assert.equal(row(),undefined);
-  assert.equal($("quality-preset").value,"custom");
+  assert.equal(row(),"没有符合条件的编号");
+  assert.equal(d.querySelector("#top-rank-content .score-link"),null);
+  assert.equal($("quality-preset").value,"edges");
+  event("quality-preset","change","continuous");
+  assert.equal($("quality-minimumCoverage").value,"67");
+  assert.equal($("quality-minimumMeasured").value,"50");
   click("quality-reset");
   assert.match(row(),/G01/);
   event("quality-preset","change","size");
@@ -345,7 +354,7 @@ test("quality changes ranks and coverage in place, formulas and confirmation agr
   click("flow-confirm");await sleep(30);
   const body=requests.find(r=>r.url==="review-api/apply").body;
   assert.equal(body.action,"confirm");
-  assert.equal(body.selection.quality.minimumMeasured,90);
+  assert.equal(body.selection.quality.minimumMeasured,0);
   assert.equal(body.selection.quality.measurement,50);
   assert.equal(body.selection.topN,1);
   await sleep(680);
@@ -362,7 +371,7 @@ test("extended recovery uses independent gates and quality in trial handoff",asy
   click("applyTrial");await sleep(30);
   const body=requests.find(r=>r.url==="review-api/apply").body;
   assert.equal(body.relink.max_gap,12);
-  assert.equal(body.quality.minimumCoverage,80);
+  assert.equal(body.quality.minimumCoverage,0);
   await sleep(680);
 });
 
@@ -1128,6 +1137,9 @@ test("saved field choices stay visible when a proposed method needs a new result
   field.trackingProfile.reason="尺寸变化";
   const {$,click,event,requests,w}=mount(t,{data});
   assert.equal($("review-expert").hidden,true);
+  assert.ok(!$("method-used").closest("[hidden]"));
+  click("flow-tune");
+  assert.equal($("review-expert").hidden,false);
   for(const id of ["candidate_mode","segmentation_strategy","fit"]){
     assert.ok($("method-controls").contains($(id)));
     assert.ok(!$(id).closest("[hidden]"));
@@ -1204,7 +1216,12 @@ test("acquisition follows the measured channel and frame, keeps missing exposure
     fr.objects.forEach(o=>{o[13][1]=o[13][0];o[25][1]=o[25][0];});
   });
   field.frames[0].contactRegions=[[2,4,16,24]];
-  const {$,d,event,requests}=mount(t,{data});
+  const {$,d,event,requests,click}=mount(t,{data});
+  click("task-finder");
+  event("task-query","input","怎么查看曝光时间？");
+  $("task-matches").firstElementChild.click();
+  await sleep(35);
+  assert.equal(d.activeElement,$("acquisition-panel").querySelector("summary"));
   assert.match($("frame-extra").dataset.tip,/细腰/);
   assert.equal($("acquisition-panel").hidden,false);
   assert.match($("acquisition-current").textContent,/Z2.*GFP.*40 ms/);
@@ -1312,4 +1329,179 @@ test("detached review retains deferred data, with no desktop API request",async 
   assert.equal($("review-loading").hidden,true);
   assert.deepEqual(requests,[]);
   assert.deepEqual(loaded,[]);
+});
+
+test("quality search, coverage and bilingual controls preserve the same IDs and user text",async t=>{
+  const data=fixture(),f=data.fields[0];
+  f.channels[0].name="均衡";
+  data.study="仅更新筛选";
+  const {w,d,$,click,event,requests}=mount(t,{data});
+  await sleep(20);
+  click("task-finder");
+  event("task-query","input","70");
+  $("task-query").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+  await sleep(45);
+  assert.equal(d.activeElement,$("top-enabled"));
+  click("top-enabled");
+  assert.equal($("rank-insight").hidden,false);
+  assert.match($("rank-counts").textContent,/目标 70 · 可排名 3 · 自动入选 3 · 最终名单 3/);
+  assert.match($("rank-short").textContent,/少于目标 67 个/);
+  assert.equal($("quality-minimumCoverage").value,"0");
+  assert.equal($("quality-minimumMeasured").value,"0");
+  event("quality-minimumCoverage","input","90");
+  assert.match($("rank-counts").textContent,/可排名 2/);
+  assert.match($("rank-short").textContent,/可用帧不足 3 帧 1 个/);
+  click("rank-adjust");
+  assert.equal(d.activeElement,$("quality-minimumCoverage"));
+  click("rank-why");
+  assert.equal($("top-review").open,true);
+  assert.match($("top-rank-content").textContent,/01_00_G03/);
+  click("quality-unlimit");
+  assert.equal($("quality-minimumCoverage").value,"0");
+  assert.match($("rank-counts").textContent,/可排名 3/);
+  click("rank-formula");
+  assert.match(d.querySelector(".score-guide").textContent,/60%.*40%/);
+  d.querySelector(".score-head button").click();
+  click("rank-current");
+  assert.match(d.querySelector(".score-guide").textContent,/01_00_G0\d/);
+  d.querySelector(".score-head button").click();
+  const snapshot=()=>JSON.stringify(Array.from(d.querySelectorAll("input,select,textarea"),x=>[x.id,x.value,x.checked]));
+  const before=snapshot();
+  click("ui-language");await sleep(50);
+  assert.equal(d.documentElement.lang,"en");
+  assert.doesNotMatch($("rank-counts").textContent,/[\u3400-\u9fff]/);
+  assert.equal($("trace-channel").selectedOptions[0].textContent.includes("均衡"),true);
+  assert.equal($("study-name").textContent.includes("仅更新筛选"),true);
+  assert.equal(snapshot(),before);
+  click("ui-language");await sleep(50);
+  assert.equal(d.documentElement.lang,"zh-CN");
+  assert.match($("rank-counts").textContent,/可排名 3/);
+  assert.equal(snapshot(),before);
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+});
+
+test("questions in either language locate the relevant selection count without enabling or loosening ranking",async t=>{
+  const {d,$,w,event,click,requests}=mount(t);
+  async function locate(question,id){
+    click("task-finder");
+    event("task-query","input",question);
+    $("task-query").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    await sleep(45);
+    assert.equal(d.activeElement.id,id,question);
+    assert.equal($("task-guide").open,false,question);
+  }
+  await locate("怎么选出最好的 ７０ 个球？","top-enabled");
+  await locate("评分公式怎么看？","top-enabled");
+  assert.equal($("top-enabled").checked,false);
+  click("top-enabled");
+  const summary=$("rank-counts").textContent;
+  await locate("明明选了70个，为什么最后只有3个入选？","rank-why");
+  await locate("是不是有一个threshold吗？","rank-formula");
+  await locate("这帧怎么只有两个球","rank-frame-detail");
+  click("task-finder");
+  event("task-query","input","怎么查看曝光时间？");
+  assert.match($("task-empty").textContent,/没有保存成像参数/);
+  click("task-close");
+  await locate("在哪里导出排名表","flow-confirm");
+  click("ui-language");await sleep(30);
+  await locate("Why did I get only 3 out of 70?","rank-why");
+  await locate("Why are there fewer GUVs in this frame?","rank-frame-detail");
+  await locate("How is my score calculated?","rank-formula");
+  await locate("How do I export a CSV?","custom-export");
+  click("ui-language");await sleep(30);
+  assert.equal($("rank-counts").textContent,summary);
+  assert.equal($("top-enabled").checked,true);
+  assert.equal($("quality-minimumCoverage").value,"0");
+  assert.equal($("flow-admission").value,"balanced");
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+});
+
+test("70 selected IDs and 3 usable observations are explained independently",async t=>{
+  const data=fixture(),f=data.fields[0];
+  for(const frame of f.frames){
+    const source=frame.objects[0];
+    frame.objects=Array.from({length:frame.sourceFrame===3?4:70},(_,i)=>{
+      const o=structuredClone(source);
+      o[0]="01_00_G"+String(i+1).padStart(2,"0");
+      o[1]=12*i;
+      if(frame.sourceFrame===3&&i===3)o[24]={keep:false,reasons:["weak_edge"],edgeCoverage:.3,gapFraction:.6};
+      return o;
+    });
+  }
+  data.smartAnalysis.clearOnly=true;
+  const {d,$,click,event,requests}=mount(t,{data});
+  click("top-enabled");
+  event("frame-number","change","3");
+  assert.match($("rank-counts").textContent,/目标 70 · 可排名 70 · 自动入选 70 · 最终名单 70/);
+  assert.equal($("rank-short").hidden,true);
+  assert.equal($("frame-in").textContent,"3");
+  const total=$("rank-frame-detail");
+  assert.match(total.textContent,/未计入 67 个/);
+  assert.match(total.textContent,/本帧没有同号记录 66 个/);
+  assert.match(total.textContent,/清晰单球筛除 1 个/);
+  click("rank-frame-detail");
+  assert.equal(d.querySelector("#top-rank-content select").value,"frame");
+  assert.match($("top-rank-content").textContent,/第 3 帧未计入原因/);
+  assert.match($("top-rank-content").textContent,/本帧没有同号记录/);
+  event("open-filter","change","selected");
+  const rowLink=id=>Array.from(d.querySelectorAll("#top-rank-content tbody td:nth-child(2) button")).find(b=>b.textContent.endsWith(id));
+  rowLink("_G04").click();
+  assert.equal($("open-filter").value,"all");
+  assert.equal($("lookup").value,"01_00_G04");
+  assert.equal($("frame-in").textContent,"3");
+  rowLink("_G05").click();
+  assert.equal($("lookup").value,"01_00_G05");
+  assert.equal($("frame-number").value,"2");
+  event("frame-number","change","1");
+  assert.equal($("frame-in").textContent,"70");
+  assert.equal(total.hidden,true);
+  assert.match($("top-rank-content").textContent,/名单中的编号均已计入本帧/);
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+});
+
+test("a ranking shortfall offers a reversible filter change without changing scores, diameter or linking settings",async t=>{
+  const data=fixture();
+  data.smartAnalysis.clearOnly=true;
+  const {d,$,click,event,requests}=mount(t,{data});
+  click("top-enabled");
+  event("flow-low","input","11");
+  event("quality-minimumCoverage","input","90");
+  event("quality-tracking","input","82");
+  const pool=$("rank-open-pool");
+  const original=$("rank-counts").textContent;
+  assert.equal(pool.hidden,false);
+  assert.match(original,/可排名 1 /);
+  const strength=$("tracking-strength").value;
+  click("rank-open-pool");
+  assert.equal($("flow-clear").checked,false);
+  assert.equal($("flow-admission").value,"off");
+  assert.equal($("quality-minimumCoverage").value,"0");
+  assert.equal($("flow-low").value,"11");
+  assert.equal($("quality-tracking").value,"82");
+  assert.equal($("tracking-strength").value,strength);
+  assert.match($("rank-counts").textContent,/可排名 3 /);
+  assert.equal(pool.hidden,false);
+  assert.match(pool.textContent,/恢复/);
+  click("rank-open-pool");
+  assert.equal($("flow-clear").checked,true);
+  assert.equal($("flow-admission").value,"balanced");
+  assert.equal($("quality-minimumCoverage").value,"90");
+  assert.equal($("rank-counts").textContent,original);
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+});
+
+test("search results reveal nested actions without closing their menus or applying settings",async t=>{
+  const {d,$,w,event,click,requests}=mount(t);
+  const before=$("top-enabled").checked;
+  for(const [keyword,id,group] of [["导出","custom-export","export-menu"],["杆状 异形 事件","shape-mode","extra-menu"],
+    ["固定 对照","scope-menu","scope-menu"],["CSV","custom-export","export-menu"]]){
+    click("task-finder");
+    event("task-query","input",keyword);
+    $("task-query").dispatchEvent(new w.KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    await sleep(30);
+    assert.equal($(group).open,true,keyword);
+    assert.equal(d.activeElement,id===group?$(id).querySelector("summary"):$(id),keyword);
+  }
+  assert.equal($("top-enabled").checked,before);
+  assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
 });

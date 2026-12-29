@@ -6,6 +6,8 @@ import tkinter as tk
 from dataclasses import replace
 from tkinter import messagebox, ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio.desktop.help_text import hint
 from guvstudio.pipeline.smart_overrides import CHOICES, normalize
 from guvstudio.selection.relink_settings import DEFAULTS as RELINK_DEFAULTS
@@ -32,7 +34,7 @@ def edit_source(panel, key):
     labels = {i: f"{i + 1} · {info.channel_names[i]}" for i in info.channels}
     win = tk.Toplevel(panel)
     win.transient(app.root)
-    win.title("通道与空间标定")
+    win.title(tr("通道与空间标定"))
     body = ttk.Frame(win, padding=16, style="Card.TFrame")
     body.pack(fill="both", expand=True)
     body.columnconfigure(1, weight=1)
@@ -41,13 +43,13 @@ def edit_source(panel, key):
     )
 
     def row(i, title):
-        ttk.Label(body, text=title, style="Card.TLabel").grid(
+        ui.Label(body, text=title, style="Card.TLabel").grid(
             row=i, column=0, sticky="w", padx=(0, 16), pady=5
         )
 
     def choice(i, title, values, selected):
         row(i, title)
-        box = ttk.Combobox(body, values=list(values.values()), state="readonly", width=24)
+        box = ui.Choice(body, values=list(values.values()), state="readonly", width=24)
         box.current(tuple(values).index(selected))
         box.grid(row=i, column=1, sticky="ew", pady=5)
         return box
@@ -68,7 +70,7 @@ def edit_source(panel, key):
     reason = getattr(info, "calibration_note", "")
     row(6, "文件标定")
     recorded = f"{original:.6g} µm/px" if original is not None else reason or "未找到可靠标定"
-    ttk.Label(body, text=recorded, style="Line.TLabel", wraplength=250).grid(row=6, column=1, sticky="w")
+    ui.Label(body, text=recorded, style="Line.TLabel", wraplength=250).grid(row=6, column=1, sticky="w")
     row(7, "像素大小（µm/px）")
     pixel = tk.StringVar(win, str(source.pixel_um) if source.pixel_um else "")
     entry = ttk.Entry(body, textvariable=pixel)
@@ -80,12 +82,12 @@ def edit_source(panel, key):
 
     actions = ttk.Frame(body, style="Card.TFrame")
     actions.grid(row=8, column=1, sticky="w")
-    restore = ttk.Button(actions, text="恢复自动标定", width=0, command=restore_scale)
+    restore = ui.Button(actions, text="恢复自动标定", width=0, command=restore_scale)
     restore.pack(side="left")
     restore.configure(state="disabled" if original is None else "normal")
     hint(restore, "只恢复文件记录的像素大小，保留通道和 Z 层。")
-    ttk.Button(actions, text="使用 px", width=0, command=lambda: pixel.set("")).pack(side="left", padx=(6, 0))
-    note = ttk.Label(body, style="Hint.TLabel", wraplength=390)
+    ui.Button(actions, text="使用 px", width=0, command=lambda: pixel.set("")).pack(side="left", padx=(6, 0))
+    note = ui.Label(body, style="Hint.TLabel", wraplength=390)
     note.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 12))
 
     def set_roles():
@@ -177,9 +179,9 @@ def edit_source(panel, key):
 
     commands = ttk.Frame(body, style="Card.TFrame")
     commands.grid(row=10, column=0, columnspan=2, sticky="ew")
-    ttk.Button(commands, text="恢复文件默认值", command=reset).pack(side="left")
-    ttk.Button(commands, text="应用", style="Primary.TButton", command=save).pack(side="right")
-    ttk.Button(commands, text="取消", command=win.destroy).pack(side="right", padx=6)
+    ui.Button(commands, text="恢复文件默认值", command=reset).pack(side="left")
+    ui.Button(commands, text="应用", style="Primary.TButton", command=save).pack(side="right")
+    ui.Button(commands, text="取消", command=win.destroy).pack(side="right", padx=6)
     win.bind("<Escape>", lambda _: win.destroy())
     win.bind("<Return>", save)
     win.grab_set()
@@ -202,18 +204,18 @@ def edit(panel, *, tracking_tab=False):
     original_sources = tuple(panel.app.sources.items())
     original_run = (id(panel.trial), panel.finished, panel.app.handled_web_job)
     win = tk.Toplevel(panel)
-    win.title("更多设置 · 当前项目")
+    win.title(tr("更多设置 · 当前项目"))
     win.transient(panel.app.root)
     tabs = ttk.Notebook(win)
     tabs.pack(fill="both", expand=True, padx=10, pady=(10, 0))
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="关键帧与统计对象")
+    tabs.add(body, text=tr("关键帧与统计对象"))
     body.columnconfigure(1, weight=1)
     config = dict(panel.strategy)
     entries = {}
 
     def label(row, title):
-        ttk.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=3)
+        ui.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=3)
 
     def entry(row, title, value):
         label(row, title)
@@ -223,7 +225,7 @@ def edit(panel, *, tracking_tab=False):
 
     def combo(row, title, labels, index=0):
         label(row, title)
-        box = ttk.Combobox(body, values=labels, state="readonly", width=30)
+        box = ui.Choice(body, values=labels, state="readonly", width=30)
         box.current(index)
         box.grid(row=row, column=1, sticky="ew", pady=3)
         return box
@@ -250,13 +252,13 @@ def edit(panel, *, tracking_tab=False):
     mode.bind("<<ComboboxSelected>>", sync_reference)
     sync_reference()
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="分割与定量")
+    tabs.add(body, text=tr("分割与定量"))
     body.columnconfigure(1, weight=1)
     policy = combo(0, "检测偏好", tuple(DETECTION_POLICIES.values()),
                    tuple(DETECTION_POLICIES).index(config.get("detection_policy", "balanced")))
     hint(policy, "与主窗口共用策略。未手动指定清晰度时同步推荐筛选条件。")
     indicator = tk.StringVar(win)
-    ttk.Label(body, textvariable=indicator, style="Hint.TLabel").grid(row=1, columnspan=2, sticky="w")
+    ui.Label(body, textvariable=indicator, style="Hint.TLabel").grid(row=1, columnspan=2, sticky="w")
     captions = {
         "candidate_mode": "① 分析对象与找球方法",
         "segmentation_strategy": "② 边界怎么画",
@@ -302,12 +304,12 @@ def edit(panel, *, tracking_tab=False):
     for i in range(11, 14):
         hint(body.grid_slaves(row=i, column=1)[0], "原图像素，0–20，步长 0.5。内外宽不能同时为零。")
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="追踪与接回")
+    tabs.add(body, text=tr("追踪与接回"))
     if tracking_tab:
         tabs.select(body)
     body.columnconfigure(1, weight=1)
     enabled = tk.BooleanVar(win, panel.relink["enabled"])
-    ttk.Checkbutton(body, text="自动断轨接回（新分析默认开启）", variable=enabled).grid(
+    ui.Checkbutton(body, text="自动断轨接回（新分析默认开启）", variable=enabled).grid(
         row=0, columnspan=2, sticky="w", pady=5
     )
     controls = {}
@@ -323,7 +325,7 @@ def edit(panel, *, tracking_tab=False):
         controls[key] = (entry(row, title, f"{panel.relink[key] * mult:g}"), mult)
     hint(body.grid_slaves(row=1, column=1)[0], "0 帧允许接回相邻两帧。同帧共存或身份有竞争时保留原编号。")
     hint(body.grid_slaves(row=4, column=1)[0], "提高相似度门槛，会减少接回。")
-    profile = combo(5, "追踪匹配策略", panel.profile_box.cget("values"), panel.profile_box.current())
+    profile = combo(5, "追踪匹配策略", panel.profile_box.choices, panel.profile_box.current())
     hint(profile, "匹配决定相邻帧如何沿用编号。接回力度另行控制中断的轨迹能否相连。")
     level = relink_level(panel.relink)
     strength = combo(6, "接回力度", ["自定义", *map(str, range(11)), "11 · 加强", "12 · 长缺口"], 0 if level is None else level + 1)
@@ -345,7 +347,7 @@ def edit(panel, *, tracking_tab=False):
         variable.trace_add("write", lambda *_: strength.current(0))
 
     body = ttk.Frame(tabs, padding=10)
-    tabs.add(body, text="筛选与运行")
+    tabs.add(body, text=tr("筛选与运行"))
     body.columnconfigure(1, weight=1)
     clear = tk.BooleanVar(win, panel.clear_only.get())
     manual = panel.manual_clarity
@@ -374,16 +376,16 @@ def edit(panel, *, tracking_tab=False):
     strictness.enable(clear.get())
     strictness.grid(row=0, column=1, sticky="w")
     clear.trace_add("write", lambda *_: strictness.enable(clear.get()))
-    ttk.Checkbutton(body, text="仅清晰单球", variable=clear, command=changed_clarity).grid(row=0, column=0, sticky="w")
+    ui.Checkbutton(body, text="仅清晰单球", variable=clear, command=changed_clarity).grid(row=0, column=0, sticky="w")
     policy.bind("<<ComboboxSelected>>", policy_changed)
     menus["candidate_mode"][0].bind("<<ComboboxSelected>>", policy_changed)
     for k in ("segmentation_strategy", "area_boundary"):
         menus[k][0].bind("<<ComboboxSelected>>", lambda event: show_policy())
     show_policy()
     stability_levels = panel.admission_modes
-    stable = combo(1, "轨迹入选", panel.admission_box.cget("values"), stability_levels.index(panel.stability))
+    stable = combo(1, "轨迹入选", panel.admission_box.choices, stability_levels.index(panel.stability))
     limit = tk.BooleanVar(win, panel.limit_enabled.get())
-    ttk.Checkbutton(body, text="按质量优选", variable=limit).grid(row=2, column=0, sticky="w")
+    ui.Checkbutton(body, text="按质量优选", variable=limit).grid(row=2, column=0, sticky="w")
     top_n = tk.StringVar(win, panel.limit_value.get())
     box = ttk.Spinbox(body, textvariable=top_n, from_=1, to=500, width=9)
     box.grid(row=2, column=1, sticky="w")
@@ -397,12 +399,12 @@ def edit(panel, *, tracking_tab=False):
         sizes[unit] = [tk.StringVar(win, v.get()) for v in panel.ranges[unit]]
         for j, var in enumerate(sizes[unit]):
             if j:
-                ttk.Label(bounds, text=" 至 ").pack(side="left")
+                ui.Label(bounds, text=" 至 ").pack(side="left")
             control = ttk.Entry(bounds, textvariable=var, width=9)
             control.pack(side="left")
             hint(control, "按正式统计的等效直径筛选。固定编号时按入组帧判断。0 或留空表示该端不限。")
     trial_count = entry(6, "试跑帧数（3–10）", panel.trial_count.get())
-    ttk.Label(body, text="按视野应用筛选，完整复核仍可调整。").grid(row=8, columnspan=2, sticky="w", pady=8)
+    ui.Label(body, text="按视野应用筛选，完整复核仍可调整。").grid(row=8, columnspan=2, sticky="w", pady=8)
     # Widgets are exposed for keyboard/UI tests without storing a second set of run settings.
     win.tabs = tabs
 
@@ -474,7 +476,7 @@ def edit(panel, *, tracking_tab=False):
         try:
             strategy, target, relink, regions, n, ranges = read_form()
         except (ValueError, OverflowError) as exc:
-            messagebox.showwarning("请检查分析设置", str(exc), parent=win)
+            messagebox.showwarning(tr("请检查分析设置"), tr(str(exc)), parent=win)
             return
         # Validate the entire draft before changing any live controls. Launch
         # through SimplePanel so trials, full runs and resumed runs share one snapshot.
@@ -514,20 +516,20 @@ def edit(panel, *, tracking_tab=False):
     current = panel.run_settings()
     prior = panel.saved_run[1] if panel.update_source(False, current) else None
     if prior:
-        note = ttk.Label(win, wraplength=465, style="Hint.TLabel")
+        note = ui.Label(win, wraplength=465, style="Hint.TLabel")
         note.pack(fill="x", padx=12, pady=(4, 0))
     footer = ttk.Frame(win, padding=10)
     footer.pack(fill="x")
-    ttk.Button(footer, text="恢复默认", command=reset).pack(side="left")
+    ui.Button(footer, text="恢复默认", command=reset).pack(side="left")
     if panel.app.sources:
-        launch = ttk.Button(footer, text="运行全段并复核", command=lambda: save("full"),
+        launch = ui.Button(footer, text="运行全段并复核", command=lambda: save("full"),
                             style="Primary.TButton")
         launch.pack(side="right")
-        ttk.Button(footer, text="试跑", command=lambda: save("trial")).pack(side="right", padx=4)
-    keep = ttk.Button(footer, text="仅保存设置", command=save)
+        ui.Button(footer, text="试跑", command=lambda: save("trial")).pack(side="right", padx=4)
+    keep = ui.Button(footer, text="仅保存设置", command=save)
     keep.pack(side="right")
     hint(keep, "将设置带回主窗口，暂不计算。关闭项目前请运行分析或更新复核结果。")
-    ttk.Button(footer, text="取消", command=win.destroy).pack(side="right", padx=5)
+    ui.Button(footer, text="取消", command=win.destroy).pack(side="right", padx=5)
     if prior:
         counts = [int(panel.app.tree.item(key, "values")[1]) for key, _ in current.inputs]
 

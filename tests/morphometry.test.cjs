@@ -44,7 +44,14 @@ function report(t,query="",empty=false,layerTest=false,configure=null){
       stroke(){strokes.push({from:this.from,to:this.to,dashes:this.dashes,color:this.strokeStyle});}};
     window.HTMLCanvasElement.prototype.getContext=()=>ctx;
   }
-  window.eval(doc.scripts[1].textContent);
+  // Execute only the report program and its bundled UI resources. The embedded
+  // study is JSON, and the language scripts run after the parser just as in Edge.
+  for(const script of doc.querySelectorAll("script:not([src]):not([type])"))window.eval(script.textContent);
+  for(const script of doc.querySelectorAll("script[src][defer]")){
+    const file=script.getAttribute("src");
+    assert.match(file,/^\.\.\/(ui_words|review_words|ui_locale)\.js$/);
+    window.eval(fs.readFileSync(path.join(__dirname,"../viewer",path.basename(file)),"utf8"));
+  }
   const el=id=>doc.getElementById(id);
   const change=(id,value)=>{const o=el(id);o.value=value;o.dispatchEvent(new window.Event("change"));};
   return {el,doc,window,change,requests,strokes,images};
@@ -273,4 +280,22 @@ test("offline track CSV quotes labels, exports denominators and leaves original 
   assert.match(rows[0],/身份明确且已分类帧数/);
   assert.match(rows[1],/^"03_00","'=A,""视野""","仅入选","03_00_G01","杆状型","70","3","3","4","75","1","1","1","25","3","75","0","0","0","0"$/);
   assert.equal(el("morph-data").textContent,original);
+});
+
+test("changing report language preserves selected ID, measurements, shape filters and the CSV source",async t=>{
+  const {doc,el}=report(t,"?field=03_00&guv=03_00_G01&frame=3");
+  const values=()=>Array.from(doc.querySelectorAll("select,input"),x=>[x.id,x.value,x.checked]);
+  const initial=values(),source=el("morph-data").textContent;
+  const original=doc.querySelector("h1").textContent;
+  el("ui-language").click();await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(doc.documentElement.lang,"en");
+  assert.equal(doc.querySelector("h1").textContent,"Shape and size");
+  assert.deepEqual(values(),initial);
+  assert.equal(el("morph-data").textContent,source);
+  el("next").click();await new Promise(resolve=>setTimeout(resolve,10));
+  const later=el("frame").value;
+  el("ui-language").click();
+  assert.equal(doc.querySelector("h1").textContent,original);
+  assert.equal(el("frame").value,later);
+  assert.equal(el("morph-data").textContent,source);
 });

@@ -2,10 +2,10 @@
 
 window.GUVMountExpertControls=function(host,inline=false){
   if(!host)return;
-  host.innerHTML=`<details id="relink-panel"><summary data-tip="根据位移、直径和图像相似度识别同一颗球，接回原编号。缺测帧留空。">断轨接回 <span id="relink-badge"></span></summary>
+  host.innerHTML=`<details id="relink-panel"><summary data-tip="根据位移、直径和图像相似度识别同一颗球，接回原编号。缺测帧留空。">断轨接回条件 <span id="relink-badge"></span></summary>
 
 <div class="toolRow"><label><input type="checkbox" id="relink-enabled"> 启用断轨接回</label><button id="relink-reset" type="button">使用推荐阈值</button></div>
-<div class="toolRow"><label data-tip="相邻帧间怎样判断同一颗球。严格匹配优先减少串号，允许更大变化适用于位移或尺寸变化较明显的轨迹。断轨后的接回力度另设。">追踪匹配 <select id="fit"><option value="recommended">自动推荐</option><option value="conservative">严格</option><option value="adaptive">允许更大变化</option><option value="legacy">传统匹配</option></select></label></div><div class="relink-controls">
+<div class="toolRow"><label data-tip="相邻帧间怎样判断同一颗球。严格匹配优先减少串号，允许更大变化适用于位移或尺寸变化较明显的轨迹。断轨后的接回力度另设。">相邻帧匹配 <select id="fit"><option value="recommended">自动推荐</option><option value="conservative">严格</option><option value="adaptive">允许更大变化</option><option value="legacy">传统匹配</option></select></label></div><div class="relink-controls">
   <div><label>最长缺测间隔<span><input id="relink-max_gap" type="number" min="0" max="12" step="1" required> 帧</span></label><input id="relink-max_gap-bar" aria-label="空帧上限滑杆" type="range" min="0" max="12" step="1"></div>
   <div><label>漂移校正后的最大位移<span><input id="relink-max_shift" type="number" min="0.1" max="1.5" step="any" required> 倍半径</span></label><input id="relink-max_shift-bar" aria-label="位移上限滑杆" type="range" min="0.1" max="1.5" step=".01"></div>
   <div><label>最大直径变化<span><input id="relink-max_size_change" type="number" min="5" max="80" step="any" required> %</span></label><input id="relink-max_size_change-bar" aria-label="直径变化上限滑杆" type="range" min="5" max="80" step=".1"></div>
@@ -27,8 +27,8 @@ window.GUVMountExpertControls=function(host,inline=false){
 <details class="subtools" id="strategyPanel"><summary>检测、轮廓与测量参数</summary>
 <p class="hint" id="actualParams"></p><div class="strategyGrid">
 <label data-tip="用这些原始帧比较找球策略。留空自动选择。">校准关键帧 <input id="keyframes" type="text" placeholder="自动，可输入 1,3,5" autocomplete="off"></label>
-<label data-tip="调整查找候选的偏好。这里不会替你修改已保存的清晰单球筛选。">检测偏好 <select id="detection_policy"></select></label><label data-tip="决定去找哪些目标。圆球为主时逐视野自动选方法，含杆状或异形时沿原图找闭合轮廓。改动需要重找，编号可能变化。">分析对象 <select id="candidate_mode"></select></label>
-<label data-tip="决定目标边界画在哪里。膜亮环可选膜峰，内部亮可选外侧梯度。杆状目标建议跟随实际轮廓。这里不改变膜区取样宽度。">边界怎么画 <select id="segmentation_strategy"></select></label>
+<label data-tip="调整查找候选的偏好。这里不会替你修改已保存的清晰单球筛选。">检测侧重 <select id="detection_policy"></select></label><label data-tip="决定去找哪些目标。圆球为主时逐视野自动选方法，含杆状或异形时沿原图找闭合轮廓。改动需要重找，编号可能变化。">目标形状 <select id="candidate_mode"></select></label>
+<label data-tip="决定目标边界画在哪里。膜亮环可选膜峰，内部亮可选外侧梯度。杆状目标建议跟随实际轮廓。这里不改变膜区取样宽度。">轮廓提取 <select id="segmentation_strategy"></select></label>
 <label data-tip="默认从已画的轮廓计算面积和等效直径。只有希望定位边界与面积边界不同时才需另选。">面积用哪条边 <select id="area_boundary"></select></label>
 <label>检测灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
 <label>圆心定位 <select id="center_method"></select></label>
@@ -369,7 +369,10 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
   const showTarget=window.GUVTargetHelp(el,byId("flow-clear"),edit);
   function showUsed(f){
     const t=f.smartTuning||{},pick=t.selected||{},profile=f.trackingProfile||{};
-    const names=(id,value)=>[...el(id).options].find(o=>o.value===value)?.textContent||value||"未记录";
+    const names=(id,value)=>{
+      const opt=[...el(id).options].find(o=>o.value===value);
+      return window.GUVLocale?.sourceText(opt)||opt?.textContent||value||"未记录";
+    };
     const ch=f.smartLocator?.name||f.channels?.find(c=>String(c.id)===String(f.locator))?.name;
     const method=f.candidateMode||pick.candidate_mode,outline=f.outlineMethod||pick.segmentation_strategy;
     const edge=f.areaBoundary||pick.area_boundary;
@@ -400,7 +403,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       segmentation_strategy:"分割方法",sensitivity:"灵敏度",area_boundary:"面积边界",center_method:"圆心",
       keyframes:"校准帧",smart_bridge:"单帧缺口核对",core:"核心半径比例"}[k]||k));
     if(profile.requested&&profile.requested!=="recommended")specified.push("追踪匹配");
-    byId("method-origin").textContent=!f.smartTuning?"本视野已用":specified.length||f.smartLocator?.fixed?"本视野已用（含指定项）":"本视野智能选择";
+    byId("method-origin").textContent=!f.smartTuning?"实际方法":specified.length||f.smartLocator?.fixed?"实际方法（部分手选）":"本视野自动选择";
     if(specified.length)line("本版指定项",specified.join("、"));
     if(t.trials?.length||t.outline_trials?.length){
       line("代表帧比较","只展示已有评分，分数用于选择方案，不能当作识别准确率。");

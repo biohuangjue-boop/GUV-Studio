@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from guvstudio.core.models import Cancelled
+from guvstudio.selection.quality import RANKING_VERSION
 from guvstudio.measurement import region_policy, region_signal
 from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.smart import calibration_seeds, run, saved_relink_version, write_landing
@@ -88,6 +89,7 @@ def _rescreen(project, settings, progress, check, *, sources=None):
             relink=settings["relink"],
             topN=settings["topN"],
             quality=settings["quality"],
+            qualityVersion=RANKING_VERSION,
             stability=settings["stability"],
         )
         study["smartAnalysis"].update(
@@ -155,6 +157,7 @@ def _rescreen(project, settings, progress, check, *, sources=None):
             relink=settings["relink"],
             topN=settings["topN"],
             quality=settings["quality"],
+            qualityVersion=RANKING_VERSION,
             stability=settings["stability"],
             excludedIds=study["simpleAnalysis"].get("excludedIds", {}),
             includedIds=study["simpleAnalysis"].get("includedIds", {}),

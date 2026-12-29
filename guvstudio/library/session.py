@@ -11,7 +11,7 @@ from guvstudio.project.templates import VIEWER
 from guvstudio.review.session import TYPES, _Handler, _Loopback
 
 ASSETS = frozenset(
-    {"library.html", "library.js", "library.css", "experiment_template.js", "experiment_template.css"}
+    {"ui_words.js", "review_words.js", "ui_locale.js", "workspace_ui.css", "library.html", "library.js", "library.css", "experiment_template.js", "experiment_template.css"}
 )
 
 
@@ -205,6 +205,10 @@ class LibraryHandler(_Handler):
             return
         target = VIEWER / parts[0]
         data = target.read_bytes()
+        if parts == ["ui_locale.js"]:
+            from guvstudio.language import page_language
+
+            data = page_language() + data
         self._headers(200, TYPES[target.suffix], len(data))
         if self.command != "HEAD":
             self.wfile.write(data)

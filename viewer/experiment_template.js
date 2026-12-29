@@ -255,7 +255,7 @@
           const current=active.element.querySelector('.gex-time [data-field="'+key+'"]');
           if(current)next.timing[key]=current.value;
         }
-        if(!window.confirm("用所选模板替换相对时间、脂质、DNA、染料和渗透条件？当前实验的日期、开始时间、人员、补充条件及结果保留。"))return;
+        if(!window.confirm(window.GUVLocale?.translate("用所选模板替换相对时间、脂质、DNA、染料和渗透条件？当前实验的日期、开始时间、人员、补充条件及结果保留。")??"用所选模板替换相对时间、脂质、DNA、染料和渗透条件？当前实验的日期、开始时间、人员、补充条件及结果保留。"))return;
         const fresh=editor(next,options);
         active.element.replaceWith(fresh.element);active=fresh;
         element.dispatchEvent(new Event("input",{bubbles:true}));

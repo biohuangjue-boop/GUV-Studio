@@ -8,7 +8,10 @@
   <title>GUV 追踪复核</title>
   <link rel="stylesheet" href="viewer.css">
   <link rel="stylesheet" href="control_help.css">
-  <script src="control_help.js" defer></script>
+    <script defer src="ui_words.js"></script>
+  <script defer src="review_words.js"></script>
+  <script defer src="ui_locale.js"></script>
+<script src="control_help.js" defer></script>
   <script src="data/study.js" defer></script>
   <script src="review_marks.js" defer></script>
   <script src="relink_review.js" defer></script>
@@ -38,7 +41,9 @@
   <link rel="stylesheet" href="experiment_review.css">
   <script src="experiment_template.js" defer></script>
   <script src="experiment_review.js" defer></script>
+  <script defer src="review_nav.js"></script>
   <script src="viewer.js" defer></script>
+  <link rel="stylesheet" href="workspace_ui.css">
 </head>
 <body>
   <style>
@@ -163,10 +168,11 @@
   </script>
   <header class="masthead">
     <div>
-      <p class="study" id="study-name"></p>
-      <h1>GUV 追踪复核</h1>
+      <p class="study" translate="no" id="study-name"></p>
+      <h1>GUV Studio</h1>
     </div>
-    <div class="metrics" data-tip="全部视野累计的帧数与轨迹编号数。一个球断轨后可能产生多个编号。当前帧入选数见图像上方。"><span>项目合计</span><span><b id="total-frames">—</b> 帧</span><span><b id="total-tracks">—</b> 个轨迹编号</span></div>
+    <div class="metrics" tabindex="0" data-tip="全部视野累计的帧数与轨迹编号数。一个球断轨后可能产生多个编号。当前帧入选数见图像上方。"><span>项目合计</span><span><b id="total-frames">—</b> <span>帧</span></span><span><b id="total-tracks">—</b> 个轨迹编号</span></div>
+    <button type="button" id="ui-language" translate="no" lang="en">English</button>
   </header>
   <nav class="navigation" aria-label="页面">
     <button data-page="viewer" aria-current="page">追踪复核</button>
@@ -177,8 +183,16 @@
     <a id="smart-link" href="智能分析结果.html" hidden>智能分析结果 ↗</a>
     <a id="postselect-link" href="筛选后导出.html" hidden>筛选后导出 ↗</a>
     <a id="compare-link" href="参数与追踪复核.html" hidden>参数与追踪对比 ↗</a>
+    <button id="task-finder" type="button" aria-haspopup="dialog" data-tip="按目的找功能，例如固定同一批球、改轮廓、比较膜和内部。按 ? 也能打开。">找功能</button>
     <a class="manual-link" href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a>
   </nav>
+  <dialog id="task-guide" aria-labelledby="task-guide-title">
+    <div class="guide-heading"><h2 id="task-guide-title">你想做什么？</h2><button id="task-close" type="button" aria-label="关闭指引">×</button></div>
+    <input type="search" id="task-query" placeholder="试试搜索「直径」「漏检」或 GFP" aria-label="搜索功能">
+    <div id="task-matches"></div>
+    <p id="task-empty" hidden>没有找到这个词。可以试试「追踪」「轮廓」或「导出」。</p>
+    <footer>选择一项会定位到对应控件，不会修改参数。</footer>
+  </dialog>
   <main>
     <section id="experiment" aria-label="实验与条件" hidden></section>
     <section id="flow-panel" class="panel flow-panel" hidden aria-labelledby="flow-title">
@@ -187,7 +201,7 @@
         <span id="flow-version" hidden></span><span id="flow-settings" hidden></span></div>
       <div class="flow-actions">
         <details id="scope-menu" class="action-menu" hidden>
-          <summary>统计范围　<span id="flow-scope-label"></span></summary>
+          <summary data-tip="每帧重新选球，或固定同一组编号观察变化。先把时间轴停在要用的帧，再展开选择。">统计范围　<span id="flow-scope-label"></span></summary>
           <div>
         <button type="button" id="flow-start-here" class="soft" hidden data-tip="含本帧。按此后每帧的实测选球，后来出现的球也可入选。稳定性和优选排名只使用这个时段。其他视野沿用已设帧，默认首帧。">从本帧起逐帧统计</button>
         <button type="button" id="flow-anchor-here" class="soft" hidden data-tip="只取当前帧入组的编号，从这一帧开始统计。后续新出现的球不加入。">以本帧入组，只向后统计</button>
@@ -195,29 +209,31 @@
         <button type="button" id="flow-all" class="soft" hidden data-tip="所有视野恢复按帧选球。">恢复逐帧选球</button>
           <p class="hint" id="scope-context"></p></div>
         </details>
-        <label id="event-toggle" hidden data-tip="从入选轨迹中检测明显的直径变化和邻近球的协同变化，无需重跑图像。"><input type="checkbox" id="event-enabled"> Event 检测</label>
-        <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert">高级设置</button>
+        <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert" data-tip="更改分割、面积边界、追踪规则或试跑设置。查看预计计算范围后再应用。">分析设置</button>
+        <details class="action-menu" id="extra-menu">
+          <summary data-tip="可选分析。选择形状指标或检测变大、变小及邻球同步变化。">形状与事件</summary>
+          <div>
+        <label id="event-toggle" hidden data-tip="从入选轨迹中检测明显的直径变化和邻近球的协同变化，无需重跑图像。"><input type="checkbox" id="event-enabled"> 检测直径变化</label>
         <label id="shape-option" hidden data-tip="只决定正式统计导出哪些形状结果。不会重找目标或改变入选名单。基础含周长、圆度和长宽比，详细再测卡尺径与椭圆轴并分类。">
-          形状导出 <select id="shape-mode" aria-label="正式形状统计"><option value="off">关闭</option><option value="basic">基础指标</option><option value="cluster">详细测量与分类</option></select>
+          形状统计 <select id="shape-mode" aria-label="正式形状统计"><option value="off">关闭</option><option value="basic">基础指标</option><option value="cluster">详细测量与分类</option></select>
         </label>
         <a id="shape-result" hidden href="正式统计/形态分类.html" target="_blank" rel="noopener">已保存的分类 ↗</a>
-        <button type="button" id="shape-group" class="soft" hidden data-tip="随时预览已有轮廓的长宽比、圆度、周长和面积。即使关闭形状导出，也可查看。">看形状曲线</button>
-        <button type="button" id="custom-export" hidden class="soft" data-tip="选择关注的尺寸、数量和信号，查看简表并下载 CSV。完整结果保留。">自定义简表</button>
+        <button type="button" id="shape-group" class="soft" hidden data-tip="随时预览已有轮廓的长宽比、圆度、周长和面积。即使关闭形状统计，也可查看。">查看形状曲线</button>
+          </div>
+        </details>
         <details id="export-menu" class="action-menu">
-          <summary>导出与更多</summary>
+          <summary data-tip="直接下载当前结果，或查看轨迹、成像和人工修正记录。">导出数据</summary>
           <div>
+        <button type="button" id="custom-export" hidden class="soft" data-tip="选择关注的尺寸、数量和信号，查看简表并下载 CSV。完整结果保留。">按需选择列并下载 CSV</button>
         <button id="download-single" type="button" hidden data-tip="仅导出当前选中编号的原始实测，标明每帧是否入选。">导出当前单球 CSV</button>
         <a id="contour-audit" href="results/人工轮廓修正记录.csv" download hidden>轮廓修正记录 CSV</a>
         <button id="download" type="button" hidden data-tip="导出所有视野内每个入选编号的逐帧、逐通道实测数据。">导出入选明细 CSV</button>
         <button id="primary" type="button" hidden data-tip="按当前名单汇总每个视野、每帧和每个通道的实测值。">导出入选组汇总 CSV</button>
         <button id="tail-download" type="button" hidden data-tip="导出本视野提前结束的原始轨迹、已检查的帧和可疑编号。包含未入选轨迹，不改变统计。">轨迹末端核查 CSV</button>
         <a id="acquisition-download" href="results/成像参数.csv" download hidden data-tip="按视野、原始帧、Z 层和定量通道导出。未记录的参数留空。">成像参数 CSV</a>
-        <a id="candidate-history" href="候选与版本.html" hidden>候选与版本</a>
-        <a id="sync-review" href="参数与追踪复核.html" target="_blank" rel="noopener" hidden data-tip="使用此版本已保存的测量和编号，比较两套筛选与追踪设置。">并排回放两套设置 ↗</a>
-        <button id="flow-recover" type="button" class="soft" data-tip="按已保存的参数核对原图，保留旧版。按实际轮廓时，只补查两侧已有同一编号的 1–2 帧缺口。需要更新轨迹和测量，可能耗时数分钟。" hidden>补找漏检</button>
           </div>
         </details>
-        <button type="button" id="flow-apply" class="primary" hidden>保存新版本并复核</button><button id="flow-confirm" type="button" class="primary" hidden>生成正式统计</button>
+        <button type="button" id="flow-apply" data-tip="按上方的设置生成新版本。先核对下方的修改项和计算范围。当前项目保留。" class="primary" hidden>保存新版本并复核</button><button id="flow-confirm" data-tip="按当前名单生成逐帧汇总、单球明细和趋势图，保存为独立版本。原项目保留。" type="button" class="primary" hidden>生成正式统计</button>
         <a id="flow-results" href="正式统计/index.html" hidden>正式统计</a>
         <a id="group" class="group-link" hidden>入选组趋势 ↗</a>
         <a id="flow-next" hidden></a><button id="flow-use-saved" type="button" class="soft" hidden>撤销参数修改</button></div>
@@ -226,12 +242,9 @@
           <strong id="method-origin">本视野已用</strong>
           <span id="method-used"></span>
           <details id="method-details">
-            <summary>选择依据</summary>
+            <summary data-tip="看软件比较过哪些方法、为什么选择当前参数。评分只用于比较方法。">选择依据</summary>
             <div id="method-evidence"></div>
           </details>
-        </div>
-        <div id="method-controls" aria-label="调整分析方法">
-          <span class="hint" data-tip="下面改动对项目内所有视野生效。更换对象和边界后，需要应用才能在主图看到新轮廓。">全项目</span>
         </div>
         <div id="target-hint" hidden><span id="target-text" role="status"></span>
           <button class="soft" type="button" id="target-fix" hidden></button>
@@ -252,7 +265,10 @@
       </details>
       <a id="transfer-audit" href="results/手动修改核对.csv" download hidden></a>
       <div id="review-expert" hidden role="region" aria-label="高级设置">
-        <div class="expert-close-row"><strong>高级设置</strong><button type="button" class="soft" id="expert-close">返回复核 ×</button></div>
+        <div class="expert-close-row"><strong>分析设置</strong><button type="button" class="soft" id="expert-close">返回复核 ×</button></div>
+        <div id="method-controls" aria-label="调整分析方法">
+          <span class="hint" data-tip="下面改动对项目内所有视野生效。更换对象和边界后，需要应用才能在主图看到新轮廓。">所有视野</span>
+        </div>
         <div id="expert-controls"></div>
         <div id="expert-preflight"><label>首视野试跑 <input type="number" id="expert-frames" min="3" max="10" step="1" value="3" required> 帧</label>
           <label>本项目进程上限 <input title="1–32，受桌面端共享上限、内存和可并行帧数限制" id="expert-workers" type="number" min="1" max="32" step="1" required></label>
@@ -298,7 +314,7 @@
     <section id="viewer" class="workspace">
       <aside class="panel sidebar">
         <div class="section-head"><h2>视野与编号</h2><button type="button" id="undo" class="text-button" hidden disabled>撤销</button></div>
-        <select id="field" aria-label="文件与视野"></select>
+        <select id="field" translate="no" aria-label="文件与视野"></select>
         
         <form id="search">
           <input id="lookup" type="search" list="ids" aria-label="按编号查找" placeholder="查找编号，如 G07">
@@ -308,17 +324,23 @@
         <p id="search-status" class="hint" aria-live="polite"></p>
         <div class="list-heading"><label><input type="checkbox" id="include-supp"> 补样</label></div>
         <label id="open-filter-label" hidden><span class="sr-only">显示编号</span>
-          <select id="open-filter"><option value="visible">当帧实测</option><option value="selected">只看当帧入选</option><option value="uncertain">当帧身份待定</option><option value="all">全段全部编号</option></select>
+          <select id="open-filter" data-tip="只改变左侧显示的编号。想更改统计名单，请用筛选条件或编号旁的加入、移除按钮。"><option value="visible">当帧实测</option><option value="selected">只看当帧入选</option><option value="uncertain">当帧身份待定</option><option value="all">全段全部编号</option></select>
         </label>
-        <div class="gap-actions">
+        <details id="gap-tools">
+          <summary data-tip="按编号查看追踪中断、原图补测及重新识别的选项。">核查轨迹与补检</summary>
+          <div class="gap-actions">
         <button id="inspect-bracket" type="button" class="soft" hidden data-tip="点击逐个定位补测结果。只保留原图上有边界支持且没有编号冲突的帧。环边补测范围取决于接回力度。">查看缺口补测</button>
         <button id="inspect-tail" type="button" class="soft" hidden data-tip="逐条并排查看最后实测和后续画面。优先显示疑似漏检或换号。核查覆盖本视野全部提前结束的可核查编号，不受入选名单限制。">检查提前结束</button>
-        </div>
+        <a id="candidate-history" href="候选与版本.html" hidden>候选与版本</a>
+        <a id="sync-review" href="参数与追踪复核.html" target="_blank" rel="noopener" hidden data-tip="使用此版本已保存的测量和编号，比较两套筛选与追踪设置。">并排回放两套设置 ↗</a>
+        <button id="flow-recover" type="button" class="soft" data-tip="按已保存的参数核对原图，保留旧版。按实际轮廓时，只补查两侧已有同一编号的 1–2 帧缺口。需要更新轨迹和测量，可能耗时数分钟。" hidden>补找漏检</button>
+          </div>
+        </details>
         <div id="roster" hidden>
             <div class="tabs">
-              <button id="kept" type="button" aria-pressed="true">入选编号 <b></b></button>
-              <button id="candidates" type="button" aria-pressed="false">未入选 <b></b></button>
-              <button id="removed" type="button" aria-pressed="false">已移除 <b></b></button>
+              <button id="kept" data-tip="当前视野内至少有一帧入选的编号。要只看这一帧，用上方的显示范围。" type="button" aria-pressed="true">入选编号 <b></b></button>
+              <button id="candidates" data-tip="未通过自动筛选的编号。选中后核对原图，可手动加入。" type="button" aria-pressed="false">未入选 <b></b></button>
+              <button id="removed" data-tip="手动移除的编号。可在这里恢复，原始测量仍保留。" type="button" aria-pressed="false">已移除 <b></b></button>
             </div>
           <p id="roster-scope" class="hint"></p>
           <div id="tracks" class="tracks" aria-label="入选名单"></div>
@@ -351,28 +373,29 @@
             <div class="frame-overview" tabindex="0" data-tip-source="selection-count">
               <span>本帧检出 <b id="frame-found"></b></span>
               <span data-tip="直径范围内符合清晰单球条件的数量，未按稳定性、固定编号或手动名单筛选。关闭清晰单球筛选时只供参考，入选数可以更多。"><span id="frame-clear-caption">清晰单球</span> <b id="frame-clear"></b></span>
-              <span class="active">入选 <b id="frame-in"></b></span>
+              <span class="active">本帧入选 <b id="frame-in"></b></span>
               <span id="frame-extra"></span>
             </div>
             <strong id="selection-count" class="sr-only"></strong><button class="help" type="button" data-tip-source="stability-guide selection-count" aria-label="计数和追踪规则">?</button>
-            <button type="button" class="text-button" id="toggle-filters" aria-controls="main-filters" aria-expanded="true">收起筛选</button>
+            <button type="button" class="text-button" id="toggle-filters" data-tip="按直径、清晰度或连续实测帧数筛选。调整接回力度可尝试关联中断的编号。" aria-controls="main-filters" aria-expanded="true">收起筛选</button>
+            <button type="button" id="filter-summary" aria-controls="main-filters" hidden></button>
             <span id="stability-guide" hidden></span>
             <div id="main-filters">
               <div class="chart-toolbar">
                 <label data-tip="只筛选现有轨迹，不重找或删除原始轮廓。要求近圆、边界清楚且相对独立。想统计杆状、变形或相连目标时建议关闭。"><input type="checkbox" id="flow-clear"> 只选清晰单球</label>
                 <label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口，严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
-                <label>稳定性 <select id="flow-admission" data-tip="连续 2 帧只保留相邻合格实测。按轨迹保留可在前后同号、大小位置稳定时保留 1–3 帧原图弱边缘。只改名单，不补空帧或改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
+                <label>最少实测帧 <select id="flow-admission" data-tip="一颗球至少要出现几次才入选？&#10;选「连续 2 帧」可排除只出现一次的目标。选「按轨迹保留」可在前后同号、位置和大小稳定时保留短暂弱边缘。只改名单，不改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
               </div>
               <div class="diameter-controls">
-                <label>最小等效直径 <input type="number" id="flow-low" data-tip="按正式统计的等效直径筛选。包含下限，填 0 不限。设限后缺少有效尺寸的观测不通过大小筛选。" min="0" step="any"></label>
+                <label>最小等效直径 <input type="number" id="flow-low" data-tip="等效直径是与实测面积相同的圆的直径。&#10;保留大于或等于下限的目标。填 0 表示不限。设限时，缺少尺寸的记录不入选。" min="0" step="any"></label>
                 <input type="range" id="flow-low-bar" min="0" aria-label="最小等效直径滑杆">
-                <label>最大等效直径 <input type="number" id="flow-high" data-tip="按正式统计的等效直径筛选。包含上限，填 0 不限。固定入组时只检查入组帧。" min="0" step="any"></label>
+                <label>最大等效直径 <input type="number" id="flow-high" data-tip="保留等效直径小于或等于上限的目标。&#10;填 0 表示不限。逐帧统计时每帧检查，固定名单时只检查入组帧。" min="0" step="any"></label>
                 <input type="range" id="flow-high-bar" min="0" aria-label="最大等效直径滑杆">
                 <span id="flow-unit"></span>
               </div>
               <div class="chart-toolbar">
-                <label class="tracking-strength-control" data-tip="提高力度可放宽接回阈值，稳定性仍由单独的入选条件控制。">接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
-                <label data-tip="按追踪连续性与原图边界质量排名。合格轨迹不足时按实际数量入选。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
+                <label class="tracking-strength-control" data-tip="同一颗球丢了几帧或换了编号？&#10;提高力度可尝试接回中断的轨迹。相邻目标可能被误接，请核对缺口前后。缺测值不会用插值填充。">断轨接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
+                <label data-tip="怎样优选 70 个编号？&#10;先应用你选择的筛选条件，再按综合分取前 70 名。默认不设最低分或最低帧占比。每个视野单独排名，各帧只统计这些编号的可用记录。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
                 <label id="top-limit-label" data-inline-limit>每视野前 <input id="top-limit" type="number" aria-label="每视野优选编号数" min="1" max="500" step="1" value="70" required> 个</label>
                 <button type="button" class="soft" id="score-help" aria-haspopup="dialog">评分说明</button>
                 <a id="top-apply-link" href="#flow-panel" hidden>查看本次更新</a>
@@ -383,17 +406,26 @@
             <span id="selection-object"></span>
             <button type="button" hidden id="contact-check" class="soft" title="附近两个轮廓短暂合成一个后重新分开。点击回看接触前的图像，仅提示，不改变入选或打分。"></button>
           </div>
-          <details id="top-review" class="top-ranking" hidden><summary>查看轨迹排名与入选依据 <span id="top-badge" class="hint"></span></summary>
-            <p id="legacy-ranking-notice" class="hint" hidden>这是按优选 v3 试算的排名。原先确认的名单请以本版「正式统计」为准，只有重新确认才生成新的统计副本。</p>
+          <section id="rank-insight" aria-label="本视野质量排名" hidden>
+            <div class="rank-overview"><strong id="rank-counts" role="status"></strong><span id="rank-frame"></span></div>
+            <button id="rank-frame-detail" type="button" aria-controls="top-review" hidden></button>
+            <div class="rank-evidence"><button type="button" id="rank-formula" aria-haspopup="dialog"></button><button type="button" id="rank-current" aria-haspopup="dialog" hidden></button></div>
+            <p id="legacy-ranking-notice" class="hint" hidden>当前是新版评分预览。旧版的名单和分数保存在原结果的「正式统计」和「固定数量选球排名.csv」中，重新确认会生成新副本。</p>
+            <div id="rank-short" hidden></div>
+            <button type="button" id="rank-why" hidden>查看未入选的编号</button>
+            <button type="button" id="rank-adjust" hidden>检查筛选条件</button>
+            <button type="button" id="rank-open-pool" hidden>取消形态和帧数限制</button>
+          </section>
+          <details id="top-review" class="top-ranking" hidden><summary>查看全部排名与未入选原因 <span id="top-badge" class="hint"></span></summary>
             <div id="top-rank-content"></div></details>
           <div id="gallery" class="gallery" hidden></div>
           <div class="imagetools">
-            <label>图像通道 <select id="image-channel"></select></label>
+            <label>图像通道 <select id="image-channel" data-tip="只切换当前显示的图像。检测通道决定轮廓，定量通道决定下方的曲线。"></select></label>
             <div class="toggles">
               <label id="excluded-label" hidden data-tip="显示红色排除轮廓和橙色暂缓轮廓。青色为入选，亮圈为当前选中。"><input id="show-excluded" type="checkbox"> 显示未入选</label>
               <label><input id="outline" type="checkbox" checked> 轮廓</label>
               <label><input id="labels" type="checkbox" checked> 编号</label>
-              <label data-tip="橙色带跨过实测边界。可在膜区检测参数中调整向内、向外的宽度。计算时剔除与邻球重叠的像素。"><input id="show-membrane" type="checkbox"> 膜区</label> <label data-tip="青色区域位于膜带以内，与膜带隔开一段距离。计算时剔除与邻球重叠的像素。"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="follow" type="checkbox"> 跟随选中</label>
+              <label data-tip="橙色带跨过实测边界。可在「膜与内部取样」中调整向内、向外的宽度。计算时剔除与邻球重叠的像素。"><input id="show-membrane" type="checkbox"> 膜区</label> <label data-tip="青色区域位于膜带以内，与膜带隔开一段距离。计算时剔除与邻球重叠的像素。"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="follow" type="checkbox"> 跟随选中</label>
               <details class="overlay-options"><summary>更多标记</summary><div>
               <label data-tip="显示拟合圆，切换显示不会改变面积的测量方法。"><input id="fit-circle" type="checkbox"> 拟合圆</label>
               <label data-tip="圆圈跟随追踪中心，半径保持不变。读数取圆内像素均值。"><input id="core" type="checkbox"> 固定核心</label>
@@ -413,7 +445,7 @@
           </details>
           <div class="canvases" id="canvases">
             <figure id="reference-panel">
-              <figcaption><label for="reference-frame">参考帧</label><select id="reference-frame"></select><span id="reference-status"></span></figcaption>
+              <figcaption><label for="reference-frame" data-tip="用于并排看图，不限定统计对象。要固定一组编号，请用顶部的统计范围。">看图对照帧</label><select id="reference-frame"></select><span id="reference-status"></span></figcaption>
               <canvas id="reference-canvas" width="976" height="976" aria-label="参考帧图像，滚轮缩放，拖动平移，点击选择"></canvas>
             </figure>
             <figure>
@@ -421,7 +453,7 @@
               <canvas id="main-canvas" width="976" height="976" aria-label="当前帧图像，滚轮缩放，拖动平移，点击选择"></canvas>
             </figure>
           </div>
-          <div class="image-footer"><span id="channel-key">绿色 EGFP · 洋红 At647</span><button type="button" class="help" aria-label="图像操作" data-tip="滚轮缩放，拖动平移，点击轮廓选择编号。图像用于显示，测量取自原始像素。">?</button><button id="pin" class="text-button" data-tip="只改变并排对照的图像。要限定统计对象，请在高级设置中选择入组对照帧。">设为参考帧</button></div>
+          <div class="image-footer"><span id="channel-key">绿色 EGFP · 洋红 At647</span><button type="button" class="help" aria-label="图像操作" data-tip="滚轮缩放，拖动平移，点击轮廓选择编号。图像用于显示，测量取自原始像素。">?</button><button id="pin" class="text-button" data-tip="只固定并排查看的画面。要跟踪同一批球，在上方「统计范围」中选择以本帧入组。">用本帧对照看图</button></div>
         </section>
         <section id="details" hidden class="panel data" aria-label="所选编号的逐帧实测">
           <div class="heading">
@@ -430,7 +462,7 @@
               <h2 id="selected"></h2>
               <button type="button" id="include-track" class="soft" hidden>加入整条轨迹</button>
               <button type="button" id="mask-frame" class="soft" title="只调整这一帧是否计入统计，保留原始观测和整条轨迹。" hidden>排除本帧</button>
-              <button type="button" id="edit-contour" hidden>修正轮廓</button>
+              <button type="button" id="edit-contour" data-tip="修正当前编号的边界或补画缺测帧。可沿用上一帧并贴合图像边缘，保存后重测。" hidden>修正轮廓</button>
               <p id="contour-source" class="meta" hidden></p>
               <p id="trackInfo" role="status" tabindex="0" class="meta"></p>
               <div id="tail-note" hidden><span id="tail-text" role="status"></span>
@@ -484,7 +516,7 @@
           <summary>原始数据、尺寸明细与复核意见</summary>
           <div class="section-head">
             <div><h2 id="track-title">单个 GUV</h2><p id="track-status" class="hint"></p></div>
-            <button id="add-review" class="primary">记录意见</button>
+            <button id="add-review" data-tip="写下复核意见供同伴查看。要改变实际统计，请修改名单或轮廓。" class="primary">记录意见</button>
           </div>
           <div class="chart-toolbar"><label>定量通道 <select id="trace-channel"></select></label><label for="metric">曲线指标</label><select id="metric"></select><button id="prev-hit" class="soft">上一个实测点</button><button id="next-hit" class="soft">下一个实测点</button></div>
           <p class="hint" id="signal-note" hidden></p>
@@ -505,7 +537,7 @@
         <form id="review-form" class="panel review-form" hidden>
           <div class="section-head"><div><h2 id="review-title">记录复核意见</h2><p id="review-target" class="hint"></p></div><button type="button" id="close-review" class="soft">关闭</button></div>
           <div class="form-grid">
-            <label>复核人<input id="reviewer" maxlength="80" placeholder="姓名或缩写" required></label>
+            <label>复核人<input id="reviewer" translate="no" maxlength="80" placeholder="姓名或缩写" required></label>
             <label>类型<select id="review-type"><option>身份错配</option><option>漏检</option><option>重复检出</option><option>轮廓偏差</option><option>核心区偏移</option><option>通过</option><option>其他</option></select></label>
             <label>对象<select id="review-scope"><option value="object">选中 GUV</option><option value="frame">整张帧</option></select></label>
             <label>建议关联编号<input id="replacement" maxlength="50" placeholder="选填，如 02_00_G07"></label>
@@ -514,7 +546,7 @@
             <label><span id="edit-size-label">建议等效直径</span><input id="edit-d" type="number" min="0.1" step="any"></label>
             <button type="button" class="soft pick" id="pick-center">在当前图上标记中心</button>
           </div>
-          <label>说明<textarea id="review-text" rows="3" maxlength="2000" placeholder="例如第 19 帧应沿左侧的膜环，当前编号落在相邻囊泡上"></textarea></label>
+          <label>说明<textarea id="review-text" translate="no" rows="3" maxlength="2000" placeholder="例如第 19 帧应沿左侧的膜环，当前编号落在相邻囊泡上"></textarea></label>
           <p id="draft-info" class="hint" aria-live="polite"></p>
           <button class="primary">保存意见</button>
         </form>

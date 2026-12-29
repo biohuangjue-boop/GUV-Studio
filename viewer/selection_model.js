@@ -174,7 +174,9 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     const tracks=[...byId.values()];
     for(const track of tracks){
       const number=Number(track.id.split("_G").at(-1));
-      track.qualityRank=pick.ranking?.records.get(number)?.rank??null;
+      const score=pick.ranking?.records.get(number);
+      track.qualityRank=score?.rank??null;
+      track.qualityScore=score?.score??null;
     }
     return tracks.sort((a,b)=>(a.qualityRank??Infinity)-(b.qualityRank??Infinity)||collator.compare(a.id,b.id));
   }

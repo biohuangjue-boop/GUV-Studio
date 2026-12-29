@@ -189,7 +189,7 @@ def definitions(scope):
             ),
             quality_measurement=number(0, 100, default=8, description="Relative weight for measured sizes."),
             quality_min_coverage=number(
-                0, 100, default=50, description="Min eligible % of window, with top_n."
+                0, 100, default=0, description="Optional % of usable frames across the window. 0 means no limit."
             ),
             quality_min_measured=number(0, 100, default=0, description="Min measured % of eligible frames."),
             clear_only={"type": "boolean"},

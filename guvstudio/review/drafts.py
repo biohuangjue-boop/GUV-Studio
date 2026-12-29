@@ -45,8 +45,12 @@ def _version(root):
 
 
 def _validate(value):
-    if not isinstance(value, dict) or set(value) - {"draft", "manual", "event"}:
+    if not isinstance(value, dict) or set(value) - {"draft", "manual", "event", "qualityVersion"}:
         raise ValueError("复核草稿格式无效")
+    if "qualityVersion" in value and (
+        "draft" not in value or type(value["qualityVersion"]) is not int or value["qualityVersion"] != 4
+    ):
+        raise ValueError("优选草稿版本无效")
     if "draft" in value:
         draft = value["draft"]
         if not isinstance(draft, dict) or set(draft) - FILTERS:

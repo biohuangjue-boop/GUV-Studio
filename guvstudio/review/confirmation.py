@@ -127,7 +127,11 @@ def _complete_acquisition(study):
 
 def prepare_selection(study, selection, excluded_ids, included_ids, excluded_observations, check):
     """One selection contract for both confirmation and corrected measurements."""
+    from guvstudio.selection.quality import from_config
+
     opts = study["simpleAnalysis"]
+    opts["quality"] = from_config(opts)
+    opts["qualityVersion"] = METHOD["version"]
     original_cohort = normalize_cohort(opts.get("cohort"), study["fields"])
     old_links = opts.get("relink")
     if selection is not None:

@@ -7,6 +7,8 @@ from queue import Empty, Queue
 from threading import Event, Thread
 from tkinter import filedialog, messagebox, ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio.desktop.files import open_local
 from guvstudio.desktop.help_text import hint
 from guvstudio.project.manifest import STAGES, STUDY, discover, project_location
@@ -16,7 +18,7 @@ class ProjectBrowser(tk.Toplevel):
     def __init__(self, parent, folder, open_project, *, legacy_tools=None, library=None):
         super().__init__(parent)
         self.withdraw()
-        self.title("GUV Studio · 打开项目")
+        self.title(tr("GUV Studio · 打开项目"))
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.destroy)
         self.configure(bg="#EDF3F4")
@@ -34,7 +36,7 @@ class ProjectBrowser(tk.Toplevel):
         self.summary = tk.StringVar(self)
         self.details = tk.StringVar(self)
         self.query = tk.StringVar(self)
-        self.category = tk.StringVar(self, value="全部阶段")
+        self.category = tk.StringVar(self, value=tr("全部阶段"))
         self.filter_values = {"全部阶段": "", **{v: k for k, v in STAGES.items()}}
         self._build()
         self.query.trace_add("write", self.filter)
@@ -62,11 +64,11 @@ class ProjectBrowser(tk.Toplevel):
     def _build(self):
         head = tk.Frame(self, bg="#112D34", padx=18, pady=13)
         head.pack(fill="x")
-        ttk.Button(head, text="选择其他目录…", style="Header.TButton", command=self.choose).pack(side="right")
-        tk.Label(
+        ui.Button(head, text="选择其他目录…", style="Header.TButton", command=self.choose).pack(side="right")
+        ui.PlainLabel(
             head, text="打开项目", fg="white", bg="#112D34", font=("Microsoft YaHei UI", 14, "bold")
         ).pack(side="left")
-        tk.Label(
+        ui.PlainLabel(
             head,
             textvariable=self.path_text,
             anchor="w",
@@ -78,25 +80,25 @@ class ProjectBrowser(tk.Toplevel):
         card.pack(fill="both", expand=True, padx=12, pady=12)
         bar = ttk.Frame(card, style="Card.TFrame")
         bar.pack(fill="x", pady=(0, 10))
-        ttk.Label(bar, text="查找", style="Caption.TLabel").pack(side="left", padx=(0, 8))
+        ui.Label(bar, text="查找", style="Caption.TLabel").pack(side="left", padx=(0, 8))
         self.search = ttk.Entry(bar, textvariable=self.query, width=18)
         self.search.pack(side="left", fill="x", expand=True)
         hint(self.search, "输入数据名、日期或项目目录名。可用空格分开多个词。")
         self.filter_box = ttk.Combobox(
-            bar, state="readonly", values=tuple(self.filter_values), textvariable=self.category, width=12
+            bar, state="readonly", values=tuple(map(tr, self.filter_values)), textvariable=self.category, width=12
         )
         self.filter_box.pack(side="left", padx=(10, 6))
-        ttk.Button(bar, text="刷新", command=self.refresh, width=6).pack(side="left")
+        ui.Button(bar, text="刷新", command=self.refresh, width=6).pack(side="left")
         foot = ttk.Frame(card, style="Card.TFrame")
         foot.pack(side="bottom", fill="x", pady=(12, 0))
-        self.primary = ttk.Button(foot, text="打开复核", style="Primary.TButton", command=self.open_selected)
+        self.primary = ui.Button(foot, text="打开复核", style="Primary.TButton", command=self.open_selected)
         self.primary.pack(side="right")
-        self.report = ttk.Button(foot, text="正式统计", command=lambda: self.open_selected(formal=True))
+        self.report = ui.Button(foot, text="正式统计", command=lambda: self.open_selected(formal=True))
         self.report.pack(side="right", padx=8)
-        self.folder_button = ttk.Button(foot, text="所在文件夹", command=self.open_folder)
+        self.folder_button = ui.Button(foot, text="所在文件夹", command=self.open_folder)
         self.folder_button.pack(side="right")
         if self.library:
-            self.library_button = ttk.Button(foot, text="存入项目库", command=self.to_library)
+            self.library_button = ui.Button(foot, text="存入项目库", command=self.to_library)
             self.library_button.pack(side="right", padx=(8, 8))
             hint(self.library_button, "选择项目库，填写实验条件后保存独立版本。原始成像文件留在原处。")
         if self.legacy_tools:
@@ -104,13 +106,13 @@ class ProjectBrowser(tk.Toplevel):
                 self.destroy()
                 self.legacy_tools()
 
-            old = ttk.Button(foot, text="旧版项目工具…", command=legacy)
+            old = ui.Button(foot, text="旧版项目工具…", command=legacy)
             old.pack(side="right", padx=8)
             hint(old, "仅复现旧版抽样、参考 CSV、旧式全量后筛或方案对比。日常分析请用主窗口。")
-        ttk.Label(foot, textvariable=self.summary, style="Line.TLabel", width=16).pack(
+        ui.Label(foot, textvariable=self.summary, style="Line.TLabel", width=16).pack(
             side="left", fill="x", expand=True
         )
-        ttk.Label(card, textvariable=self.details, style="Hint.TLabel", anchor="w", wraplength=660).pack(
+        ui.Label(card, textvariable=self.details, style="Hint.TLabel", anchor="w", wraplength=660).pack(
             side="bottom", fill="x", pady=(8, 0)
         )
         box = ttk.Frame(card, style="Card.TFrame")
@@ -125,7 +127,7 @@ class ProjectBrowser(tk.Toplevel):
             ("observations", "逐球观测", 100, "e"),
             ("date", "保存时间", 158, "center"),
         ]
-        self.tree = ttk.Treeview(
+        self.tree = ui.Table(
             box, columns=[k for k, *_ in columns], show="headings", selectmode="browse", height=9
         )
         self.tree.grid(row=0, column=0, sticky="nsew")
@@ -194,7 +196,7 @@ class ProjectBrowser(tk.Toplevel):
     def filter(self, *_):
         previous = self.active()
         query = self.query.get()
-        category = self.filter_values.get(self.category.get(), "")
+        category = next((value for k, value in self.filter_values.items() if tr(k) == self.category.get()), "")
         entries = [p for p in self.projects if p.matches(query, category)]
         self.tree.delete(*self.tree.get_children())
         self.visible = {}
@@ -214,7 +216,7 @@ class ProjectBrowser(tk.Toplevel):
                 iid=key,
                 tags=(entry.stage,),
                 values=(
-                    entry.label,
+                    tr(entry.label),
                     entry.display_name,
                     count(entry.fields or None),
                     count(entry.frames),
@@ -278,7 +280,7 @@ class ProjectBrowser(tk.Toplevel):
         chosen = filedialog.askdirectory(
             parent=self,
             mustexist=True,
-            title="选择项目文件夹或保存项目的目录",
+            title=tr("选择项目文件夹或保存项目的目录"),
             initialdir=str(self.source) if self.source.is_dir() else None,
         )
         if not chosen:
@@ -298,7 +300,7 @@ class ProjectBrowser(tk.Toplevel):
             try:
                 open_local(entry.root)
             except OSError as exc:
-                messagebox.showerror("无法打开文件夹", str(exc), parent=self)
+                messagebox.showerror(tr("无法打开文件夹"), tr(str(exc)), parent=self)
 
     def destroy(self):
         self.stop.set()

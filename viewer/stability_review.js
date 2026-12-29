@@ -75,10 +75,10 @@ window.GUVStability=(()=>{
     return (mode,relink)=>{
       shown=strengthNumber(relink);
       slider.value=shown??5;
-      slider.title=(shown===null?"当前为自定义参数。移动滑杆改用 0–12 级。":"力度越高，允许接回的差异越大。")+
-        " "+GUVRelink.summary(relink)+
-        (relink.enabled?"。启用局部补找时，非自由轮廓可核对最多 "+Math.min(12,relink.max_gap)+" 帧的原图环边。":"")+
-        (shown>=10?"。前后同号而中间漏一帧时，从两侧回到原图补测。":"");
+      const tips=[shown===null?"当前为自定义参数。移动滑杆改用 0–12 级。":"力度越高，允许接回的差异越大。",GUVRelink.summary(relink)];
+      if(relink.enabled)tips.push("对近圆目标，启用局部补找时最多检查 "+Math.min(12,relink.max_gap)+" 帧的原图边缘。");
+      if(shown>=10)tips.push("前后帧是同一编号时，会回到原图检查中间漏掉的一帧。");
+      slider.dataset.tip=tips.join("\n");
       render(shown);
     };
   }

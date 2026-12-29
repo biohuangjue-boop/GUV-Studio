@@ -156,7 +156,7 @@ window.GUVExperimentReview = function(study,flow) {
     version=small("");info=small("");
     save=button("ex-save","保存实验记录",submit,"primary");
     archive=button("ex-archive","存入项目库…",push);archive.hidden=!canArchive||flow.stage==="trial";
-    reset=button("ex-reload","重新载入",()=>{if(!dirty||confirm("将放弃未保存的实验记录修改。确定载入本机已保存的版本？"))load()});
+    reset=button("ex-reload","重新载入",()=>{if(!dirty||confirm(window.GUVLocale?.translate("将放弃未保存的实验记录修改。确定载入本机已保存的版本？")??"将放弃未保存的实验记录修改。确定载入本机已保存的版本？"))load()});
     const output=button("ex-json","导出实验 JSON",()=>{
       try{
         if(!dirty&&record)download(record,"实验记录_"+short(record.version)+".json");

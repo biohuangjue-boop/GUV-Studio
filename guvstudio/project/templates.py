@@ -14,6 +14,12 @@ TEMPLATES = {
     name: name
     for name in (
         "GUV预览.html",
+        "ui_words.js",
+        "review_words.js",
+        "ui_locale.js",
+        "review_nav.js",
+        "workspace_ui.css",
+        "Guide.html",
         "simple.css",
         "simple_tools.js",
         "simple_preview.js",

@@ -2,6 +2,9 @@
 
 import tkinter as tk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
+
 
 def hint(widget, message):
     pending = popup = None
@@ -25,13 +28,18 @@ def hint(widget, message):
         popup.withdraw()
         popup.overrideredirect(True)
         popup.attributes("-topmost", True)
+        popup.configure(bg="#112D34")
+        first, sep, rest = tr(text).partition("\n")
+        if sep:
+            tk.Label(popup, text=first, bg="#112D34", fg="#A1E9D9", justify="left", wraplength=350,
+                     font=("Microsoft YaHei UI", 10, "bold"), padx=13).pack(anchor="w", pady=(9,0))
         tk.Label(
             popup,
-            text=text,
+            text=rest if sep else first,
             bg="#112D34",
             fg="white",
             justify="left",
-            wraplength=325,
+            wraplength=350,
             font=("Microsoft YaHei UI", 10),
             padx=12,
             pady=8,
@@ -47,8 +55,9 @@ def hint(widget, message):
     def schedule(event):
         nonlocal pending
         dismiss()
-        pending = widget.after(460, display)
+        pending = widget.after(360, display)
 
+    widget.guv_help = lambda: tr(message() if callable(message) else message)
     for event in ("<Enter>", "<FocusIn>"):
         widget.bind(event, schedule, add="+")
     for event in ("<Leave>", "<FocusOut>", "<ButtonPress>", "<KeyPress>", "<Unmap>", "<Destroy>"):
@@ -56,7 +65,7 @@ def hint(widget, message):
 
 
 def heading(parent, title, text):
-    label = tk.Label(
+    label = ui.PlainLabel(
         parent,
         text=title + "  ⓘ",
         bg="white",

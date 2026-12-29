@@ -67,8 +67,9 @@ details p{margin:8px 0}footer{padding:0 0 22px;color:var(--muted);font-size:13px
 @media(max-width:520px){#crop:not([hidden]){grid-template-columns:1fr}#crop canvas{max-width:320px;margin:auto}#layers{grid-template-columns:1fr 1fr;gap:8px}#layers small{grid-column:1/-1}}
 </style>
 <nav><b>GUV Studio</b><a href="形状与变化.html">形状与变化</a><a href="index.html">返回正式统计</a></nav>
+<link rel="stylesheet" href="../workspace_ui.css"><script defer src="../ui_words.js"></script><script defer src="../review_words.js"></script><script defer src="../ui_locale.js"></script>
 <main>
-  <header><h1>形态分类与尺寸</h1><p>先选视野和帧，再点形态查看这一类的变化。点击编号可核对单球轮廓。</p></header>
+  <header><h1>形态分类与尺寸</h1><button id="ui-language" type="button" lang="en" translate="no">English</button><p>先选视野和帧，再点形态查看这一类的变化。点击编号可核对单球轮廓。</p></header>
   <section id="overview">
     <div class="controls">
       <label>视野 <select id="field"></select></label>

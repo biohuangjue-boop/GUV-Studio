@@ -10,11 +10,14 @@ def styles(root):
         "Header.TButton",
         background="#21464D",
         foreground="#F3FCFC",
-        padding=(12, 7),
+        padding=(10, 7),
         borderwidth=0,
         font=("Microsoft YaHei UI", 10),
     )
     theme.map("Header.TButton", background=[("active", "#31616A")], foreground=[("disabled", "#7C999D")])
+    theme.configure("Language.TButton", background="#C3E9E1", foreground="#0C4E4D",
+                    padding=(11, 7), font=("Microsoft YaHei UI", 10, "bold"), borderwidth=0)
+    theme.map("Language.TButton", background=[("active", "#DDF6F1")])
     theme.configure(
         "Badge.TLabel",
         background="#DEF4EE",

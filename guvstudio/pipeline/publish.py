@@ -150,7 +150,10 @@ def write_payload(job: Execution, schema: TableSchema):
         from guvstudio.selection.relink_settings import write_audit
 
         write_audit(stage, project, relink)
+        from guvstudio.selection.quality import RANKING_VERSION
+
         payload["simpleAnalysis"] = dict(
+            qualityVersion=RANKING_VERSION,
             version=5,
             regionWidths=list(options.region_widths),
             stage="trial" if options.frame_limit else "review",

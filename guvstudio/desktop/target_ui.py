@@ -28,4 +28,4 @@ def target_note(strategy, clear):
         return "按拟合圆测量尺寸，适合接近圆形的目标。"
     if mode or edge:
         return "使用指定的方法。可在「更多设置」调整边界。"
-    return "每个视野自动选方法。复核时再筛大小和清晰度。"
+    return "逐视野自动检测，复核时再筛选。"

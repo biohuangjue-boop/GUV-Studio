@@ -111,6 +111,23 @@ def exercise(root, folder):
     p.outline_box.current(1)
     p.change_outline_mode()
     assert not p.clear_only.get()
+    # Translate a populated project. Changing the captions must not reset a selection,
+    # alter its serialized settings, start work, or show the wrong help page.
+    from guvstudio.language import preferred_language
+    snapshot = p.run_settings()
+    p.language_button.invoke()
+    root.update()
+    assert preferred_language() == "en" and p.language_button["text"] == "中文"
+    assert p.run_settings() == snapshot and not app.busy
+    assert p.outline_box.current() == 1 and p.detection_box.current() == 2
+    assert not any("\u4e00" <= c <= "\u9fff" for c in p.outline_box.get())
+    with patch("guvstudio.desktop.window.open_local") as opened:
+        p.manual_button.invoke()
+        opened.assert_called_once_with(VIEWER / "Guide.html")
+    p.language_button.invoke()
+    root.update()
+    assert preferred_language() == "zh" and p.language_button["text"] == "English"
+    assert p.run_settings() == snapshot and not errors
     launch_advanced("试跑")
     assert app.task == "simple_trial"
     wait(lambda: not app.busy)
@@ -209,9 +226,16 @@ def exercise(root, folder):
     app.review_server = server
     server._url(after.root, "单球原图与轨迹.html")
     local = build_opener(ProxyHandler({}))
-    for doc in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+    for doc in ("使用说明.html", "Guide.html", "给AI的说明.md", "数据简表.html", "metric_export.js",
+                "metric_export.css", "ui_words.js", "review_words.js", "workspace_ui.css", "review_nav.js"):
         with local.open(server._url(after.root, doc), timeout=5) as guide:
             assert guide.read() == (VIEWER / doc).read_bytes()
+    for lang in ("en", "zh"):
+        p.language_button.invoke()
+        with local.open(server._url(after.root, "ui_locale.js"), timeout=5) as response:
+            js = response.read()
+            assert js.startswith(f'window.GUVLanguageDefault="{lang}";'.encode())
+            assert js.endswith((VIEWER / "ui_locale.js").read_bytes())
     print("Desktop, F1 binding and local review documentation passed.", flush=True)
     settings = p.run_settings().payload()
     settings.update(workers=3, clearOnly=True, topN=1)
@@ -246,7 +270,8 @@ def exercise(root, folder):
             "data/study.js",
         ]
         assert all(p.finished.name + "/" + name in zipped.namelist() for name in expected)
-        for doc in ("使用说明.html", "给AI的说明.md", "数据简表.html", "metric_export.js", "metric_export.css"):
+        for doc in ("使用说明.html", "Guide.html", "给AI的说明.md", "数据简表.html", "metric_export.js",
+                "metric_export.css", "ui_words.js", "review_words.js", "workspace_ui.css", "review_nav.js"):
             assert zipped.read(p.finished.name + "/" + doc) == (VIEWER / doc).read_bytes()
     assert not errors, errors
     print(

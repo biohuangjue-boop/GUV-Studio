@@ -24,31 +24,35 @@ METHOD = {
     "continuityRun": "只跨单帧未检出，前后均至少两帧合格。两端须为直接合格实测，直径小值/大值至少0.8，"
     "扣漂移后相距至多2 px与较小检测直径的0.25倍中较大者。只计实有帧，不补缺测、不增加相邻对。",
     "boundaryWeights": {"meanEdgeCoverage": 60, "oneMinusMeanLargestEdgeGap": 20, "measuredSizeFraction": 20},
-    "minimumFrames": "每视野至少 max(2, ceil(采集帧数/2)) 个合格观测，且至少一对原始帧号相邻。",
+    "minimumFrames": "每个编号至少有一帧符合当前筛选。默认不设最低分、帧比例或相邻要求。",
+    "singleFrame": "仅一帧时追踪分不适用，使用边界分排序。边界权重均为零时，使用默认边界比例。",
     "motion": "相邻原始帧至少有5个可信共同编号才估计全场平移（原生像素，两分量中位数）。"
     "连续三帧中，两次扣漂移后位移均超过3 px与三帧最小检测直径的0.8倍两者中较大者，"
-    "且总位移不超过较短一步的一半时，排除中间观测。"
-    "优选 v3 对每步位移除以较小检测直径，3 px以内记零，转千分取整。"
+    "且总位移不超过较短一步的一半时，记一次折返并保留中间观测。"
+    "优选 v4 对每步位移除以较小检测直径，3 px以内记零，转千分取整。"
     "有至少3对合格相邻帧时，超过550且超过本轨迹中位数3倍的步数为位置跳变数。"
     "每次跳变降低追踪基分16%，每次折返降低8%，累计最多50%。权重为零时仅同分比较。"
     "全窗无漂移估计时使用原位移。有估计时只对可校正的相邻步判断跳变。"
     "缺口两步的校正不齐时用原位置核对。位置变化只提示风险，不能据此确认换号。",
-    "observation": "合格行须身份明确、圆心及检测直径有效、原图边缘覆盖率至少0.65、最大连续边缘缺口比例至多0.25，"
-    "且通过形态判定。关闭仅清晰单球时，可接受仅因非圆或轮廓不规则被排除的观测。",
+    "observation": "只在身份明确且通过当前筛选的观测中排名。边缘覆盖与缺口完整度缺测时对应分项得零。"
+    "估计漂移和折返时使用边缘覆盖率至少 65%、最大缺口不超过 25% 的可信定位作为参考，不以此剔除编号。",
     "sizeRange": "大小范围取正式实测等效直径，按视野单位包含上下限。固定对照帧时只在入组帧检查。",
     "rounding": "各比例转千分取最近整数，恰半向上。相邻对数分母为视野采集帧数减一。",
     "tieBreak": "综合分相同依次比较追踪分、边界分、合格帧数、最长连续帧、相邻帧对数、尺寸实测帧数、边缘覆盖率，最后取较小球号。",
 }
 REASONS = {
     "no_reference": "对照帧没有该编号",
-    "reference_rejected": "对照帧大小或观测证据不合格",
+    "reference_unresolved": "入组帧身份待定",
+    "reference_shape": "入组帧未通过清晰单球筛选",
+    "reference_size": "入组帧实测等效直径超出范围或缺测",
+    "reference_stability": "入组帧不满足连续帧要求",
+    "reference_support": "入组帧仅有前后帧支持的弱边缘观测",
     "provisional": "全部观测身份待定",
-    "no_supported": "没有身份明确且边界可信的观测",
-    "outside_size": "可信观测均未落入直径范围",
-    "single_frame": "单帧无法判断追踪连续性",
+    "shape": "未通过清晰单球筛选",
+    "stability": "不满足连续帧要求或缺少稳定性证据",
+    "outside_size": "实测等效直径超出范围或缺测",
     "measurement": "尺寸实测帧占合格帧比例不足",
-    "short": "合格观测不足最低帧数",
-    "no_adjacent": "没有相邻原始帧的合格观测",
+    "short": "可用帧占比不足",
 }
 
 
@@ -70,7 +74,8 @@ def _round_ratio(numerator, denominator):
     return (2 * numerator + denominator) // (2 * denominator) if denominator else 0
 
 
-def _supported(o, clear_only, strictness="standard"):
+def _drift_reference(o):
+    """Only for robust drift estimation, never for admission to the ranked roster."""
     if len(o) <= 24 or not _finite(o[1]) or not _finite(o[2]) or not _positive(o[23]):
         return False
     evidence = o[24]
@@ -87,10 +92,17 @@ def _supported(o, clear_only, strictness="standard"):
         or not isinstance(reasons, list)
     ):
         return False
-    decision = evaluate(evidence, strictness) if clear_only and strictness != "standard" else evidence
-    if decision["keep"]:
-        return not decision["reasons"]
-    return not clear_only and bool(reasons) and all(r in ("nonround", "irregular_outline") for r in reasons)
+    if evidence["keep"]:
+        return not reasons
+    return bool(reasons) and all(r in ("nonround", "irregular_outline") for r in reasons)
+
+
+def _geometry(o):
+    return len(o) > 23 and _finite(o[1]) and _finite(o[2]) and _positive(o[23])
+
+
+def _fraction(v):
+    return _finite(v) and 0 <= v <= 1
 
 
 def _motion(frames, signed_frames, scale, check):
@@ -106,7 +118,7 @@ def _motion(frames, signed_frames, scale, check):
         check()
         t = frame["sourceFrame"]
         current = {
-            n: o for n, o in zip(signed, frame["objects"], strict=True) if n > 0 and _supported(o, False)
+            n: o for n, o in zip(signed, frame["objects"], strict=True) if n > 0 and _drift_reference(o)
         }
         common = current.keys() & previous.keys()
         drift = None
@@ -137,7 +149,8 @@ def _continuity(r, t, o, size, previous_seen, previous_t, shifts, scale):
     previous = r["point"]
     adjacent = r["lastGood"] == t - 1
     bridge = False
-    if previous is not None and _positive(scale) and t - r["lastGood"] <= 2:
+    if (previous is not None and _positive(scale) and t - r["lastGood"] <= 2
+            and _geometry(previous[0]) and _geometry(o)):
         a, old_size = previous
         dx, dy = shifts.get(t, (0, 0))
         if not adjacent:
@@ -222,7 +235,7 @@ def rank(
     circle = field.get("circleSize") is True
     records = {}
     approved = []
-    has_ref = set()
+    ref_failures = {}
     valid_ref = set()
     prev_time = None
     for j, frame in enumerate(frames):
@@ -248,12 +261,15 @@ def rank(
                     id=number,
                     seenFrames=0,
                     positiveFrames=0,
+                    shapeFrames=0,
                     supportedFrames=0,
                     goodFrames=0,
                     adjacentPairs=0,
                     longestRun=0,
                     measuredFrames=0,
                     motionOutliers=0,
+                    edgeFrames=0,
+                    gapFrames=0,
                     edgeSum=0,
                     gapSum=0,
                     lastGood=None,
@@ -270,23 +286,31 @@ def rank(
             r["seenFrames"] += 1
             previous_seen, r["lastSeen"] = r["lastSeen"], t
             if t == reference_frame:
-                has_ref.add(number)
+                ref_failures[number] = "reference_unresolved"
             if signed < 0:
                 continue
             r["positiveFrames"] += 1
             if (t, number) in suspect:
                 r["motionOutliers"] += 1
-                continue
-            if stability != "off" and index not in allowed[j]:
-                continue
             supported = stability == "trajectory" and stability_result["reasons"][j][index] == "track_support"
-            if not supported and not _supported(o, clear_only, clear_strictness):
+            evidence = o[24] if len(o) > 24 and isinstance(o[24], dict) else {}
+            if clear_only and not supported and not evaluate(evidence, clear_strictness)["keep"]:
+                if t == reference_frame:
+                    ref_failures[number] = "reference_shape"
+                continue
+            r["shapeFrames"] += 1
+            if stability != "off" and index not in allowed[j]:
+                if t == reference_frame:
+                    ref_failures[number] = "reference_stability"
                 continue
             r["supportedFrames"] += 1
             diameter, _ = final_size(o, circle)
             inside = in_range(diameter, low, high)
-            if t == reference_frame and inside and not supported:
-                valid_ref.add(number)
+            if t == reference_frame:
+                if inside and not supported:
+                    valid_ref.add(number)
+                else:
+                    ref_failures[number] = "reference_support" if supported else "reference_size"
             if reference_frame is None and not inside:
                 continue
             consecutive = r["lastGood"] == t - 1
@@ -297,27 +321,30 @@ def rank(
             r["lastGood"] = t
             r["goodFrames"] += 1
             r["measuredFrames"] += int(diameter is not None)
-            r["edgeSum"] += math.floor(o[24]["edgeCoverage"] * 1000 + 0.5)
-            r["gapSum"] += math.floor(o[24]["gapFraction"] * 1000 + 0.5)
+            # A missing component contributes zero points, not a perfect edge.
+            if _fraction(evidence.get("edgeCoverage")):
+                r["edgeSum"] += math.floor(evidence["edgeCoverage"] * 1000 + 0.5)
+                r["edgeFrames"] += 1
+            if _fraction(evidence.get("gapFraction")):
+                r["gapSum"] += math.floor(evidence["gapFraction"] * 1000 + 0.5)
+                r["gapFrames"] += 1
+            else:
+                r["gapSum"] += 1000
             good_rows.append((index, number))
         approved.append(good_rows)
     for number, r in records.items():
-        if reference_frame is not None and number not in has_ref:
-            reason = "no_reference"
-        elif reference_frame is not None and number not in valid_ref:
-            reason = "reference_rejected"
+        if reference_frame is not None and number not in valid_ref:
+            reason = ref_failures.get(number, "no_reference")
         elif not r["positiveFrames"]:
             reason = "provisional"
+        elif not r["shapeFrames"]:
+            reason = "shape"
         elif not r["supportedFrames"]:
-            reason = "no_supported"
+            reason = "stability"
         elif not r["goodFrames"]:
             reason = "outside_size"
-        elif total == 1:
-            reason = "single_frame"
         elif r["goodFrames"] < required:
             reason = "short"
-        elif r["adjacentPairs"] == 0:
-            reason = "no_adjacent"
         elif r["measuredFrames"] * 100 < profile["minimumMeasured"] * r["goodFrames"]:
             reason = "measurement"
         else:
@@ -335,6 +362,9 @@ def rank(
         identity = _round_ratio(base * (1000 - risk), 1000)
         _, legacy_score = quality_rules.scores(profile, legacy, edge, gap, r["measuredFrames"], good)
         boundary, composite = quality_rules.scores(profile, identity, edge, gap, r["measuredFrames"], good)
+        if total == 1:
+            base = identity = legacy = 0
+            composite = legacy_score = boundary
         r.update(
             reason=reason,
             eligible=not reason,
@@ -407,13 +437,13 @@ AUDIT_HEADERS = [
     "有观测帧数",
     "身份明确帧数",
     "瞬时折返疑点帧数",
-    "原图与身份连续性证据合格帧数",
+    "身份明确且通过形态和稳定性筛选的帧数",
     "合格帧数",
     "最长连续原始帧数",
     "合格相邻帧对数",
     "正式边界实测帧数",
-    "平均边缘覆盖率(千分比)",
-    "平均最长边缘缺口比例(千分比)",
+    "边缘覆盖得分(千分比，缺测计0)",
+    "最大边缘缺口扣分比例(千分比，缺测计1000)",
     "清晰筛选档位",
     "稳定性筛选档位",
     "追踪权重",
@@ -429,6 +459,12 @@ AUDIT_HEADERS = [
     "追踪基分(千分)",
     "旧算法追踪分(千分)",
     "旧算法综合分(千分)",
+    "本视野可排名编号数",
+    "自动入选编号数",
+    "自动入选",
+    "边缘覆盖有效帧数",
+    "最大缺口有效帧数",
+    "追踪可评价",
 ]
 
 
@@ -462,7 +498,7 @@ def audit_rows(
         result["minimumFrames"],
     ]
     for r in result["rows"]:
-        note = REASONS.get(r["reason"]) or ("入选" if r["selected"] else "符合证据要求，超出目标名额")
+        note = REASONS.get(r["reason"]) or ("入选" if r["selected"] else "名次超过目标数")
         if r["id"] in excluded_numbers:
             note = "复核时手动移除"
         elif r["id"] in included_numbers:
@@ -497,6 +533,12 @@ def audit_rows(
             r["baseIdentityScore"],
             r["legacyIdentityScore"],
             r["legacyScore"],
+            result["eligible"],
+            len(result["selected"]),
+            "是" if r["selected"] else "否",
+            r["edgeFrames"],
+            r["gapFrames"],
+            "是" if result["totalFrames"] > 1 else "否",
         ]
 
 

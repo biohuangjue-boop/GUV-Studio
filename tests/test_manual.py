@@ -20,10 +20,14 @@ class ManualTests(unittest.TestCase):
         self.assertEqual(html.encode("utf8"), GUIDE.read_bytes())
         self.assertIn("GUV Studio " + __version__, html)
         self.assertNotIn("@@", html)
-        for name in ("使用说明.html", "给AI的说明.md", "阅读说明.md", "GUV-Agent-Quickstart.md"):
+        for name in ("使用说明.html", "Guide.html", "给AI的说明.md", "阅读说明.md", "GUV-Agent-Quickstart.md"):
             self.assertEqual(TEMPLATES[name], name)
         for page in ("index.html", "GUV预览.html"):
             self.assertIn('href="使用说明.html"', (VIEWER / page).read_text("utf8"))
+        english = (VIEWER / "Guide.html").read_text("utf8")
+        self.assertIn(__version__, english)
+        self.assertIn('href="使用说明.html"', english)
+        self.assertIn('href="Guide.html"', html)
         self.assertNotIn("<script src=", html)
         self.assertNotIn("data/study.js", html)
         self.assertNotIn("fetch(", html)

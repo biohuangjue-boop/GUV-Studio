@@ -85,6 +85,7 @@ def check_environment():
         PROJECT / "viewer/membrane_profile.css",
         PROJECT / "viewer/阅读说明.md",
         PROJECT / "viewer/使用说明.html",
+        PROJECT / "viewer/Guide.html",
         PROJECT / "viewer/给AI的说明.md",
         PROJECT / "viewer/GUV-Agent-Quickstart.md",
         PROJECT / "viewer/study_stream.js",
@@ -193,7 +194,7 @@ def check_distribution(distribution):
     from PyInstaller.archive.readers import CArchiveReader
 
     check_runtime(members(distribution))
-    for guide in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
+    for guide in ("使用说明.html", "Guide.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         if digest(distribution / guide) != digest(PROJECT / "viewer" / guide):
             raise ValueError(f"Missing or stale top-level documentation: {guide}")
     runtime = distribution / "_internal"
@@ -327,7 +328,7 @@ def manual(version):
         f"安装版\n关闭正在使用的 GUV Studio，把 GUVStudio-{version}-Setup-x64.exe 发给同伴即可。"
         "无需另外安装 Python。安装包无 Windows 代码签名，请核对来源和 SHA-256。\n\n"
         f"便携版\n将 GUVStudio-{version}-Portable-x64.zip 完整解压，双击 GUV Studio.exe，保留同目录的 _internal。\n\n"
-        "在首页点击「使用说明」或按 F1，便携版还可以直接打开同目录的 使用说明.html。\n\n"
+        "在首页点击「使用说明」或按 F1。右上角切换语言。便携版也能直接打开 使用说明.html 或 Guide.html。\n\n"
         + re.sub(r"(?m)^#{1,4} ", "", text)
     )
 
@@ -339,7 +340,7 @@ def build(distribution, stub, target, *, alias=None, release=False):
     if alias and (alias.resolve().parent != target.resolve().parent or alias.resolve() == target.resolve()):
         raise ValueError("Use a distinct installer alias in the same output folder.")
     version = release_version()
-    for guide in ("使用说明.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
+    for guide in ("使用说明.html", "Guide.html", "给AI的说明.md", "GUV-Agent-Quickstart.md"):
         shutil.copy2(PROJECT / "viewer" / guide, distribution / guide)
     check_distribution(distribution)
     notices(distribution / "third-party-notices")

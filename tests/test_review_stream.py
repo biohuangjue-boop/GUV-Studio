@@ -46,9 +46,16 @@ class TestStudyStream(unittest.TestCase):
         self.assertIn(b'<script src="control_help.js"', html)
         self.assertNotIn(b'<script src="data/study.js"', html)
         self.assertIn(b'<script data-guv-src="data/study.js"', html)
+        scripts = re.findall(rb'<script (?:defer )?src="([^"]+\.js)"', initial)
+        first_data = scripts.index(b"data/study.js")
         self.assertEqual(
-            re.findall(rb'(?<=data-guv-src=")[^"]+\.js', html),
-            re.findall(rb'<script (?:defer )?src="([^"]+\.js)"', initial)[1:],
+            scripts[:first_data],
+            [b"ui_words.js", b"review_words.js", b"ui_locale.js", b"control_help.js"],
+        )
+        for name in scripts[:first_data]:
+            self.assertIn(b'src="' + name + b'"', html)
+        self.assertEqual(
+            re.findall(rb'(?<=data-guv-src=")[^"]+\.js', html), scripts[first_data:]
         )
         self.assertIn(b'<script src="data/study.js" defer>', initial)
 

@@ -7,6 +7,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio.core.models import MAX_WORKERS, Options
 from guvstudio.core.workers import SharedWorkers
 from guvstudio.desktop.compute_usage import ProcessLoad
@@ -52,25 +54,25 @@ class ProjectCard:
         self.popup = None
         self.frame = tk.Frame(dock.body, highlightthickness=1, padx=9, pady=7, takefocus=True)
         self.frame.columnconfigure(1, weight=1)
-        self.index = tk.Label(self.frame, font=("Segoe UI", 10, "bold"), text=f"{number:02}", padx=4)
+        self.index = ui.PlainLabel(self.frame, font=("Segoe UI", 10, "bold"), text=f"{number:02}", padx=4)
         self.index.grid(row=0, column=0, sticky="w", padx=(0, 4))
         self.title = tk.Label(self.frame, font=(FONT, 10, "bold"), fg=INK, anchor="w", width=1)
         self.title.grid(row=0, column=1, sticky="ew", padx=1)
-        self.menu = tk.Button(
+        self.menu = ui.PlainButton(
             self.frame, text="···", relief="flat", bd=0, padx=4, pady=0, font=(FONT, 10, "bold"),
             fg=MUTED, cursor="hand2", command=self.show_menu,
         )
         self.menu.grid(row=0, column=2)
-        self.state = tk.Label(self.frame, anchor="w", font=(FONT, 9, "bold"), width=1)
+        self.state = ui.PlainLabel(self.frame, anchor="w", font=(FONT, 9, "bold"), width=1)
         self.state.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.action = tk.Button(
+        self.action = ui.PlainButton(
             self.frame, relief="flat", font=(FONT, 9, "bold"), bd=0, cursor="hand2", padx=5, pady=1,
             command=self.invoke,
         )
         self.action.grid(row=1, column=2, sticky="e", pady=(4, 0))
         self.bar = ttk.Progressbar(self.frame, style="Slim.Horizontal.TProgressbar", length=1)
         self.bar.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 1))
-        self.detail = tk.Label(self.frame, anchor="w", font=(FONT, 9), fg=MUTED, width=1)
+        self.detail = ui.PlainLabel(self.frame, anchor="w", font=(FONT, 9), fg=MUTED, width=1)
         self.detail.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(3, 0))
         for widget in (self.frame, self.title, self.index, self.state, self.detail, self.bar):
             widget.bind("<Button-1>", lambda e: dock.select(app))
@@ -97,7 +99,7 @@ class ProjectCard:
 
     def rename(self):
         value = simpledialog.askstring(
-            "项目显示名", "仅用于当前窗口，不更改文件名", initialvalue=self.name(), parent=self.dock.root
+            tr("项目显示名"), tr("仅用于当前窗口，不更改文件名"), initialvalue=self.name(), parent=self.dock.root
         )
         if value is not None:
             self.alias = " ".join(value.split())[:80]
@@ -107,12 +109,12 @@ class ProjectCard:
         if self.popup:
             self.popup.destroy()
         menu = self.popup = tk.Menu(self.frame, tearoff=False)
-        menu.add_command(label="改显示名…", command=self.rename)
+        menu.add_command(label=tr("改显示名…"), command=self.rename)
         if self.app.output:
-            menu.add_command(label="打开结果目录", command=self.app.open_folder)
+            menu.add_command(label=tr("打开结果目录"), command=self.app.open_folder)
         menu.add_separator()
         menu.add_command(
-            label="关闭项目", state="disabled" if self.app.busy else "normal",
+            label=tr("关闭项目"), state="disabled" if self.app.busy else "normal",
             command=lambda: self.dock.remove(self.app),
         )
         try:
@@ -194,7 +196,7 @@ class ProjectCard:
         bg = LIGHT if selected else WHITE
         self.frame.configure(bg=bg, highlightbackground=ACCENT if selected else "#C9DCDD", highlightcolor=ACCENT)
         self.menu.configure(bg=bg)
-        self.title.configure(text=short(name, 36), bg=bg)
+        self.title.configure(text=short(name if self.alias or app.sources or app.output else tr(name), 36), bg=bg)
         self.index.configure(bg=ACCENT if selected else "#E5EEEE", fg=WHITE if selected else MUTED)
         self.state.configure(text=stage, bg=bg, fg=color)
         self.action.configure(
@@ -263,9 +265,9 @@ class ProjectDock:
         self.stage = tk.Frame(self.content, bg="#EDF3F4")
         self.nav = tk.Frame(self.content, bg=BACKGROUND)
         self.head = tk.Frame(self.nav, bg=INK, padx=10, pady=9)
-        self.summary = tk.Label(self.head, bg=INK, fg=WHITE, anchor="w", font=(FONT, 11, "bold"))
+        self.summary = ui.PlainLabel(self.head, bg=INK, fg=WHITE, anchor="w", font=(FONT, 11, "bold"))
         self.summary.pack(side="left", fill="x", expand=True)
-        self.add = ttk.Button(self.head, text="＋ 新建", command=self.new, style="Header.TButton", width=0)
+        self.add = ui.Button(self.head, text="＋ 新建", command=self.new, style="Header.TButton", width=0)
         self.add.pack(side="right")
         hint(self.add, "新建独立项目。每个项目可添加一份或多份输入，连续图片仍会作为同一段序列。")
         self.canvas = tk.Canvas(self.nav, bg=BACKGROUND, bd=0, highlightthickness=0, width=1, height=1)
@@ -276,12 +278,12 @@ class ProjectDock:
         self.canvas.bind("<Configure>", self.fit_list)
         root.bind("<MouseWheel>", self.wheel, add="+")
         self.foot = tk.Frame(self.nav, bg=BACKGROUND, padx=9, pady=10)
-        self.all_button = ttk.Button(self.foot, command=self.start_ready, style="Action.TButton")
+        self.all_button = ui.Button(self.foot, command=self.start_ready, style="Action.TButton")
         self.all_button.pack(fill="x")
         hint(self.all_button, "按各自设置同时启动新项目。跳过运行中、试跑已完成、已有结果和已取消的项目。")
         controls = tk.Frame(self.foot, bg=BACKGROUND)
         controls.pack(fill="x", pady=(8, 0))
-        self.caption = tk.Label(controls, text="总进程上限", bg=BACKGROUND, fg=INK, font=(FONT, 9))
+        self.caption = ui.PlainLabel(controls, text="总进程上限", bg=BACKGROUND, fg=INK, font=(FONT, 9))
         self.caption.pack(side="left")
         self.worker_box = ttk.Spinbox(
             controls, from_=1, to=MAX_WORKERS, width=4, state="readonly", textvariable=self.worker_var,
@@ -290,7 +292,7 @@ class ProjectDock:
         self.worker_box.bind("<MouseWheel>", lambda e: "break")
         self.logical = getattr(os, "process_cpu_count", os.cpu_count)() or 1
         full = min(self.logical, MAX_WORKERS)
-        self.accelerate = tk.Button(
+        self.accelerate = ui.PlainButton(
             controls, text=f"本机 {full}", fg="#00605F", bg="#D0E6E5", font=(FONT, 9),
             relief="flat", bd=0, padx=4, pady=2, cursor="hand2", command=lambda: self.worker_var.set(str(full))
         )
@@ -298,7 +300,7 @@ class ProjectDock:
         hint(self.accelerate, f"将总上限设为 {full}。只在可并行、内存足够时启用相应进程。小项目可能更慢。")
         for w in (self.worker_box, self.caption):
             hint(w, f"所有项目共用 1–{MAX_WORKERS} 个图像计算进程。本机可用 {self.logical} 个逻辑处理器。实际数量还受内存与任务数限制。")
-        self.usage = tk.Label(self.foot, bg=BACKGROUND, fg=MUTED, anchor="w", font=(FONT, 9))
+        self.usage = ui.PlainLabel(self.foot, bg=BACKGROUND, fg=MUTED, anchor="w", font=(FONT, 9))
         self.usage.pack(fill="x", pady=(5, 0))
         hint(self.usage, self.resource_tip)
         self.content.bind("<Configure>", self.layout)
@@ -479,7 +481,7 @@ class ProjectDock:
                 app.worker_count()
             except ValueError as exc:
                 self.select(app)
-                messagebox.showwarning("请先检查该项目", str(exc), parent=self.root)
+                messagebox.showwarning(tr("请先检查该项目"), tr(str(exc)), parent=self.root)
                 return
         for app in tasks:
             self.batch.add(app)
@@ -559,8 +561,8 @@ class ProjectDock:
         if app not in self.cards or self.closing or app.busy or app.task_lock.locked():
             return False
         if ask and (app.sources or app.output) and not messagebox.askokcancel(
-            "关闭项目",
-            f"关闭「{self.cards[app].name()}」？已保存的结果会保留。当前输入、临时设置与复核连接将关闭。",
+            tr("关闭项目"),
+            tr(f"关闭「{self.cards[app].name()}」？已保存的结果会保留。当前输入、临时设置与复核连接将关闭。"),
             parent=self.root,
         ):
             return False
@@ -587,13 +589,13 @@ class ProjectDock:
             return
         if getattr(self, "library_server", None) and self.library_server.running:
             messagebox.showinfo(
-                "项目库正在传输", "请等保存或取回完成，或先在项目库中取消传输。", parent=self.root
+                tr("项目库正在传输"), tr("请等保存或取回完成，或先在项目库中取消传输。"), parent=self.root
             )
             return
         busy = [a for a in self.cards if a.busy or a.review_server and a.review_server.running]
         if busy:
             if messagebox.askyesno(
-                "仍有项目运行", f"还有 {len(busy)} 个项目。取消全部正在运行的任务？\n取消完成后可再次关闭窗口。",
+                tr("仍有项目运行"), tr(f"还有 {len(busy)} 个项目。取消全部正在运行的任务？\n取消完成后可再次关闭窗口。"),
                 parent=self.root,
             ):
                 for app in busy:

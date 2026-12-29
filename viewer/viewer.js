@@ -25,12 +25,38 @@ function start(study) {
   GUVWorkspace.menus();
   const bars=flow?GUVWorkspace.diameterBars(["flow-low","flow-high"],["flow-low-bar","flow-high-bar"]):null;
   const filters=$("main-filters");
+  const caption=s=>window.GUVLocale?.translate(s)??s;
+  function filterSummary(){
+    const chip=$("filter-summary");
+    if(!chip)return;
+    const active=id=>$(id).checked, value=id=>$(id).value, en=window.GUVLocale?.language==="en";
+    const lo=Number(value("flow-low")),hi=Number(value("flow-high"));
+    const labels=[
+      lo||hi?(lo||0)+"–"+(hi||"∞")+" "+state.field.spatialUnit:(en?"All sizes":"不限大小"),
+      active("flow-clear")?(en?"Clear only":"仅清晰单球"):(en?"All shapes":"不限形状"),
+      value("flow-admission")!=="off"?$("flow-admission").selectedOptions[0]?.textContent:"",
+      (en?"Linking ":"断轨接回 ")+value("tracking-strength")+"/12",
+      active("top-enabled")?(en?"Top ":"优选前 ")+value("top-limit"):""
+    ];
+    chip.textContent=labels.filter(Boolean).join("   ·   ");
+  }
   function expandFilters(show){
     filters.hidden=!show;
     $("toggle-filters").setAttribute("aria-expanded",String(show));
-    $("toggle-filters").textContent=show?"收起筛选":"调整筛选";
+    $("toggle-filters").textContent=show?"收起筛选":"筛选与追踪 ▾";
+    $("filter-summary").hidden=show;
+    $("filter-summary").setAttribute("aria-expanded",String(show));
   }
   $("toggle-filters").onclick=()=>expandFilters(filters.hidden);
+  $("filter-summary").onclick=()=>expandFilters(true);
+  expandFilters(false);
+  window.addEventListener("guv-language",()=>{
+    if(!state.field)return;
+    if(flow)filterSummary();
+    paintAll();
+    if($("profile").open)drawTrace();
+    if(!$("figures").hidden && flow)renderTrend();
+  });
   if(model)$("profile").open=location.hash==="#profile";
   let roster=null,eventReview=null,contourEditor=null;
   const onlySelected=()=>!!flow&&$("open-filter").value==="selected";
@@ -59,6 +85,7 @@ function start(study) {
   };
   let updateRegionSample=()=>{},applyRegionSettings=()=>{},regionBlocked=false;
   let windowPreview,expert,bands,topTable,topControls,showStrength,unfinishedRange=null,updateFlow=()=>{};
+  let poolButton=()=>{},poolLocked=false;
   let regionEvidence=null;
   const activeIdentities=new WeakMap(),originalTracks=new WeakMap();let activeSelection=null;
   let bracketRows=[];
@@ -88,7 +115,7 @@ function start(study) {
     const row=ready&&tailRows.find(r=>r.id===state.id);
     $("tail-note").hidden=!row;
     if(!ready)return;
-    $("inspect-tail").textContent="检查提前结束（"+tailRows.length+" 条）";
+    $("inspect-tail").textContent="检查提前消失的轨迹（"+tailRows.length+" 条）";
     if(row){
       const hint=row.candidateId?" · "+row.candidateId:"";
       $("tail-text").textContent="最后实测第 "+row.last+" 帧 · "+tailLabels[row.status]+hint+
@@ -375,7 +402,7 @@ function start(study) {
   }
 
   const experimentPage=flow&&window.GUVExperimentReview?.(study,flow);
-  if(flow?.confirmed&&study.simpleAnalysis?.topN&&study.simpleAnalysis.rankingVersion!==3
+  if(flow?.confirmed&&study.simpleAnalysis?.topN&&study.simpleAnalysis.rankingVersion!==GUVQuality.version
       &&$("legacy-ranking-notice"))$("legacy-ranking-notice").hidden=false;
   function showPage(page) {
     state.page = page;
@@ -458,7 +485,7 @@ function start(study) {
       }));
     }
     $("inspect-bracket").hidden=!bracketRows.length;
-    $("inspect-bracket").textContent="查看缺口补测（"+bracketRows.length+" 处）";
+    $("inspect-bracket").textContent="查看补回的帧（"+bracketRows.length+" 处）";
     $("open-filter-label").hidden=!openField&&!flow;
     $("open-filter").querySelector('[value="uncertain"]').hidden=!openField;
     if(!openField&&$("open-filter").value==="uncertain")$("open-filter").value="visible";
@@ -759,11 +786,12 @@ function start(study) {
       const unresolved=frame.contactRegions?.length||0;
       const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
       $("frame-found").textContent=frame.objects.length;
+      filterSummary();
       $("frame-clear-caption").textContent=flow.previewSettings().clearOnly?"清晰单球":"清晰单球（参考）";
       $("frame-clear").textContent=line.clearCount??"—";
       $("frame-in").textContent=line.outside?"统计前":pick.pending?"待算":line.count;
       $("frame-extra").textContent=[
-        line.outside?"第 "+pick.windowStart+" 帧开始":pick.pending?"缺少对照帧":ranking?"优选 "+ranking.selected.length+" / "+ranking.target:line.waiting?"稳定性不足 "+line.waiting:"",
+        line.outside?"第 "+pick.windowStart+" 帧开始":pick.pending?"缺少对照帧":line.waiting?"稳定性不足 "+line.waiting:"",
         recovered?"补检 "+recovered:"",unresolved?"疑似黏连 "+unresolved+" 处":""
       ].filter(Boolean).join(" · ");
       if (unresolved) {
@@ -786,10 +814,11 @@ function start(study) {
         source.includes("双端实测")?"双端原图补测 · ":source.includes("弱边缘补检")?"弱边缘补检 · ":"")+
         (pick.stable.code(currentRow)==="track_support"?"同号两侧支持 · 原图弱边缘实测 · ":"");
       $("selection-object").textContent=state.id?state.id+" · "+(contact?contact+" · ":"")+recoveryLabel+(why?why==="这一帧缺测"?why:"本帧未入选 · "+why:"本帧入选")+
-        (row?.rank?" · 可靠度第 "+row.rank+" 名":""):"尚未选中编号";
+        (row?.rank&&!$("rank-insight")?" · 第 "+row.rank+" 名 · "+row.score+" 分":""):"尚未选中编号";
       showContactCheck(state.field,state.id);
       $("top-review").hidden=!ranking;
-      topTable?.update(ranking,state.field.key,preview?"这里显示修改后的预览。":flow.stage==="trial"?"试跑排名只基于已计算的窗口。":"本版已算参数。");
+      topTable?.update(ranking,state.field.key,preview?"当前显示调整后的预览。":flow.stage==="trial"?"试跑只按已计算的帧排名。":"",row,line.count,frame,pick);
+      poolButton(flow.previewSettings(),ranking,poolLocked);
       $("trend-field").value=state.field.key;
     }
     $('compare-link').href='参数与追踪复核.html?'+compareArgs;
@@ -898,7 +927,7 @@ function start(study) {
       ctx.font = "22px system-ui";
       ctx.textAlign = "center";
       const message={error:"图像文件无法读取",unavailable:"所选通道缺帧、未对齐或格式不支持"};
-      ctx.fillText(message[entry.status] ?? "载入图像…", size/2, size/2);
+      ctx.fillText(caption(message[entry.status] ?? "载入图像…"), size/2, size/2);
       return;
     }
     const {zoom, center} = transform(view);
@@ -918,7 +947,7 @@ function start(study) {
       ctx.font=(13/zoom)+"px sans-serif";ctx.setLineDash([5/zoom,3/zoom]);
       for(const [x,y,w,h] of regions){
         ctx.strokeRect(x*previewPerNative,y*previewPerNative,(w-x)*previewPerNative,(h-y)*previewPerNative);
-        ctx.fillText("疑似黏连",x*previewPerNative,y*previewPerNative-4/zoom);
+        ctx.fillText(caption("疑似黏连"),x*previewPerNative,y*previewPerNative-4/zoom);
       }
       ctx.restore();
     }
@@ -1253,7 +1282,7 @@ function start(study) {
     if (isCompare()) cursor(state.ref, "#b88a42");
     cursor(state.time, "#2a9ba3");
     if (!values.length) {
-      ctx.fillText("此编号在当前指标上无数据", W/2, H/2);
+      ctx.fillText(caption("此编号在当前指标上无数据"), W/2, H/2);
       return;
     }
     ctx.strokeStyle = "#006c72";
@@ -1509,10 +1538,20 @@ function start(study) {
           locked:regionBlocked,canApply:!flow.read()?.incomplete};
       }});
     }
-    topTable=GUVReliable.table((n,t)=>{
+    topTable=GUVReliable.table(n=>{
+      stopPlayback();
       const id=state.field.key+"_G"+String(n).padStart(2,"0");
-      if(!state.field.frames[state.time].lookup.has(id)){const i=state.field.frames.findIndex(fr=>fr.sourceFrame===t);if(i>=0)setFrame(i);}
-      selectTrack(id);
+      const frames=state.field.frames,at=frames[state.time].sourceFrame;
+      if(!frames[state.time].lookup.has(id)){
+        let best=-1,distance=Infinity;
+        frames.forEach((fr,i)=>{
+          const gap=Math.abs(fr.sourceFrame-at);
+          if(gap<distance&&fr.lookup.has(id)){best=i;distance=gap;}
+        });
+        if(best>=0)setFrame(best);
+      }
+      // A ranking link explicitly requests the ID, including a filtered observation.
+      selectTrack(id,true);
     });
     const startHere=$("flow-start-here");
     $("scope-menu").hidden=startHere.hidden=$("flow-anchor-here").hidden=$("flow-reference-here").hidden=!model;
@@ -1546,6 +1585,28 @@ function start(study) {
     topControls=GUVReliable.controls(flow.def.topN,(n,quality)=>{
       flow.setTop(n,quality);applyControls();
     },()=>{flow.incomplete("topN",flow.previewSettings());updateFlow();},flow.def.quality);
+    const broaden=$("rank-open-pool");
+    let previousLimits=null;
+    const limitsOn=s=>s.clearOnly||s.stability!=="off"||s.quality.minimumCoverage||s.quality.minimumMeasured;
+    poolButton=(s,ranking,locked)=>{
+      if(!ranking||limitsOn(s))previousLimits=null;
+      broaden.hidden=locked||!ranking||ranking.pending||(!previousLimits&&
+        (!limitsOn(s)||ranking.automatic>=ranking.target));
+      broaden.textContent=previousLimits?"恢复形态和帧数限制":"取消形态和帧数限制";
+      broaden.dataset.tip=previousLimits?"恢复刚才的清晰单球、最少实测帧和两项最低比例设置。":
+        "在所有视野关闭清晰单球、连续帧和两项最低比例限制，按分数重新排名。保留直径范围、入组帧、评分权重和手动名单。不会重新找球。";
+    };
+    broaden.onclick=()=>{
+      if(broaden.hidden||broaden.disabled)return;
+      const s=flow.previewSettings(),prev=previousLimits;
+      previousLimits=prev?null:{clearOnly:s.clearOnly,stability:s.stability,
+        minimumCoverage:s.quality.minimumCoverage,minimumMeasured:s.quality.minimumMeasured};
+      const quality={...s.quality,minimumCoverage:prev?.minimumCoverage||0,minimumMeasured:prev?.minimumMeasured||0};
+      flow.setShape(prev?.clearOnly||false,s.clearStrictness);
+      flow.setTracking(prev?.stability||"off",s.relink);
+      flow.setTop(s.topN,quality);topControls.set(s.topN,quality);
+      applyControls();
+    };
     $("flow-admission").onchange=()=>{
       flow.setTracking($("flow-admission").value,flow.previewSettings().relink);applyControls();
     };
@@ -1623,7 +1684,7 @@ function start(study) {
     for(const [i,metric,title,color] of [[0,"count","入选数（颗）","#106d61"],[1,"median","直径中位数（"+sizeUnit(f)+"）","#62538a"]]){
       const top=i*140+33,bottom=top+87;
       let max=1;for(const v of rows)if(v[metric]>max)max=v[metric];
-      ctx.fillStyle="#294347";ctx.fillText(title,left,top-12);ctx.fillText(String(Number(max.toFixed(2))),8,top+6);ctx.fillText("0",45,bottom+3);
+      ctx.fillStyle="#294347";ctx.fillText(caption(title),left,top-12);ctx.fillText(String(Number(max.toFixed(2))),8,top+6);ctx.fillText("0",45,bottom+3);
       ctx.strokeStyle="#d3dde0";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,bottom);ctx.lineTo(right,bottom);ctx.stroke();
       ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2.2;ctx.beginPath();let exists=false;
       for(const v of rows){const n=pick.pending?null:v[metric];if(n==null){exists=false;continue;}
@@ -1633,8 +1694,8 @@ function start(study) {
         exists=true;
       }ctx.stroke();
     }
-    ctx.fillStyle="#294347";ctx.fillText("原始第 "+start+" 帧",left,c.height-14);
-    if(end!==start){ctx.textAlign="right";ctx.fillText("原始第 "+end+" 帧",right,c.height-14);ctx.textAlign="left";}
+    ctx.fillStyle="#294347";ctx.fillText(caption("原始第 "+start+" 帧"),left,c.height-14);
+    if(end!==start){ctx.textAlign="right";ctx.fillText(caption("原始第 "+end+" 帧"),right,c.height-14);ctx.textAlign="left";}
     $("trend-size").textContent="直径中位数（"+sizeUnit(f)+"）";
     const fragment=document.createDocumentFragment();
     trendPage=clamp(trendPage,0,Math.max(0,Math.ceil(rows.length/50)-1));
@@ -1786,17 +1847,21 @@ function start(study) {
       $("flow-recover").hidden=!flow.online||flow.stage==="trial"||!!pending||!(study.candidateCatalog||oldLinks||oldMaximum||study.fields.some(f=>f.frames.length>1&&!f.localRecovery));
       $("flow-recover").textContent=study.candidateCatalog?"补检并保存新版本":oldLinks?"重新核对断轨与漏检":oldMaximum?"补测单帧缺口":"补找漏检";
       $("flow-recover").disabled=false;
+      poolLocked=!!shift||!!pending?.incomplete||window.self!==window.top;
+      poolButton(visible,activeSelection?.ranking,poolLocked);
       topControls.lock(!!shift);$("top-apply-link").hidden=!!live||!pending||!!shift;
       const edited=!flow.same(GUVManual.saved,GUVManual.current);
       const shapeEdit=model&&$("shape-mode").value!==(study.simpleAnalysis.shapeMode||"basic");
       $("shape-mode").disabled=saving||!!shift;
+      $("extra-menu").hidden=$("shape-option").hidden && $("event-toggle").hidden && $("shape-group").hidden && $("shape-result").hidden;
+      $("extra-menu").classList.toggle("extra-active",$("event-enabled").checked || $("shape-mode").value!=="off");
       const eventEdit=eventReview?.dirty||shapeEdit;
       $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":shapeEdit?"形状统计已改":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
       $("flow-context").textContent=!flow.online?"从桌面程序打开可生成正式统计":shift?"":issue?"修正后可继续":
         live?"筛选即时生效":pending?"主图保留本版实测":flow.stage==="trial"?"全段运行后可编辑名单":
         edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
-      $("export-menu").hidden=!model&&!study.candidateCatalog&&!study.fields.some(f=>f.cohortMode==="all_frames");
+      $("export-menu").hidden=!model && !document.querySelector("#export-menu :is(a,button):not([hidden])");
       $("flow-title").dataset.tip=flow.online?"确认后按当前名单另存统计。":"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
       $("flow-results").textContent=previousSizeRule?"查看旧版统计":eventEdit?"已保存的统计":"正式统计";
@@ -1810,15 +1875,15 @@ function start(study) {
       $("flow-next").hidden=!shift;
       if(shift){$("flow-next").href=shift;$("flow-next").textContent=pending.action==="trial"?"打开试跑结果":pending.action==="confirm"?"打开正式统计":"打开新结果";}
       message.textContent=shift?"任务完成，请打开结果。":
-        issue==="expert"?"请检查高级设置中的帧号或参数范围。":
+        issue==="expert"?"请检查分析设置中的帧号或参数范围。":
         issue==="regions"?"请检查膜区宽度和间隔。":
         issue==="range"?"请检查直径范围，最大值填 0 表示不限。":
         issue==="topN"?"每视野目标数需为 1–500 的整数。":
-        issue?"请补全高级设置中的参数。":
+        issue?"请补全分析设置中的参数。":
         draft&&flow.rebuildScope(draft.cohort)?"当前显示已保存的编号和范围。更新后按新范围重读原图并建立编号。":
         draft&&flow.online&&flow.same(widths,study.simpleAnalysis.previousRegions?.widths)&&flow.same(visible.regionPolicy,study.simpleAnalysis.previousRegions?.regionPolicy||{channelName:"",adaptive:false})?"当前显示原读数。应用后优先恢复上一组。":
         draft&&(!flow.same(widths,flow.def.regionWidths)||!flow.same(visible.regionPolicy,flow.def.regionPolicy))?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
-        !eventReview?.valid()&&model?"请检查 Event 检测阈值，修正后即可确认。":
+        !eventReview?.valid()&&model?"请检查直径变化的阈值，修正后即可确认。":
         draft&&!flow.online&&!live?"离线仅预览，无法重新测量原图。":
         draft&&model&&!live?"":
         shapeEdit&&$("shape-mode").value==="cluster"?"将按全项目实测轮廓聚类，分别汇总全部与入选，不改变编号。":"";
@@ -1843,7 +1908,7 @@ function start(study) {
       saving=true;apply.disabled=confirm.disabled=$("flow-recover").disabled=$("flow-use-saved").disabled=true;
       contourEditor?.refresh();
       for(const id of ["flow-clear","clear-strictness","tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=true;
-      topControls.lock(true);
+      topControls.lock(true);poolLocked=true;$("rank-open-pool").hidden=true;
     }
     async function applyFull(searchMissing,measureRegions=false){
       if(!current()||!flow.online)return;
@@ -1851,11 +1916,11 @@ function start(study) {
       if(p?.next||p?.incomplete||(searchMissing?!!p:!measureRegions&&!p?.draft&&flow.stage!=="trial"))return;
       if(!$("expert-workers").checkValidity()){expert.open();$("expert-workers").reportValidity();return;}
       if(!measureRegions&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
-          !window.confirm("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
+          !window.confirm(window.GUVLocale?.translate("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？")??"重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
       const calibrated=!searchMissing&&!settings.regionPolicy?.channelName&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
-      if(calibrated&&study.fields.length>1&&!window.confirm("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。"+
-          (regionEvidence.differentFields?"其中 "+regionEvidence.differentFields+" 个视野的边界方法或标定不同，可能漏掉亮环。":"请确认各视野的标定和成像条件可比。")+"继续？"))return;
+      if(calibrated&&study.fields.length>1&&!window.confirm(caption("这组宽度来自一个视野，应用后全部 "+study.fields.length+" 个视野和所有通道都将使用相同的原图像素距离。"+
+          (regionEvidence.differentFields?"其中 "+regionEvidence.differentFields+" 个视野的边界方法或标定不同，可能漏掉亮环。":"请确认各视野的标定和成像条件可比。")+"继续？")))return;
       begin();
       message.textContent=searchMissing?"正在核对原图并另存完整复核…":"正在应用参数并生成完整复核…";
       try{
@@ -2095,7 +2160,7 @@ function start(study) {
     if (!button) return;
     const note = notes.find(n => n.id === button.dataset.note);
     if (button.dataset.action === "delete") {
-      if (window.confirm("删除这条复核意见？")) {
+      if (window.confirm(window.GUVLocale?.translate("删除这条复核意见？")??"删除这条复核意见？")) {
         notes = notes.filter(n => n.id !== note.id);
         persist();
         renderReviews();

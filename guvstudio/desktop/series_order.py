@@ -4,6 +4,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio.imaging.media import natural_path
 
 
@@ -11,7 +13,7 @@ class SequenceDialog(tk.Toplevel):
     def __init__(self, parent, files):
         super().__init__(parent)
         self.transient(parent.winfo_toplevel())
-        self.title("图片序列 · 帧顺序")
+        self.title(tr("图片序列 · 帧顺序"))
         self.files = list(files)
         self.result = None
         self.bind("<Escape>", lambda _: self.destroy())
@@ -19,10 +21,10 @@ class SequenceDialog(tk.Toplevel):
         body.pack(fill="both", expand=True)
         controls = ttk.Frame(body)
         controls.pack(fill="x", pady=(0, 8))
-        ttk.Label(controls, text="按文件名").pack(side="left")
-        self.ascending = ttk.Button(controls, text="自然升序", command=lambda: self.sort(False))
-        self.descending = ttk.Button(controls, text="自然降序", command=lambda: self.sort(True))
-        self.reverse = ttk.Button(controls, text="反转当前顺序", command=self.invert)
+        ui.Label(controls, text="按文件名").pack(side="left")
+        self.ascending = ui.Button(controls, text="自然升序", command=lambda: self.sort(False))
+        self.descending = ui.Button(controls, text="自然降序", command=lambda: self.sort(True))
+        self.reverse = ui.Button(controls, text="反转当前顺序", command=self.invert)
         for button in (self.ascending, self.descending, self.reverse):
             button.pack(side="left", padx=(6, 0))
         pane = ttk.Frame(body)
@@ -42,28 +44,28 @@ class SequenceDialog(tk.Toplevel):
         self.rows.bind("<Alt-Down>", lambda _: self.step(1))
         manual = ttk.Frame(body)
         manual.pack(fill="x", pady=(6, 0))
-        self.up = ttk.Button(manual, text="上移", width=6, command=lambda: self.step(-1))
-        self.down = ttk.Button(manual, text="下移", width=6, command=lambda: self.step(1))
+        self.up = ui.Button(manual, text="上移", width=6, command=lambda: self.step(-1))
+        self.down = ui.Button(manual, text="下移", width=6, command=lambda: self.step(1))
         self.up.pack(side="left")
         self.down.pack(side="left", padx=(4, 14))
-        ttk.Label(manual, text="移到第").pack(side="left")
+        ui.Label(manual, text="移到第").pack(side="left")
         self.position = tk.StringVar(self)
         target = ttk.Spinbox(manual, from_=1, to=len(files), width=6, textvariable=self.position)
         target.pack(side="left", padx=4)
         target.bind("<Return>", lambda _: self.jump())
-        ttk.Label(manual, text="帧").pack(side="left")
-        self.move = ttk.Button(manual, text="移动", width=6, command=self.jump)
+        ui.Label(manual, text="帧").pack(side="left")
+        self.move = ui.Button(manual, text="移动", width=6, command=self.jump)
         self.move.pack(side="left", padx=4)
         self.summary = tk.StringVar(self)
-        ttk.Label(body, textvariable=self.summary, wraplength=450).pack(anchor="w", pady=(8, 2))
-        ttk.Label(
+        ui.Label(body, textvariable=self.summary, wraplength=450).pack(anchor="w", pady=(8, 2))
+        ui.Label(
             body, text="从上到下依次分析，原文件不变。手动设置的帧间隔按此顺序计算。", wraplength=450
         ).pack(anchor="w")
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(10, 0))
-        self.apply = ttk.Button(actions, text="确认顺序", command=self.confirm)
+        self.apply = ui.Button(actions, text="确认顺序", command=self.confirm)
         self.apply.pack(side="right")
-        self.cancel = ttk.Button(actions, text="取消", command=self.destroy)
+        self.cancel = ui.Button(actions, text="取消", command=self.destroy)
         self.cancel.pack(side="right", padx=6)
         self.refresh(0)
 

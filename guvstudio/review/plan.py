@@ -15,7 +15,7 @@ from guvstudio.selection.best_tracks import validate_limit
 from guvstudio.selection.clear_rules import saved as saved_clarity
 from guvstudio.selection.clear_rules import validate as validate_clarity
 from guvstudio.selection.cohort import normalize as normalize_cohort
-from guvstudio.selection.quality import normalize as quality_profile
+from guvstudio.selection.quality import from_config as saved_quality
 from guvstudio.selection.relink_settings import normalize as normalize_relink
 from guvstudio.selection.track_control import bracket_enabled, saved_stability, validate_stability
 
@@ -209,7 +209,7 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
         cohort=saved,
         relink=old_links,
         topN=original.get("topN"),
-        quality=quality_profile(original.get("quality")),
+        quality=saved_quality(original),
         stability=saved_stability(study),
         regionWidths=list(old_widths),
         regionPolicy=old_policy,

@@ -10,7 +10,7 @@ window.GUVDrafts=(()=>{
   const channel="guv-draft-sync:"+scope;
   const eventKey="guv-event:"+scope+":"+study?.study+":"+study?.simpleAnalysis?.stage;
   const target=document.getElementById("flow-context")||document.getElementById("tuning-version");
-  let value=seed?.value||{},revision=seed?.revision||0,localForm=value.draft?{draft:value.draft}:null;
+  let value=seed?.value||{},revision=seed?.revision||0,localForm=value.draft?{draft:value.draft,qualityVersion:value.qualityVersion}:null;
   let discarding=false,discardFailed=false;
   let timer,busy=false,dirty=false,conflict=false,offlineFailure=false,restored=Object.keys(value).length>0;
   const keys=new Set([eventKey]);
@@ -66,6 +66,10 @@ window.GUVDrafts=(()=>{
   function change(type,item){
     if(JSON.stringify(value[type])===JSON.stringify(item))return;
     if(item===undefined)delete value[type];else value[type]=JSON.parse(JSON.stringify(item));
+    if(type==="draft"){
+      if(item===undefined)delete value.qualityVersion;
+      else value.qualityVersion=GUVQuality.version;
+    }
     restored=false;discardFailed=false;
     if(desktop&&!conflict){
       dirty=true;clearTimeout(timer);
@@ -103,7 +107,7 @@ window.GUVDrafts=(()=>{
     if(conflict){location.reload();return;}
     if(dirty){await persist();return;}
     if(document.getElementById("flow-use-saved")?.disabled||document.getElementById("trial-reset")?.disabled)return;
-    if(!confirm("放弃这版的全部草稿？将恢复本版已保存的参数、入选名单和 Event 设置。已生成的统计与批注不受影响。"))return;
+    if(!confirm(window.GUVLocale?.translate("放弃这版的全部草稿？将恢复本版已保存的参数、入选名单和 Event 设置。已生成的统计与批注不受影响。")??"放弃这版的全部草稿？将恢复本版已保存的参数、入选名单和 Event 设置。已生成的统计与批注不受影响。"))return;
     if(desktop){
       discarding=true;discardFailed=false;dirty=true;await persist();
       return;
@@ -123,7 +127,7 @@ window.GUVDrafts=(()=>{
         conflict=true;clearTimeout(timer);timer=null;show();return;
       }
       ({revision,value}=next);
-      localForm=value.draft?{draft:value.draft}:null;
+      localForm=value.draft?{draft:value.draft,qualityVersion:value.qualityVersion}:null;
       restored=true;show();dispatchEvent(new Event("guv-draft-sync"));
     });
   }else{
@@ -185,7 +189,7 @@ window.GUVReviewFlow=function(study){
   const key="guv-review-settings:"+GUVDrafts.scope+":"+stage+":"+study.study+(cfg.reviewSelection?":"+JSON.stringify(cfg.reviewSelection):""), def={regionWidths:GUVBands.valid(cfg.regionWidths)?cfg.regionWidths:GUVBands.defaults,stability:GUVStability.valid(cfg.stability)?cfg.stability:"off",clearOnly:!!smart.clearOnly,clearStrictness:GUVStrict.normalize(smart.clearStrictness||cfg.clearStrictness),trackingFit:cfg.trackingFit||"recommended",
     ranges:smart.ranges||{},cohort:cfg.cohort||{mode:"all",frames:{}},strategy:cfg.strategy||{},
     regionPolicy:cfg.regionPolicy||{channelName:"",adaptive:false},
-    relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN),quality:GUVQuality.normalize(cfg.quality)};
+    relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN),quality:GUVQuality.fromConfig(cfg)};
   let topN=def.topN,quality=def.quality,clearOnly=def.clearOnly,level=def.clearStrictness,stability=def.stability,relink=def.relink,ranges={...def.ranges};
   let strategy=def.strategy,cohort=def.cohort,trackingFit=def.trackingFit,regionWidths=def.regionWidths;
   let regionPolicy=def.regionPolicy;
@@ -227,6 +231,7 @@ window.GUVReviewFlow=function(study){
     if(!record(old))return null;
     if(old.draft){
       const draft=restoreDraft(old.draft);
+      if(draft&&old.qualityVersion!==GUVQuality.version&&cfg.qualityVersion!==GUVQuality.version)draft.quality=GUVQuality.fromConfig(draft);
       if(!draft)return null;
       old={...old,draft};
     }
@@ -234,6 +239,7 @@ window.GUVReviewFlow=function(study){
     return old.next||old.draft||old.incomplete?old:null;
   }
   function put(v){
+    if(v?.draft)v={...v,qualityVersion:GUVQuality.version};
     local=v;
     try{GUVDrafts.write("draft",key,v);storageWritable=true;}
     catch{storageWritable=false;}
@@ -474,7 +480,7 @@ window.GUVBands=(()=>{
   function panel(before,initial,change,repaint,inline=false){
     const box=document.createElement("details");
     box.id="region-settings";box.className="top-ranking";
-    box.innerHTML='<summary>膜区设置 <span class="hint"></span></summary>'+
+    box.innerHTML='<summary>膜与内部取样 <span class="hint"></span></summary>'+
       '<div class="chart-toolbar toolRow"><label data-tip="所有视野标定相同时，可按微米设定宽度。取样会换算到最近的半个原图像素。">宽度单位 <select id="band-unit"><option value="px">px</option><option value="µm">µm</option></select></label> '+["向内","向外","与内部间隔"].map((label,i)=>'<label data-tip="'+[
         "从实测边界向球内取多宽的膜带。调大会扩大膜区，同时缩小内部取样范围。",
         "从实测边界向球外取多宽的膜带。调大会包含更多外侧像素，全轮廓内读数保持不变。",
@@ -484,7 +490,7 @@ window.GUVBands=(()=>{
       '<p class="hint" aria-live="polite"></p><div class="hint" title="核对亮峰是否落在膜区。偏向外侧时可增加外宽。这两区均剔除邻球重叠。">在图上查看 <b style="color:#a04a00">橙色膜区</b> · <b style="color:#00767a">青色内部</b></div>';
     if(inline){
       box.classList.add("inline-bands");
-      box.querySelector("summary").firstChild.textContent="膜区检测参数 ";
+      box.querySelector("summary").firstChild.textContent="膜与内部取样 ";
     }
     before.before(box);
     const fields=Array.from(box.querySelectorAll("input")),reset=box.querySelector("button");
@@ -494,7 +500,7 @@ window.GUVBands=(()=>{
     const rule=document.createElement("section");
     rule.className="mp-rule";
     rule.innerHTML='<div class="mp-active" role="status"></div><button type="button" id="region-uniform" class="soft" hidden>改用统一宽度</button>'+
-      '<label><input type="checkbox" id="region-adaptive"> 小球自适应</label>'+
+      '<label data-tip="什么时候会调整间隔？&#10;内部可用像素少于 9 个时，逐球缩短间隔，最短 1 px。仍不足时读数留空。膜宽不变，靠近膜的信号可能影响内部均值。"><input type="checkbox" id="region-adaptive"> 小球自适应</label>'+
       '<span title="按每个球的实测轮廓计算。膜带和全轮廓均不变。保留至少 1 px 的间隔，仍不足 9 像素时留空。">仅在内部不足 9 像素时缩短间隔，可能混入膜信号。</span>';
     const adaptive=rule.querySelector("input"),uniform=rule.querySelector("button"),active=rule.querySelector(".mp-active");
     const toolbar=box.querySelector(".chart-toolbar"),fallback=document.createElement("details");

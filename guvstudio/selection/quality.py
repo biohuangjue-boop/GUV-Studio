@@ -2,9 +2,9 @@
 
 from statistics import median
 
-RANKING_VERSION = 3
+RANKING_VERSION = 4
 
-DEFAULT = dict(tracking=60, edge=32, measurement=8, minimumCoverage=50, minimumMeasured=0)
+DEFAULT = dict(tracking=60, edge=32, measurement=8, minimumCoverage=0, minimumMeasured=0)
 WEIGHTS = ("tracking", "edge", "measurement")
 
 
@@ -21,8 +21,20 @@ def normalize(raw=None):
     return {k: raw[k] for k in DEFAULT}
 
 
+def from_config(config):
+    """Preview old presets without their bundled gates. Keep user-defined limits and original files."""
+    profile = normalize(config.get("quality"))
+    version = config.get("qualityVersion") or config.get("rankingVersion") or 0
+    if version < RANKING_VERSION and tuple(profile.values()) in (
+        (60, 32, 8, 50, 0), (85, 12, 3, 80, 0), (25, 65, 10, 50, 0), (25, 25, 50, 50, 90)
+    ):
+        profile.update(minimumCoverage=0, minimumMeasured=0)
+    return profile
+
+
 def minimum_frames(profile, count):
-    return max(2, (count * profile["minimumCoverage"] + 99) // 100)
+    # One actual observation defines a rankable ID. No default continuity gate.
+    return max(1, (count * profile["minimumCoverage"] + 99) // 100)
 
 
 def rounded(num, den):
@@ -77,18 +89,22 @@ def method(base, raw=None):
         },
         normalization="每组权重除以本组权重之和。边界总权重为零时，仍按默认比例显示边界分以处理同分。",
         minimumFrames=(
-            f"窗口内至少 max(2, ceil(采集帧数 × {p['minimumCoverage']}%)) 个合格观测，"
-            f"且至少一对原始帧号相邻。尺寸实测帧占合格帧至少 {p['minimumMeasured']}%。"
+            f"至少有一帧通过当前筛选。用户指定的最低可用帧比例为 {p['minimumCoverage']}%，"
+            f"最低尺寸实测比例为 {p['minimumMeasured']}%。0 表示不限。"
         ),
     )
 
 
 def describe(raw=None):
     p = normalize(raw)
+    limits = []
+    if p["minimumCoverage"]:
+        limits.append(f"可用帧数占统计时段至少 {p['minimumCoverage']}%")
+    if p["minimumMeasured"]:
+        limits.append(f"其中有尺寸实测的帧至少占 {p['minimumMeasured']}%")
+    screening = "，".join(limits) if limits else "无最低分、帧数比例或连续帧要求"
     return (
         f"追踪、边缘和尺寸实测的权重为 {p['tracking']} ∶ {p['edge']} ∶ {p['measurement']}。"
-        f"合格帧至少占窗口的 {p['minimumCoverage']}%，且至少有一对相邻原始帧。"
-        f"尺寸实测帧至少占合格帧的 {p['minimumMeasured']}%。"
-        "优选 v3 只在位置和实测直径相符时跨单帧漏检计连续段，不补值。"
-        "异常跳变和折返降低追踪分，不改测量或编号。"
+        f"优选 v4 在当前筛选后按分数从高到低取前 N 个明确编号。{screening}。"
+        "位置跳变与折返只扣分。仅一帧时按边界分排名，无法评价追踪。"
     )

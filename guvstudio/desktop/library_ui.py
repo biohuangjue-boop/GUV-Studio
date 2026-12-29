@@ -8,6 +8,8 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 from uuid import uuid4
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import tr
 from guvstudio.project.registry import local_folder
 
 _pref_lock = threading.Lock()
@@ -75,7 +77,7 @@ class LibraryDialog(tk.Toplevel):
         super().__init__(app.root)
         self.withdraw()
         self.app = app
-        self.title("GUV Studio · 项目库")
+        self.title(tr("GUV Studio · 项目库"))
         self.transient(app.root)
         self.resizable(True, False)
         self.timer = None
@@ -94,12 +96,12 @@ class LibraryDialog(tk.Toplevel):
         self.controls = []
 
         def label(text, row):
-            ttk.Label(box, text=text, style="Line.TLabel").grid(
+            ui.Label(box, text=text, style="Line.TLabel").grid(
                 row=row, column=0, sticky="w", padx=(0, 14), pady=6
             )
 
         def info(text, row):
-            ttk.Label(box, text=text, style="Hint.TLabel", wraplength=570, justify="left").grid(
+            ui.Label(box, text=text, style="Hint.TLabel", wraplength=570, justify="left").grid(
                 row=row, column=0, columnspan=3, sticky="w", pady=(0, 11)
             )
 
@@ -107,18 +109,18 @@ class LibraryDialog(tk.Toplevel):
             label(title, row)
 
             def browse():
-                path = filedialog.askdirectory(parent=self, mustexist=True, title=title)
+                path = filedialog.askdirectory(parent=self, mustexist=True, title=tr(title))
                 if path:
                     var.set(path)
 
             inp = ttk.Entry(box, textvariable=var, width=48)
             inp.grid(row=row, column=1, sticky="ew", pady=5)
             inp.xview_moveto(1)
-            choose = ttk.Button(box, text="选择…", width=7, command=browse)
+            choose = ui.Button(box, text="选择…", width=7, command=browse)
             choose.grid(row=row, column=2, padx=(8, 0))
             self.controls.extend([choose, inp])
 
-        ttk.Label(box, text="打开项目库", style="Line.TLabel", font=("Microsoft YaHei UI", 15, "bold")).grid(
+        ui.Label(box, text="打开项目库", style="Line.TLabel", font=("Microsoft YaHei UI", 15, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
         info("先在本机试用，或选择团队共用的群晖文件夹。首次打开会在该处建立 GUV-Library。", 1)
@@ -134,24 +136,24 @@ class LibraryDialog(tk.Toplevel):
         bar.grid(row=7, column=1, sticky="w", pady=(0, 6))
         current = getattr(app.simple, "finished", None)
         if current:
-            attach = ttk.Button(bar, text="使用当前结果", command=lambda: self.source.set(str(current)))
+            attach = ui.Button(bar, text="使用当前结果", command=lambda: self.source.set(str(current)))
             attach.pack(side="left", padx=(0, 8))
             self.controls.append(attach)
-        clear = ttk.Button(bar, text="不关联", command=lambda: self.source.set(""))
+        clear = ui.Button(bar, text="不关联", command=lambda: self.source.set(""))
         clear.pack(side="left")
         self.controls.append(clear)
         path_entry("取回到本机", 8, self.destination)
         info("可归档待复核或已确认的结果，不复制原始成像文件。每次取回会创建独立副本。", 9)
-        self.feedback = ttk.Label(
+        self.feedback = ui.Label(
             box, textvariable=self.status, style="Hint.TLabel", wraplength=560, justify="left"
         )
         self.feedback.grid(row=10, column=0, columnspan=3, sticky="w", pady=(0, 12))
         foot = ttk.Frame(box, style="Card.TFrame")
         foot.grid(row=11, column=0, columnspan=3, sticky="ew")
-        self.primary = ttk.Button(foot, text="打开项目库", style="Primary.TButton", command=self.connect)
+        self.primary = ui.Button(foot, text="打开项目库", style="Primary.TButton", command=self.connect)
         self.primary.pack(side="right")
         self.controls.append(self.primary)
-        ttk.Button(foot, text="关闭", command=self.destroy).pack(side="right", padx=9)
+        ui.Button(foot, text="关闭", command=self.destroy).pack(side="right", padx=9)
         self.update_idletasks()
         self.minsize(self.winfo_reqwidth(), self.winfo_reqheight())
         self.deiconify()

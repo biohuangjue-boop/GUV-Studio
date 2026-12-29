@@ -183,8 +183,10 @@ section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}arti
 canvas{width:100%;height:clamp(146px,23vh,265px);display:block;cursor:crosshair}b{font-size:18px}
 small{font-size:12px}#frame{min-width:105px;font-weight:bold}.caption{gap:4px}
 @media(max-width:760px){section{grid-template-columns:1fr}main{padding:12px}.tools{gap:8px}}
-</style></head><body><main>
-<header><h1>入选组趋势</h1><nav><a href="../单球原图与轨迹.html" id="review">返回复核</a>
+</style>
+<link rel="stylesheet" href="../workspace_ui.css"><script defer src="../ui_words.js"></script><script defer src="../review_words.js"></script><script defer src="../ui_locale.js"></script>
+</head><body><main>
+<header><h1>入选组趋势</h1><nav><button id="ui-language" type="button" lang="en" translate="no">English</button><a href="../单球原图与轨迹.html" id="review">返回复核</a>
 <a href="index.html">正式统计</a><a href="入选组逐帧汇总.csv" download>下载入选组逐帧汇总 CSV</a></nav></header>
 <div class="tools"><select id="field" aria-label="视野"></select><select id="channel" aria-label="荧光通道"></select>
 <select id="metric" aria-label="荧光读数" aria-describedby="reading-help">__METRICS__</select><small id="widths"></small></div>

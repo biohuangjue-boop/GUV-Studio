@@ -147,7 +147,7 @@ def execute(scope, task, params, progress, stop):
             tracking=params.get("quality_tracking", 60),
             edge=params.get("quality_edge", 32),
             measurement=params.get("quality_measurement", 8),
-            minimumCoverage=params.get("quality_min_coverage", 50),
+            minimumCoverage=params.get("quality_min_coverage", 0),
             minimumMeasured=params.get("quality_min_measured", 0),
         ),
         tracking_profile=params.get("tracking", "recommended"),

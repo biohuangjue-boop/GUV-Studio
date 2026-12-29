@@ -12,7 +12,7 @@
     const tabs=["kept","candidates","removed"];
     const tabOf=track=>track.removed?"removed":track.candidate?"candidates":"kept";
     const scope=el("open-filter");
-    scope.prepend(new Option("全段编号","roster"),new Option("名单内当帧有记录","roster-frame"));
+    scope.prepend(new Option("全部帧的编号","roster"),new Option("只看本帧有记录的编号","roster-frame"));
     scope.value="roster";
     const currentOnly=()=>scope.value==="selected"||scope.value==="roster-frame";
     const inList=()=>currentOnly()||scope.value==="roster";
@@ -56,7 +56,10 @@
         name.textContent = shortName(track.id);
         const info = document.createElement("small");
         info.textContent = track.added ? "手动加入" : track.removable || track.candidate ? track.count + " 帧" : "身份待定";
-        if(track.qualityRank && !track.added)info.textContent="第 "+track.qualityRank+" 名 · "+info.textContent;
+        if(track.qualityRank && !track.added){
+          info.textContent="#"+track.qualityRank+" · "+track.qualityScore+" 分";
+          pick.dataset.tip="本视野第 "+track.qualityRank+" 名 · "+track.qualityScore+" / 1000 · "+track.count+" 帧";
+        }
         if (track.added) info.className = "added";
         pick.append(name, info);
         const change = document.createElement("button");

@@ -12,6 +12,8 @@ from threading import Event, Lock, Thread
 from time import monotonic
 from tkinter import filedialog, messagebox, ttk
 
+from guvstudio.desktop import widgets as ui
+from guvstudio.desktop.words import language, tr
 from guvstudio import __version__, updates
 from guvstudio.core import models
 from guvstudio.core.models import Options
@@ -91,7 +93,7 @@ class App:
         self.started = None
         self.ui_scale = max(1.0, min(2.0, float(root.tk.call("tk", "scaling")) * 0.75))
         if first:
-            root.title(f"GUV Studio {__version__} · 囊泡荧光分析")
+            self.update_title()
             width = min(round(1280 * self.ui_scale), root.winfo_screenwidth() - 35)
             height = min(round(840 * self.ui_scale), root.winfo_screenheight() - 90)
             root.geometry(f"{width}x{height}")
@@ -111,6 +113,9 @@ class App:
         self.initial_timer = None
         if paths:
             self.initial_timer = root.after(200, lambda: self.import_files(paths))
+
+    def update_title(self):
+        self.root.title(f"GUV Studio {__version__} · " + tr("囊泡荧光分析"))
 
     def styles(self):
         s = ttk.Style(self.root)
@@ -135,6 +140,11 @@ class App:
             background=[("disabled", "#D0E0E1"), ("active", "#00565D")],
             foreground=[("disabled", "#789598")],
         )
+        s.configure("TCombobox", padding=5, bordercolor="#CCDBDF", arrowcolor=ACCENT, arrowsize=13)
+        s.map("TCombobox", fieldbackground=[("readonly", "#F4F8F9")], selectbackground=[("readonly", "#E0F3EF")],
+              selectforeground=[("readonly", INK)], foreground=[("disabled", "#748C93")])
+        s.configure("TCheckbutton", padding=3, background=WHITE)
+        s.map("TCheckbutton", background=[("active", "#EFF8F7")])
         s.configure("Treeview", rowheight=31, fieldbackground=WHITE, borderwidth=0)
         s.configure("TEntry", padding=4, bordercolor="#C6DBDE", lightcolor=WHITE, darkcolor=WHITE)
         s.configure("Treeview.Heading", background="#E8F2F3", borderwidth=0)
@@ -143,7 +153,7 @@ class App:
 
     def show_manual(self, event=None):
         """Open only the bundled manual, regardless of the active project or task."""
-        guide = VIEWER / "使用说明.html"
+        guide = VIEWER / ("Guide.html" if language() == "en" else "使用说明.html")
         try:
             if not guide.is_file():
                 raise FileNotFoundError(guide)
@@ -152,8 +162,8 @@ class App:
             fallback = VIEWER / "阅读说明.md"
             path = guide if guide.is_file() else fallback
             messagebox.showinfo(
-                "GUV Studio 使用说明",
-                f"无法自动打开说明书。请打开下面的文件，或重新安装完整软件。\n\n{path}",
+                tr("GUV Studio 使用说明"),
+                tr(f"无法自动打开说明书。请打开下面的文件，或重新安装完整软件。\n\n{path}"),
                 parent=self.root,
             )
         return "break"
@@ -162,16 +172,16 @@ class App:
         self.params = {"start_frame": tk.StringVar(value="1")}
         mode_bar = ttk.Frame(self.advanced, style="Card.TFrame", padding=(15, 7, 15, 0))
         mode_bar.pack(fill="x")
-        ttk.Label(mode_bar, text="统计模式", style="Card.TLabel").pack(side="left")
+        ui.Label(mode_bar, text="统计模式", style="Card.TLabel").pack(side="left")
         self.cohort_box = ttk.Combobox(
             mode_bar, state="readonly", width=15, values=("固定对照帧", "逐帧全场找球")
         )
         self.cohort_box.current(0)
         self.cohort_box.pack(side="left", padx=(5, 16))
-        ttk.Label(mode_bar, text="对照原始帧", style="Card.TLabel").pack(side="left")
+        ui.Label(mode_bar, text="对照原始帧", style="Card.TLabel").pack(side="left")
         self.reference_entry = ttk.Entry(mode_bar, textvariable=self.params["start_frame"], width=6)
         self.reference_entry.pack(side="left", padx=(5, 16))
-        ttk.Label(mode_bar, text="追踪方向", style="Card.TLabel").pack(side="left")
+        ui.Label(mode_bar, text="追踪方向", style="Card.TLabel").pack(side="left")
         self.direction_box = ttk.Combobox(
             mode_bar, state="readonly", width=14, values=("从对照帧向后", "对照帧前后双向")
         )
@@ -202,7 +212,7 @@ class App:
             )
         ):
             bar.columnconfigure(column, weight=1, uniform="methods")
-            ttk.Label(bar, text=title, style="Card.TLabel").grid(row=0, column=column, sticky="w")
+            ui.Label(bar, text=title, style="Card.TLabel").grid(row=0, column=column, sticky="w")
             box = ttk.Combobox(bar, values=list(choices.values()), state="readonly", width=8)
             box.grid(row=1, column=column, sticky="ew", padx=(0, 8))
             setting = getattr(self, name)
@@ -211,7 +221,7 @@ class App:
                 lambda event, setting=setting, keys=tuple(choices): setting.set(keys[event.widget.current()]),
             )
             self.strategy_boxes[name] = box
-        self.strategy_btn = ttk.Button(bar, text="更多策略设置…", command=lambda: edit_settings(self))
+        self.strategy_btn = ui.Button(bar, text="更多策略设置…", command=lambda: edit_settings(self))
         self.strategy_btn.grid(row=0, column=len(self.strategy_boxes), rowspan=2, sticky="s", padx=(2, 0))
         self.refresh_strategy_label()
 
@@ -223,34 +233,34 @@ class App:
         hero.pack(fill="x")
         heading = tk.Frame(hero, bg=INK)
         heading.grid(row=0, column=0, sticky="w")
-        tk.Label(heading, text="GUV Studio", bg=INK, fg=WHITE, font=("Segoe UI", 18, "bold")).pack(
+        ui.PlainLabel(heading, text="GUV Studio", bg=INK, fg=WHITE, font=("Segoe UI", 18, "bold")).pack(
             side="left"
         )
-        tk.Label(heading, text="旧版格式复现", bg=INK, fg="#A4CED1").pack(side="left", padx=12)
-        self.back_simple = ttk.Button(heading, text="返回当前分析", command=self.show_simple)
+        ui.PlainLabel(heading, text="旧版格式复现", bg=INK, fg="#A4CED1").pack(side="left", padx=12)
+        self.back_simple = ui.Button(heading, text="返回当前分析", command=self.show_simple)
         self.back_simple.pack(side="left")
-        self.manual_button = ttk.Button(heading, text="使用说明", command=self.show_manual, width=0)
+        self.manual_button = ui.Button(heading, text="使用说明", command=self.show_manual, width=0)
         self.manual_button.pack(side="left", padx=(6, 0))
         control_hint(self.manual_button, "打开离线使用说明和 AI 接入指南（F1）。")
         project_actions = tk.Frame(hero, bg=INK)
         hero.columnconfigure(1, weight=1)
         project_actions.grid(row=0, column=1, sticky="e")
-        self.smart_btn = ttk.Button(
+        self.smart_btn = ui.Button(
             project_actions, text="旧版按尺寸批量…", style="Primary.TButton", command=self.run_smart
         )
         control_hint(
             self.smart_btn, "按尺寸范围批量运行，打开独立的分析结果页。需要试跑或完整复核时，请返回智能分析。"
         )
         self.smart_btn.grid(row=0, column=0, padx=(0, 7))
-        self.full_btn = ttk.Button(project_actions, text="旧版全量后筛", command=lambda: self.run(full=True))
+        self.full_btn = ui.Button(project_actions, text="旧版全量后筛", command=lambda: self.run(full=True))
         self.full_btn.grid(row=0, column=1, padx=(0, 7))
-        self.project_btn = ttk.Button(
+        self.project_btn = ui.Button(
             project_actions, text="打开全量项目 / 筛选并导出", command=self.open_project
         )
         self.project_btn.grid(row=0, column=2)
-        self.compare_btn = ttk.Button(project_actions, text="复核 / 调参对比", command=self.review_compare)
+        self.compare_btn = ui.Button(project_actions, text="复核 / 调参对比", command=self.review_compare)
         self.compare_btn.grid(row=1, column=2, sticky="e", pady=(3, 0))
-        tk.Label(
+        ui.PlainLabel(
             project_actions,
             text="仅用于复现旧版。新项目请返回当前分析。",
             bg=INK,
@@ -321,25 +331,25 @@ class App:
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         right = ttk.Frame(body, style="Card.TFrame", padding=13)
         right.grid(row=0, column=1, sticky="nsew")
-        ttk.Label(left, text="输入文件", style="Title.TLabel").pack(anchor="w")
-        self.drop_panel = tk.Label(
+        ui.Label(left, text="输入文件", style="Title.TLabel").pack(anchor="w")
+        self.drop_panel = ui.PlainLabel(
             left, text="拖入图像、视频或图片文件夹", bg="#E7F4F3", fg=ACCENT, bd=0, pady=14, cursor="hand2"
         )
         self.drop_panel.pack(fill="x", pady=(8, 8))
         self.drop_panel.bind("<Button-1>", lambda _: self.browse())
         bar = ttk.Frame(left, style="Card.TFrame")
         bar.pack(fill="x")
-        self.browse_btn = ttk.Button(bar, text="添加文件", command=self.browse)
+        self.browse_btn = ui.Button(bar, text="添加文件", command=self.browse)
         self.browse_btn.pack(side="left")
-        self.sequence_btn = ttk.Button(bar, text="图片序列", command=self.browse_sequence)
+        self.sequence_btn = ui.Button(bar, text="图片序列", command=self.browse_sequence)
         self.sequence_btn.pack(side="left", padx=(5, 0))
-        self.folder_input_btn = ttk.Button(bar, text="图片目录", command=self.browse_folder)
+        self.folder_input_btn = ui.Button(bar, text="图片目录", command=self.browse_folder)
         self.folder_input_btn.pack(side="left", padx=(5, 0))
-        self.remove_btn = ttk.Button(bar, text="移除", command=self.remove)
+        self.remove_btn = ui.Button(bar, text="移除", command=self.remove)
         self.remove_btn.pack(side="left", padx=5)
-        self.preview_btn = ttk.Button(bar, text="对比分割", command=self.preview)
+        self.preview_btn = ui.Button(bar, text="对比分割", command=self.preview)
         self.preview_btn.pack(side="right")
-        self.tree = ttk.Treeview(
+        self.tree = ui.Table(
             left, columns=("source", "field", "frames"), show="headings", height=5, selectmode="browse"
         )
         for key, label, w in [
@@ -354,8 +364,8 @@ class App:
 
         title_row = ttk.Frame(left, style="Card.TFrame")
         title_row.pack(fill="x", pady=(3, 4))
-        ttk.Label(title_row, text="选中文件的通道与标定", style="Title.TLabel").pack(side="left")
-        self.order_btn = ttk.Button(
+        ui.Label(title_row, text="选中文件的通道与标定", style="Title.TLabel").pack(side="left")
+        self.order_btn = ui.Button(
             title_row, text="帧顺序…", width=0, command=lambda: self.edit_order(self.current)
         )
         source_grid = ttk.Frame(left, style="Card.TFrame")
@@ -370,7 +380,7 @@ class App:
                 ("pixel", "像素大小（µm，选填）"),
             ]
         ):
-            ttk.Label(source_grid, text=label, style="Card.TLabel").grid(
+            ui.Label(source_grid, text=label, style="Card.TLabel").grid(
                 row=row, column=0, sticky="w", pady=3, padx=(0, 8)
             )
             if key == "pixel":
@@ -382,18 +392,18 @@ class App:
                 widget.bind("<<ComboboxSelected>>", lambda _: self.save_source(silent=True))
             widget.grid(row=row, column=1, sticky="ew", pady=3)
             self.entries[key] = widget
-        self.file_hint = ttk.Label(
+        self.file_hint = ui.Label(
             left, text="每个文件可分别选择通道和 Z 层。", style="Hint.TLabel", wraplength=410
         )
         self.file_hint.pack(anchor="w", pady=(7, 0))
         method_bar = ttk.Frame(left, style="Card.TFrame")
         method_bar.pack(fill="x", pady=(6, 0))
-        ttk.Button(method_bar, text="选择定量通道…", command=self.channel_settings).pack(side="left")
-        ttk.Label(left, textvariable=self.strategy_label, style="Hint.TLabel", wraplength=430).pack(
+        ui.Button(method_bar, text="选择定量通道…", command=self.channel_settings).pack(side="left")
+        ui.Label(left, textvariable=self.strategy_label, style="Hint.TLabel", wraplength=430).pack(
             anchor="w", pady=(4, 0)
         )
 
-        ttk.Label(right, text="分析参数", style="Title.TLabel").pack(anchor="w")
+        ui.Label(right, text="分析参数", style="Title.TLabel").pack(anchor="w")
         params = ttk.Frame(right, style="Card.TFrame")
         params.pack(fill="x", pady=(7, 4))
         params.columnconfigure(0, weight=1)
@@ -415,27 +425,27 @@ class App:
         for row, (key, title, value, hint) in enumerate(fields):
             var = self.desk.worker_var if key == "workers" else tk.StringVar(self.root, value=str(value))
             self.params[key] = var
-            ttk.Label(params, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=5)
+            ui.Label(params, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=5)
             entry = ttk.Entry(params, textvariable=var, width=9)
             entry.grid(row=row, column=1, padx=5, pady=5)
             if key == "workers":
                 # This is a desktop-wide budget. The project dock owns the active control.
                 entry.configure(state="readonly")
             if key == "core":
-                self.region_btn = ttk.Button(params, text="膜区设置…", command=self.edit_regions)
+                self.region_btn = ui.Button(params, text="膜区设置…", command=self.edit_regions)
                 self.region_btn.grid(row=row, column=2, sticky="w")
                 control_hint(self.region_btn, "按原图像素设置膜区内宽、外宽和与内部的间隔。与智能分析共享。")
             if key == "diameter":
                 self.detection_diameter = entry
             if key == "sample_seed":
                 self.seed_entry = entry
-                self.quality_button = ttk.Button(
+                self.quality_button = ui.Button(
                     params, text="转到按质量选球…", command=self.open_quality_selection
                 )
                 self.quality_button.grid(row=row, column=2, sticky="w")
             if key == "samples":
                 self.sample_entry = entry
-                self.all_box = ttk.Checkbutton(
+                self.all_box = ui.Checkbutton(
                     params, text="最大可能数量", variable=self.enroll_all, command=self.refresh_sample_mode
                 )
                 self.all_box.grid(row=row, column=2, sticky="w")
@@ -443,7 +453,7 @@ class App:
                 control_hint(entry, hint)
         range_bar = ttk.Frame(right, style="Card.TFrame")
         range_bar.pack(fill="x", pady=(4, 3))
-        self.range_box = ttk.Checkbutton(
+        self.range_box = ui.Checkbutton(
             range_bar, text="限制候选尺寸", variable=self.size_filter, command=self.refresh_sample_mode
         )
         self.range_box.pack(side="left")
@@ -451,20 +461,20 @@ class App:
         self.diameter_entries = []
         for key, title, initial in (("diameter_min", "最小", "3.0"), ("diameter_max", "最大", "0")):
             self.params[key] = tk.StringVar(value=initial)
-            ttk.Label(range_bar, text=title, style="Card.TLabel").pack(side="left", padx=(6, 2))
+            ui.Label(range_bar, text=title, style="Card.TLabel").pack(side="left", padx=(6, 2))
             entry = ttk.Entry(range_bar, width=5, textvariable=self.params[key])
             entry.pack(side="left")
             self.diameter_entries.append(entry)
-        ttk.Label(range_bar, textvariable=self.size_unit, style="Hint.TLabel").pack(side="left", padx=4)
+        ui.Label(range_bar, textvariable=self.size_unit, style="Hint.TLabel").pack(side="left", padx=4)
         preview_bar = ttk.Frame(right, style="Card.TFrame")
         preview_bar.pack(fill="x", pady=(1, 5))
-        self.diameter_preview_btn = ttk.Button(
+        self.diameter_preview_btn = ui.Button(
             preview_bar, text="预览候选大小", command=self.preview_diameter
         )
         self.diameter_preview_btn.pack(side="left")
         control_hint(self.diameter_preview_btn, "旧版预览使用候选估值。按正式统计等效直径筛选，请使用智能分析或复核页。")
         self.fit = tk.BooleanVar(value=True)
-        self.fit_box = ttk.Checkbutton(right, text="用当帧图像找回漏检的入组 GUV", variable=self.fit)
+        self.fit_box = ui.Checkbutton(right, text="用当帧图像找回漏检的入组 GUV", variable=self.fit)
         self.fit_box.pack(anchor="w", pady=(5, 9))
         defaults = Options()
         self.params.update(
@@ -475,23 +485,23 @@ class App:
         )
         export_bar = ttk.Frame(right, style="Card.TFrame")
         export_bar.pack(fill="x", pady=(0, 6))
-        ttk.Button(export_bar, text="参考 CSV 设置", command=self.reference_settings).pack(side="left")
+        ui.Button(export_bar, text="参考 CSV 设置", command=self.reference_settings).pack(side="left")
         self.reference_status = tk.StringVar()
-        ttk.Label(export_bar, textvariable=self.reference_status, style="Hint.TLabel").pack(
+        ui.Label(export_bar, textvariable=self.reference_status, style="Hint.TLabel").pack(
             side="left", padx=(8, 0)
         )
         self.mode_note = tk.StringVar()
         self.refresh_sample_mode()
         control_hint(self.cohort_box, self.mode_note.get)
-        ttk.Label(right, text="输出位置", style="Title.TLabel").pack(anchor="w", pady=(11, 6))
+        ui.Label(right, text="输出位置", style="Title.TLabel").pack(anchor="w", pady=(11, 6))
         out_box = ttk.Frame(right, style="Card.TFrame")
         out_box.pack(fill="x")
         self.directory = tk.StringVar(value=str(Path.home() / "Documents" / "GUV分析结果"))
         ttk.Entry(out_box, textvariable=self.directory).pack(side="left", fill="x", expand=True)
-        ttk.Button(out_box, text="选择", command=self.choose_dir).pack(side="right", padx=(5, 0))
+        ui.Button(out_box, text="选择", command=self.choose_dir).pack(side="right", padx=(5, 0))
 
         self.status = tk.StringVar(value="等待添加数据")
-        ttk.Label(footer, textvariable=self.status, style="Hint.TLabel", wraplength=910).pack(anchor="w")
+        ui.Label(footer, textvariable=self.status, style="Hint.TLabel", wraplength=910).pack(anchor="w")
         self.progress = ttk.Progressbar(footer, mode="determinate")
         self.progress.pack(fill="x", pady=(5, 8))
         buttons = ttk.Frame(footer, style="Card.TFrame")
@@ -512,28 +522,28 @@ class App:
             )
 
         buttons.bind("<Configure>", arrange_buttons)
-        self.run_btn = ttk.Button(
+        self.run_btn = ui.Button(
             actions, text="按旧版格式运行", width=0, command=self.run
         )
         self.run_btn.pack(side="left")
-        self.preflight_btn = ttk.Button(actions, text="实时预看3帧", width=0, command=self.live_preview)
+        self.preflight_btn = ui.Button(actions, text="实时预看3帧", width=0, command=self.live_preview)
         self.preflight_btn.pack(side="left", padx=(5, 0))
-        self.report_btn = ttk.Button(actions, text="导出三帧报告", width=0, command=self.preflight)
+        self.report_btn = ui.Button(actions, text="导出三帧报告", width=0, command=self.preflight)
         self.report_btn.pack(side="left", padx=(5, 0))
-        self.cancel_btn = ttk.Button(
+        self.cancel_btn = ui.Button(
             actions, text="取消", width=0, command=self.request_cancel, state="disabled"
         )
         self.cancel_btn.pack(side="left", padx=5)
-        self.reopen_preflight = ttk.Button(
+        self.reopen_preflight = ui.Button(
             actions, text="重开报告", width=0, command=lambda: webbrowser.open(self.preflight_page.as_uri())
         )
-        self.zip_btn = ttk.Button(results, text="打包结果 ZIP", width=0, command=self.pack, state="disabled")
+        self.zip_btn = ui.Button(results, text="打包结果 ZIP", width=0, command=self.pack, state="disabled")
         self.zip_btn.pack(side="right")
-        self.open_btn = ttk.Button(
+        self.open_btn = ui.Button(
             results, text="打开复核页面", width=0, command=self.open_result, state="disabled"
         )
         self.open_btn.pack(side="right", padx=(0, 5))
-        self.folder_btn = ttk.Button(
+        self.folder_btn = ui.Button(
             results, text="结果文件夹", width=0, command=self.open_folder, state="disabled"
         )
         self.folder_btn.pack(side="right", padx=(0, 5))
@@ -549,7 +559,7 @@ class App:
             try:
                 self.save_source()
             except ValueError as exc:
-                messagebox.showwarning("请检查数据设置", str(exc), parent=self.root)
+                messagebox.showwarning(tr("请检查数据设置"), tr(str(exc)), parent=self.root)
                 return
         self.advanced.pack_forget()
         self.simple.pack(fill="both", expand=True)
@@ -574,7 +584,7 @@ class App:
                 else (0, 0)
             )
         except ValueError as exc:
-            messagebox.showwarning("请检查固定数量、对照帧和直径范围", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查固定数量、对照帧和直径范围"), tr(str(exc)), parent=self.root)
             return
         if not self.show_simple():
             return
@@ -648,7 +658,7 @@ class App:
             return self.review_server.open(project, page=target, query=query)
         except (ValueError, OSError, RuntimeError, webbrowser.Error) as exc:
             self.status.set("结果已保留 · 可从「打开项目」重试")
-            messagebox.showerror("无法打开分析结果", f"{exc}\n\n项目位置\n{project}", parent=self.root)
+            messagebox.showerror(tr("无法打开分析结果"), tr(f"{exc}\n\n项目位置\n{project}"), parent=self.root)
 
     def open_library(self, project=None):
         from guvstudio.desktop.library_ui import LibraryDialog
@@ -678,7 +688,7 @@ class App:
         previous = Path(self.directory.get()).expanduser()
         folder = folder or filedialog.askdirectory(
             parent=self.root,
-            title="打开 GUV 结果目录",
+            title=tr("打开 GUV 结果目录"),
             mustexist=True,
             initialdir=str(previous) if previous.is_dir() else None,
         )
@@ -713,7 +723,7 @@ class App:
             self.status.set(f"已打开已有结果 · {project}")
         else:
             messagebox.showwarning(
-                "请选择结果目录", "请选择包含 index.html 或 data/study.js 的 GUV 项目目录。", parent=self.root
+                tr("请选择结果目录"), tr("请选择包含 index.html 或 data/study.js 的 GUV 项目目录。"), parent=self.root
             )
 
     def accept_project(self, project, trial):
@@ -755,20 +765,20 @@ class App:
         patterns = " ".join("*" + s for s in sorted(SUPPORTED_EXTENSIONS))
         files = filedialog.askopenfilenames(
             parent=self.root,
-            title="选择独立分析的图片" if series is False else "选择数据（同一文件夹内按序列名与帧号分组）",
-            filetypes=[("可分析数据", patterns), ("所有文件", "*.*")],
+            title=tr("选择独立分析的图片" if series is False else "选择数据（同一文件夹内按序列名与帧号分组）"),
+            filetypes=[(tr("可分析数据"), patterns), (tr("所有文件"), "*.*")],
         )
         self.import_files(files, series=series)
 
     def browse_sequence(self):
         patterns = " ".join("*" + s for s in sorted(IMAGE_EXTENSIONS))
         files = filedialog.askopenfilenames(
-            parent=self.root, title="选择组成同一序列的图片", filetypes=[("图片", patterns)]
+            parent=self.root, title=tr("选择组成同一序列的图片"), filetypes=[(tr("图片"), patterns)]
         )
         self.import_files(files, series=True)
 
     def browse_folder(self):
-        path = filedialog.askdirectory(parent=self.root, title="选择包含连续图片的目录", mustexist=True)
+        path = filedialog.askdirectory(parent=self.root, title=tr("选择包含连续图片的目录"), mustexist=True)
         if path:
             self.import_files([path])
 
@@ -809,10 +819,10 @@ class App:
             if len(uncertain) > 4:
                 examples.append(f"另有 {len(uncertain) - 4} 组")
             combine = messagebox.askyesnocancel(
-                "确认图片顺序",
-                "以下图片没有明确的帧号，要按文件名顺序组成连续序列吗？\n导入后可点「帧顺序」调整。\n"
+                tr("确认图片顺序"),
+                tr("以下图片没有明确的帧号，要按文件名顺序组成连续序列吗？\n导入后可点「帧顺序」调整。\n"
                 + "\n".join(examples)
-                + "\n\n是：每个文件夹各组成一段序列\n否：每张单独分析\n取消：本次全部不导入",
+                + "\n\n是：每个文件夹各组成一段序列\n否：每张单独分析\n取消：本次全部不导入"),
                 default=messagebox.CANCEL,
                 parent=self.root,
             )
@@ -885,7 +895,7 @@ class App:
             lines = errors[:6]
             if len(errors) > len(lines):
                 lines.append(f"还有 {len(errors) - len(lines)} 个文件无法载入")
-            messagebox.showerror("文件无法添加", "\n".join(lines), parent=self.root)
+            messagebox.showerror(tr("文件无法添加"), tr("\n".join(lines)), parent=self.root)
 
     def metadata(self, key):
         return self.source_info.get(key) or source_io.source_data(self.sources[key])
@@ -908,7 +918,7 @@ class App:
             try:
                 self.save_source()
             except ValueError as exc:
-                messagebox.showwarning("请检查数据设置", str(exc), parent=self.root)
+                messagebox.showwarning(tr("请检查数据设置"), tr(str(exc)), parent=self.root)
                 return
             source = self.sources[key]
         files = SequenceDialog(self.root, source.files).show()
@@ -1013,22 +1023,22 @@ class App:
             return
         key = getattr(self, "current", None)
         if key not in self.sources:
-            messagebox.showwarning("选择定量通道", "请先选中输入数据。", parent=self.root)
+            messagebox.showwarning(tr("选择定量通道"), tr("请先选中输入数据。"), parent=self.root)
             return
         try:
             self.save_source()
         except ValueError as exc:
-            messagebox.showwarning("请检查文件设置", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查文件设置"), tr(str(exc)), parent=self.root)
             return
         source = self.sources[key]
         data = self.metadata(key)
         selected = source_io.quant_channels(data, source)
         dialog = tk.Toplevel(self.root)
-        dialog.title("选择定量通道")
+        dialog.title(tr("选择定量通道"))
         dialog.transient(self.root)
         panel = ttk.Frame(dialog, style="Card.TFrame", padding=16)
         panel.pack(fill="both", expand=True)
-        ttk.Label(
+        ui.Label(
             panel,
             text="按输入的通道名称导出像素强度。RGB 图像按颜色分通道。",
             style="Card.TLabel",
@@ -1050,7 +1060,7 @@ class App:
             self.sync_source()
             dialog.destroy()
 
-        ttk.Button(panel, text="保存定量通道", style="Primary.TButton", command=save).pack(
+        ui.Button(panel, text="保存定量通道", style="Primary.TButton", command=save).pack(
             anchor="e", pady=(8, 0)
         )
         dialog.bind("<Escape>", lambda _: dialog.destroy())
@@ -1111,7 +1121,7 @@ class App:
         if self.busy:
             return
         dialog = tk.Toplevel(self.root)
-        dialog.title("参考 CSV 设置")
+        dialog.title(tr("参考 CSV 设置"))
         dialog.transient(self.root)
         dialog.resizable(False, False)
         panel = ttk.Frame(dialog, style="Card.TFrame", padding=16)
@@ -1123,13 +1133,13 @@ class App:
         ]
         inputs = {}
         for row, (key, title, hint) in enumerate(settings):
-            ttk.Label(panel, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=4)
+            ui.Label(panel, text=title, style="Card.TLabel").grid(row=row, column=0, sticky="w", pady=4)
             entry = ttk.Entry(panel, width=14)
             entry.insert(0, self.params[key].get())
             entry.grid(row=row, column=1, padx=8, pady=4)
-            ttk.Label(panel, text=hint, style="Hint.TLabel").grid(row=row, column=2, sticky="w")
+            ui.Label(panel, text=hint, style="Hint.TLabel").grid(row=row, column=2, sticky="w")
             inputs[key] = entry
-        ttk.Label(
+        ui.Label(
             panel, text="Name 使用软件的 GUV 编号。缺测时保留编号，强度列留空。", style="Hint.TLabel"
         ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 8))
 
@@ -1143,8 +1153,8 @@ class App:
                 Options(**values).validate()
             except ValueError:
                 messagebox.showwarning(
-                    "请检查 CSV 参数",
-                    "行数需在 0–500，直径需在 0.1–250 µm，Group 需为 1–99999 的整数。",
+                    tr("请检查 CSV 参数"),
+                    tr("行数需在 0–500，直径需在 0.1–250 µm，Group 需为 1–99999 的整数。"),
                     parent=dialog,
                 )
                 return
@@ -1153,10 +1163,10 @@ class App:
             self.show_reference_settings()
             dialog.destroy()
 
-        ttk.Button(panel, text="保存", command=save, style="Primary.TButton").grid(
+        ui.Button(panel, text="保存", command=save, style="Primary.TButton").grid(
             row=4, column=2, sticky="e"
         )
-        ttk.Button(panel, text="取消", command=dialog.destroy).grid(row=4, column=1, sticky="e")
+        ui.Button(panel, text="取消", command=dialog.destroy).grid(row=4, column=1, sticky="e")
         dialog.bind("<Escape>", lambda _: dialog.destroy())
         dialog.bind("<Return>", lambda _: save())
         dialog.grab_set()
@@ -1199,7 +1209,7 @@ class App:
         from guvstudio.measurement.region_signal import DEFAULT, normalize
 
         win = tk.Toplevel(self.root)
-        win.title("膜区与内部荧光")
+        win.title(tr("膜区与内部荧光"))
         win.transient(self.root)
         win.resizable(False, False)
         box = ttk.Frame(win, padding=18)
@@ -1227,20 +1237,20 @@ class App:
             for x, v in zip(fields, DEFAULT):
                 x.set(str(v))
 
-        ttk.Label(box, text="沿每帧实测轮廓取样 · 原图像素").grid(
+        ui.Label(box, text="沿每帧实测轮廓取样 · 原图像素").grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8)
         )
         for i, (name, n) in enumerate(zip(("向内宽度", "向外宽度", "与内部的间隔"), self.region_widths), 1):
             v = tk.StringVar(win, str(n))
             fields.append(v)
-            ttk.Label(box, text=name).grid(row=i, column=0, sticky="w", pady=5)
+            ui.Label(box, text=name).grid(row=i, column=0, sticky="w", pady=5)
             ttk.Spinbox(box, from_=0, to=20, increment=0.5, textvariable=v, width=7).grid(
                 row=i, column=1, padx=10
             )
-            ttk.Label(box, text="px").grid(row=i, column=2, sticky="w")
-        ttk.Label(box, textvariable=note, width=44).grid(row=4, column=0, columnspan=3, sticky="w", pady=8)
-        ttk.Button(box, text="恢复默认", command=reset).grid(row=5, column=0, sticky="w")
-        save = ttk.Button(box, text="确定", style="Primary.TButton", command=accept)
+            ui.Label(box, text="px").grid(row=i, column=2, sticky="w")
+        ui.Label(box, textvariable=note, width=44).grid(row=4, column=0, columnspan=3, sticky="w", pady=8)
+        ui.Button(box, text="恢复默认", command=reset).grid(row=5, column=0, sticky="w")
+        save = ui.Button(box, text="确定", style="Primary.TButton", command=accept)
         save.grid(row=5, column=1, columnspan=2, sticky="e")
         for v in fields:
             v.trace_add("write", update)
@@ -1329,7 +1339,7 @@ class App:
         return opt
 
     def choose_dir(self):
-        path = filedialog.askdirectory(parent=self.root, title="选择输出目录")
+        path = filedialog.askdirectory(parent=self.root, title=tr("选择输出目录"))
         if path:
             self.directory.set(path)
 
@@ -1343,7 +1353,7 @@ class App:
                 raise ValueError("请先选中输入数据")
             options = self.options()
         except ValueError as exc:
-            messagebox.showwarning("请检查参数", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查参数"), tr(str(exc)), parent=self.root)
             return
         from guvstudio.desktop.diameter_dialog import DiameterDialog
         from guvstudio.selection.diameter_preview import validate_range
@@ -1458,7 +1468,7 @@ class App:
                 raise ValueError("请先选中输入数据")
             options = self.options()
         except ValueError as exc:
-            messagebox.showwarning("请检查参数", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查参数"), tr(str(exc)), parent=self.root)
             return
         automatic = [
             name
@@ -1481,7 +1491,7 @@ class App:
             options = self.options()
             destination = Path(self.directory.get()).expanduser()
         except ValueError as exc:
-            messagebox.showwarning("请检查参数", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查参数"), tr(str(exc)), parent=self.root)
             return
         from guvstudio.pipeline import preflight
 
@@ -1517,7 +1527,7 @@ class App:
             source = self.sources[key]
             original = self.options()
         except ValueError as exc:
-            messagebox.showwarning("请检查参数", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查参数"), tr(str(exc)), parent=self.root)
             return
         from guvstudio.desktop.live_preflight_ui import open_dialog
 
@@ -1589,7 +1599,7 @@ class App:
         except Exception as exc:
             self.task_lock.release()
             self.set_busy()
-            messagebox.showerror("实时预览无法打开", str(exc), parent=self.root)
+            messagebox.showerror(tr("实时预览无法打开"), tr(str(exc)), parent=self.root)
             return
         self.live_dialog = dialog
         self.status.set("正在预览三帧，可在预览窗口调整参数")
@@ -1615,7 +1625,7 @@ class App:
                 raise ValueError("请先添加图像或视频并设置输出目录")
             destination = Path(self.directory.get()).expanduser()
         except ValueError as exc:
-            messagebox.showwarning("请检查参数", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查参数"), tr(str(exc)), parent=self.root)
             return
         self.status.set("正在建立全量项目，完成后可筛选并导出…" if full else "正在检查输入数据…")
         self.cancelling.clear()
@@ -1643,7 +1653,7 @@ class App:
                 raise ValueError("请先设置结果输出位置")
             destination = Path(self.directory.get()).expanduser()
         except ValueError as exc:
-            messagebox.showwarning("请检查输入数据", str(exc), parent=self.root)
+            messagebox.showwarning(tr("请检查输入数据"), tr(str(exc)), parent=self.root)
             return
         from guvstudio.desktop.smart_dialog import ask_ranges
 
@@ -1759,7 +1769,7 @@ class App:
         try:
             dialog = open_dialog(self.root, path, on_export=exported)
         except (OSError, ValueError) as exc:
-            messagebox.showerror("无法打开全量项目", str(exc), parent=self.root)
+            messagebox.showerror(tr("无法打开全量项目"), tr(str(exc)), parent=self.root)
             return None
         if dialog is not None and path is not None:
             self.full_project = path
@@ -1942,7 +1952,7 @@ class App:
             else:
                 self.status.set(f"任务未完成 · {str(exc)[:90]}")
                 if self.desk.active is self:
-                    messagebox.showerror("任务未完成", str(exc) or details, parent=self.root)
+                    messagebox.showerror(tr("任务未完成"), tr(str(exc) or details), parent=self.root)
             return
         _, task, value = event
         foreground = self.desk.active is self and self not in self.desk.batch

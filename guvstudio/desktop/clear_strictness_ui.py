@@ -2,6 +2,7 @@
 
 from tkinter import ttk
 
+from guvstudio.desktop import widgets as ui
 from guvstudio.selection.clear_rules import LABELS
 
 
@@ -11,10 +12,10 @@ class StrictnessPicker(ttk.Frame):
     def __init__(self, parent, on_change=None, *, card=False, show_label=True):
         super().__init__(parent, style="Card.TFrame" if card else "TFrame")
         if show_label:
-            ttk.Label(self, text="清晰单球严格度", style="Card.TLabel" if card else "TLabel").pack(
+            ui.Label(self, text="清晰单球严格度", style="Card.TLabel" if card else "TLabel").pack(
                 side="left"
             )
-        self.box = ttk.Combobox(self, state="readonly", width=6, values=tuple(LABELS.values()))
+        self.box = ui.Choice(self, state="readonly", width=9, values=tuple(LABELS.values()))
         self.box.pack(side="left", padx=(8, 0))
         self.set("standard")
         if on_change:
