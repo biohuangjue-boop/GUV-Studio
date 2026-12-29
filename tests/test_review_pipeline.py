@@ -605,6 +605,31 @@ class ApplyIntegrationTests(TemporaryProject):
             self.assertEqual(load_project(migrated).study["smartAnalysis"]["selection"], mode)
             self.assertEqual(simple_review_apply.apply(migrated, {"action": "confirm"}), migrated)
 
+    def test_older_statistical_report_is_completed_in_a_new_copy_from_existing_observations(self):
+        with patch.object(simple_review_apply, "_attach", side_effect=AssertionError("unexpected raw loading")):
+            draft = simple_review_apply.apply(self.root, settings())
+            original = simple_review_apply.apply(draft, {"action": "confirm"})
+            old = load_project(original).study
+            old["simpleAnalysis"].pop("trackSummaryVersion")
+            save_project(original, old)
+            reports = original / "正式统计"
+            for filename in ("单球统计.html", "单球通道统计.csv"):
+                (reports / filename).unlink()
+            settings_file = reports / "统计设置.json"
+            cfg = json.loads(settings_file.read_text("utf8"))
+            cfg.pop("trackSummaryVersion")
+            cfg.pop("trackSummary")
+            settings_file.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf8")
+            before = {p: p.read_bytes() for p in original.rglob("*") if p.is_file()}
+            upgraded = simple_review_apply.apply(original, {"action": "confirm"})
+            self.assertNotEqual(upgraded, original)
+            self.assertTrue((upgraded / "正式统计/单球统计.html").is_file())
+            self.assertTrue((upgraded / "正式统计/单球通道统计.csv").is_file())
+            self.assertEqual(load_project(upgraded).study["confirmedRoster"], old["confirmedRoster"])
+            self.assertEqual((upgraded / "正式统计/入选逐球观测.csv").read_bytes(), before[reports / "入选逐球观测.csv"])
+            self.assertEqual(simple_review_apply.apply(upgraded, {"action": "confirm"}), upgraded)
+            self.assertEqual({p: p.read_bytes() for p in original.rglob("*") if p.is_file()}, before)
+
     def test_filter_and_confirm_keep_database_and_exact_manual_observations(self):
         with patch.object(
             simple_review_apply, "_attach", side_effect=AssertionError("unexpected raw loading")
@@ -637,6 +662,16 @@ class ApplyIntegrationTests(TemporaryProject):
             self.assertEqual(simple_review_apply.apply(draft, body), final)
         self.assertEqual(self.source.read_bytes(), self.original)
         self.assertTrue((final / "正式统计/入选组逐帧汇总.csv").is_file())
+        self.assertTrue((final / "正式统计/单球统计.html").is_file())
+        from guvstudio.agent.track_stats import read
+
+        self.assertIsNone(read(final, KEY, B))
+        stats = read(final, KEY, A)
+        self.assertEqual(stats["frames"], 2)
+        self.assertEqual(stats["diameter"]["n"], 2)
+        self.assertAlmostEqual(stats["diameter"]["mean"], 12)
+        self.assertAlmostEqual(stats["diameter"]["sd"], 2 ** 0.5)
+        self.assertEqual(stats["sd_method"], "sample_n_minus_1")
         with (final / "正式统计/入选逐球观测.csv").open(encoding="utf-8-sig", newline="") as fp:
             self.assertEqual(
                 [(row["原始帧"], row["GUV编号"]) for row in csv.DictReader(fp)], [("1", A), ("3", A)]

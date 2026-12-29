@@ -526,6 +526,13 @@
               <button type="button" id="pair" aria-pressed="false" data-tip="橙色实线为膜区，青色虚线为内部。图上方显示同帧膜区均值减内部均值。两区共用背景，扣背景前后的差值相同。再点一次返回单区。">膜区与内部对比</button>
               <span id="signalCoverage"></span>
             </div>
+            <section id="track-stats" class="track-stats" hidden aria-labelledby="track-stats-title">
+              <div><strong id="track-stats-title" tabindex="0" data-tip="只统计本编号入选且身份明确的帧。每帧权重相同，各指标分别计数。SD 为样本标准差，少于两帧时留空。">单球跨帧统计</strong>
+                <a id="track-stats-link" hidden>比较所有编号 ↗</a>
+              </div>
+              <p id="track-stats-note" hidden></p>
+              <table><thead><tr><th>指标</th><th>均值</th><th data-tip="样本标准差表示本球在有效帧间的波动，变化趋势也会影响它。">SD</th><th>有效帧</th></tr></thead><tbody id="track-stats-values"></tbody></table>
+            </section>
             <div class="plot signal">
               <div class="plot-head">
                 <h3 id="regionHeading" tabindex="0">固定核心平均荧光</h3>

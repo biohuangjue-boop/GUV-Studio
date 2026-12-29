@@ -328,8 +328,13 @@ def observations(scope, project, field=None, frame=None, track=None, offset=0, l
             else:
                 rows.append(dict(common, **fr["summary"], selected_count=None if kept is None else len(kept)))
     require(matched, "找不到原始帧。")
+    extra = {}
     if track:
         require(observed > 0, "此视野中没有该 GUV 编号。")
+        if not offset:
+            from guvstudio.agent.track_stats import read
+
+            extra["formal_summary"] = read(entry.root, field, track) if selected is not None else None
     return dict(
         project=entry.root.name,
         stage=entry.stage,
@@ -338,5 +343,6 @@ def observations(scope, project, field=None, frame=None, track=None, offset=0, l
         saved_rule=(metadata.get("smart_analysis") or {}).get("selection"),
         clarity=level,
         track=track,
+        **extra,
         **page(rows, offset, limit),
     )

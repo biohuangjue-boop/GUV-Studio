@@ -46,7 +46,12 @@ def guide(scope):
         ),
         ("guv_frames", field, "Compare detected, clear_in_range and selected_count. Do not sum track IDs."),
         ("guv_tracks", field, "Use result.items[].track. This list includes unselected tracks."),
-        ("guv_track", {**field, "track": "<track>"}, "Read observed and measurement for each frame."),
+        (
+            "guv_track", {**field, "track": "<track>"},
+            "Read observed and measurement for each frame. On page one formal_summary covers all selected "
+            "resolved frames in the confirmed result. Each metric has its own n, mean and sample SD, "
+            "not the between-GUV SD for one frame.",
+        ),
         ("guv_frame", {**field, "frame": 1}, "Inspect all measurements in one original frame."),
         (
             "guv_acquisition",

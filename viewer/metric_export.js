@@ -115,7 +115,7 @@ window.GUVMetricExport=(()=>{
         const tracks=new Map();
         for(const {frame} of inRange(field)){
           for(const o of frame.objects){
-            if(id&&o.id!==id)continue;
+            if(o.provisional||(id&&o.id!==id))continue;
             if(!tracks.has(o.id))tracks.set(o.id,{first:frame,objects:[]});
             const t=tracks.get(o.id);
             t.last=frame;t.objects.push(o);
@@ -164,7 +164,7 @@ window.GUVMetricExport=(()=>{
         const mult=channels(field).length;
         if(track){
           const seen=new Set();
-          for(const {frame} of inRange(field))for(const o of frame.objects)if(!id||o.id===id)seen.add(o.id);
+          for(const {frame} of inRange(field))for(const o of frame.objects)if(!o.provisional&&(!id||o.id===id))seen.add(o.id);
           n+=mult*seen.size;
         }else{
           for(const {frame} of inRange(field)){
@@ -317,7 +317,7 @@ window.GUVMetricExport=(()=>{
           el("summary").textContent=(n?n.toLocaleString("zh-CN")+" 行 · "+set.headers.length+" 列 · 显示前 "+preview.length+" 行":"没有符合条件的入选记录")+
             (set.skipped?" · 已跳过没有此通道的 "+set.skipped+" 个视野":"");
           el("note").textContent=((cfg.first||cfg.last)?"按原始帧 "+(cfg.first||"起点")+" 至 "+(cfg.last||"末帧")+" 截取已入选记录。":"")+(set.byChannel?"各通道分行，跨通道的计数和尺寸不能相加。":"未按通道重复行。")+
-            (detail()?"只列当帧入选的实测。":track()?"按编号对入选帧的有效读数取算术平均，缺帧不插值。":"各指标按帧取平均，同一帧内每颗有有效读数的球权重相同。")+
+            (detail()?"只列当帧入选的实测。":track()?"仅汇总入选且身份明确的帧。各指标分别计算，缺帧不插值。":"各指标按帧取平均，同一帧内每颗有有效读数的球权重相同。")+
             " 预览保留至多四位小数，CSV 保留原精度。缺测留空。";
           for(const m of set.metrics)el("legend").append(make("dt",{},m.title),make("dd",{},m.help));
           current={set,n,cfg};el("save").disabled=!n||blocked();
@@ -330,7 +330,7 @@ window.GUVMetricExport=(()=>{
     function preset(key){
       chosen=key;cols=new Set(defaults[key]);
       el("mode").value=key==="quality"?"object":key==="track"?"track":"frame";
-      el("id").value="";el("n").checked=true;el("sd").checked=false;
+      el("id").value="";el("n").checked=true;el("sd").checked=key==="track";
       series();render();
     }
     for(const [key,name] of choices){
@@ -338,6 +338,7 @@ window.GUVMetricExport=(()=>{
       b.dataset.metric=key;el("presets").append(b);
     }
     el("mode").onchange=()=>{
+      if(track()){el("n").checked=true;el("sd").checked=true;}
       const scope=coverage(fieldList());
       chosen="";if(cols.size&&![...cols].some(key=>catalog.some(m=>m.key===key&&available(m,el("mode").value,scope))))cols=new Set(defaults.size);
       series();render()

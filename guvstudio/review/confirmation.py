@@ -9,7 +9,7 @@ from guvstudio.pipeline.smart import write_landing
 from guvstudio.project.files import copy_for_review
 from guvstudio.project.staging import staged_directory
 from guvstudio.project.study import write_study
-from guvstudio.reporting import size_events
+from guvstudio.reporting import size_events, track_summary
 from guvstudio.reporting.statistics import (
     FILES,
     FRAME_COUNTS,
@@ -69,7 +69,9 @@ def _report_complete(
                 names.append(size_events.FILE)
             if report.get("groupSummaryVersion") != (2 if report.get("regionFluorescence") else 1):
                 return False
-            names.extend(("入选组逐帧汇总.csv", "入选组趋势.html"))
+            if report.get("trackSummaryVersion") != track_summary.VERSION:
+                return False
+            names.extend(("入选组逐帧汇总.csv", "入选组趋势.html", track_summary.PAGE, track_summary.CHANNELS))
         if report.get("topN") is not None:
             names.append(AUDIT_NAME)
         figures = report.get("figures")
@@ -101,6 +103,7 @@ def _matches(root, source, excluded, included, events, selection, masks, shape_m
             and study["smartAnalysis"].get("selection") == SIZE_SELECTION
             and config.get("confirmedFrom") == source
             and config.get("groupSummaryVersion") == _group_version(study)
+            and config.get("trackSummaryVersion") == track_summary.VERSION
             and (config.get("topN") is None or config.get("rankingVersion") == METHOD["version"])
             and config.get("excludedIds", {}) == excluded
             and config.get("excludedObservations", {}) == masks
@@ -187,6 +190,7 @@ def prepare_selection(study, selection, excluded_ids, included_ids, excluded_obs
 
 
 def write_official(stage, study, progress, check, prior_exclusions):
+    study["simpleAnalysis"]["trackSummaryVersion"] = track_summary.VERSION
     progress(0, 1, "正在准备正式统计表")
     roster = {}
     write_results(
@@ -242,6 +246,7 @@ def confirm(
         and state in (None, "confirmed")
         and study["smartAnalysis"].get("selection") == SIZE_SELECTION
         and opts.get("groupSummaryVersion") == _group_version(study)
+        and opts.get("trackSummaryVersion") == track_summary.VERSION
         and saved == excluded
         and prior == included
         and masks == previous_masks
@@ -271,7 +276,7 @@ def confirm(
     suffix = ""
     if (record_version or opts.get("topN") is not None or masks or excluded or included
             or state == "confirmed" or events or selection or shape_mode != "basic"):
-        identity = [digest, excluded, included, _group_version(study)]
+        identity = [digest, excluded, included, _group_version(study), {"tracks": track_summary.VERSION}]
         if opts.get("topN") is not None:
             identity.append({"rankingVersion": METHOD["version"]})
         if record_version:
@@ -320,6 +325,7 @@ def confirm(
             includedIds=included,
             excludedObservations=masks,
             groupSummaryVersion=_group_version(study),
+            trackSummaryVersion=track_summary.VERSION,
         )
         if selection:
             opts["reviewSelection"] = selection
@@ -376,6 +382,7 @@ def confirm(
                 includedIds=included,
                 excludedObservations=masks,
                 groupSummaryVersion=_group_version(study),
+                trackSummaryVersion=track_summary.VERSION,
             )
             if selection:
                 log.update(selection, cohort=cohort)

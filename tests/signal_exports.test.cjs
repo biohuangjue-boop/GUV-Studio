@@ -242,3 +242,87 @@ test("two-frame neighbour changes stay inspectable and are never counted or down
   el("enabled").click();
   assert.equal(drafts.at(-1),undefined);
 });
+
+test("track export matches the selected resolved roster and uses separate valid-frame counts",t=>{
+  const {model,w,field}=fixture(t);
+  const sheet=model.sheetForExport(false);
+  const make=(id,d,intensity,provisional=false)=>({
+    id,d,area:d===null?null:d*d,signals:{0:{mean:intensity}},provisional
+  });
+  const frames=[
+    [make("A_G1",10,0),make("A_G2",100,500,true)],
+    [make("A_G1",12,null),make("A_G3",14,7)],
+    [make("A_G1",null,20),make("A_G2",200,800,true)]
+  ];
+  const selectedFrames=()=>frames.map((objects,i)=>({frame:{objects,n:i+1}}));
+  const spec={fields:[field],selectedFrames,groupValues:sheet.groupValues};
+  const view=w.GUVMetricExport.plan(spec,{mode:"track",columns:["diameter","area","raw"],sd:true,valid:true});
+  const list=[...view.entries()];
+  assert.equal(view.count(),2);
+  assert.equal(list.length,2);
+  const read=(row,name)=>row[view.headers.indexOf(name)];
+  assert.equal(read(list[0],"尺寸有效数"),2);
+  assert.equal(read(list[0],"等效直径均值 (px)"),11);
+  assert.equal(read(list[0],"等效直径样本标准差 (px)"),Math.SQRT2);
+  assert.equal(read(list[0],core+"均值 (ADU)"),10);
+  assert.equal(read(list[0],core+"有效数"),2);
+  assert.equal(read(list[1],core+"样本标准差 (ADU)"),null);
+  const group=w.GUVMetricExport.plan(spec,{mode:"frame",columns:["diameter"],valid:true});
+  assert.equal([...group.entries()][0][group.headers.indexOf("等效直径均值 (px)")],55);
+});
+
+test("single-GUV report keeps selected metric, valid-frame filtering and CSV in sync across pages", async t=>{
+  const source=fs.readFileSync(path.join(__dirname,"..","guvstudio","reporting","track_page.py"),"utf8");
+  const html=source.split('TEMPLATE = r"""')[1].split('"""')[0];
+  const spec={sizes:["实测等效直径","实测截面积"],light:[core,"固定核心平均荧光（扣背景）"],
+    sizeFile:"按编号轨迹.csv",lightFile:"单球通道统计.csv",conditions:{gain:"增益"}};
+  const records=Array.from({length:64},(_,i)=>[
+    "a_G"+(i+1),1,2,2,
+    i===0?[[0,null,null],[0,null,null]]:i===1?[[1,1,null],[1,2,null]]:[[2,i,0],[2,i*2,0]],
+    [[[2,0,0],[2,-2,0]],[[1,35,null],[0,null,null]]]
+  ]);
+  const fields=[{key:"a",name:"synthetic",source:"=test",unit:"µm",signalUnit:"ADU",primary:0,frames:2,
+    uncertain:2,rows:records,channels:[[1,"GFP",false],[3,"Cy5",false]],
+    acquisition:[{changes:["gain"],exposures:2},{changes:[],exposures:0}]}];
+  const payload=JSON.stringify(spec)+",fields="+JSON.stringify(fields);
+  const {window:w}=new JSDOM(html.replace("__TRACK_PAYLOAD__",payload),
+    {runScripts:"outside-only",url:"https://example.invalid/results/page.html?field=a&guv=a_G64"});
+  t.after(()=>w.close());
+  let blob;
+  w.Blob=Blob;w.URL.createObjectURL=b=>{blob=b;return "blob:csv"};
+  w.HTMLAnchorElement.prototype.click=()=>{};
+  w.eval(w.document.scripts[0].textContent);
+  const $=id=>w.document.getElementById(id);
+  assert.equal($("name").textContent,"a_G64");
+  assert.match($("valid").textContent,/62$/);
+  assert.match($("condition-text").textContent,/增益/);
+  assert.equal($("prev").disabled,false);
+  $("eligible").click();
+  assert.equal($("min").value,"2");
+  $("brief").click();
+  const lines=(await blob.text()).trim().split("\r\n");
+  assert.equal(lines.length,63);
+  assert.match(lines[0],/实测等效直径样本标准差/);
+  assert.match(lines[1],/"'=test"/);
+  assert(lines.every(row=>!row.includes('"a_G1"')&&!row.includes('"a_G2"')));
+  assert.match(lines.at(-1),/"a_G64"/);
+  $("metric").value=3;$("metric").onchange();
+  assert.match($("readout").textContent,/-2 ± 0/);
+  assert.match($("review").href,/reading=net/);
+  $("channel").value=3;$("channel").onchange();
+  assert.match($("condition-text").textContent,/没有逐帧曝光/);
+  assert.equal($("brief").disabled,true);
+  assert.equal($("detail").hidden,true);
+  $("eligible").click();
+  assert.equal($("min").value,"0");
+  assert.match($("missing").textContent,/64$/);
+  assert.equal($("eligible").disabled,true);
+  assert.equal($("readout").textContent,"—");
+  $("reset").click();
+  $("search").value="G64";$("search").oninput();$("brief").click();
+  assert.equal((await blob.text()).trim().split("\r\n").length,2);
+  $("lang").click();
+  assert.equal($("name").textContent,"a_G64");
+  assert.match($("condition-text").textContent,/gain/);
+  assert.equal($("valid").textContent,"SD available in field · 62");
+});

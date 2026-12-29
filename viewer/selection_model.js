@@ -474,6 +474,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   }
   return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
     hasGroup:study.simpleAnalysis?.groupSummaryVersion>=1,
+    hasTrackSummary:study.simpleAnalysis?.trackSummaryVersion>=1,groupValues,
     needsPaired:hasRegions&&!(study.simpleAnalysis?.groupSummaryVersion>=2),
     remove:(field,id)=>edit(field,id,"remove"),restore:(field,id)=>edit(field,id,"restore"),
     include:(field,id)=>edit(field,id,"include"),

@@ -2,34 +2,11 @@
 
 import csv
 import json
-import math
-from dataclasses import dataclass
 from html import escape
 
 from guvstudio.measurement import region_signal
 from guvstudio.reporting import fluorescence as fluor
-
-
-@dataclass
-class Moments:
-    n: int = 0
-    mean: float = 0.0
-    m2: float = 0.0
-
-    def add(self, text):
-        if not text:
-            return
-        value = float(text)
-        if not math.isfinite(value):
-            return
-        self.n += 1
-        delta = value - self.mean
-        self.mean += delta / self.n
-        self.m2 += delta * (value - self.mean)
-
-    def results(self):
-        sd = math.sqrt(max(0.0, self.m2) / (self.n - 1)) if self.n > 1 else None
-        return [self.n, self.mean if self.n else None, sd]
+from guvstudio.reporting.track_summary import Moments
 
 
 def write_group(stage, check, fields):
@@ -187,7 +164,7 @@ small{font-size:12px}#frame{min-width:105px;font-weight:bold}.caption{gap:4px}
 <link rel="stylesheet" href="../workspace_ui.css"><script defer src="../ui_words.js"></script><script defer src="../review_words.js"></script><script defer src="../ui_locale.js"></script>
 </head><body><main>
 <header><h1>入选组趋势</h1><nav><button id="ui-language" type="button" lang="en" translate="no">English</button><a href="../单球原图与轨迹.html" id="review">返回复核</a>
-<a href="index.html">正式统计</a><a href="入选组逐帧汇总.csv" download>下载入选组逐帧汇总 CSV</a></nav></header>
+<a href="index.html">正式统计</a><a href="单球统计.html" id="tracks-page">单球跨帧统计</a><a href="入选组逐帧汇总.csv" download>下载入选组逐帧汇总 CSV</a></nav></header>
 <div class="tools"><select id="field" aria-label="视野"></select><select id="channel" aria-label="荧光通道"></select>
 <select id="metric" aria-label="荧光读数" aria-describedby="reading-help">__METRICS__</select><small id="widths"></small></div>
 <p id="reading-help" aria-live="polite"></p>
@@ -267,6 +244,7 @@ function draw(){
     reading:/net$/i.test(metric)||metric==="delta"&&params.get("reading")==="net"?"net":"mean"});
   if(params.get("field")===field.key&&params.has("guv"))q.set("guv",params.get("guv"));
   el("review").href="../单球原图与轨迹.html?"+q;
+  el("tracks-page").href="单球统计.html?"+q;
   for(const p of plots)render(p,i);
 }
 function loadSeries(){

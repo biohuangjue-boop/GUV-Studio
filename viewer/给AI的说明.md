@@ -1,4 +1,8 @@
-# GUV Studio 1.58.7 · 给 AI 的说明
+# GUV Studio 1.58.8 · 给 AI 的说明
+
+1.58.8 起，查询单个 GUV 的均值、SD 和有效帧数时，优先用 guv_track 的第一页（offset 为 0）读取 formal_summary。它按视野和编号汇总本次确认的全部入选且身份明确的帧，不受分页大小影响。每项的 n、mean、sd 各自判断。n 小于 2 时 sd 为 null。formal_summary 为 null 通常表示草稿、旧版项目或没有入选且身份明确的帧，不能填零。返回字段 diameter 与 area 为最终选定边界的尺寸，channels 按通道和区域分列，shape 来自可选的形状统计。通道编号从 1 起。区分原始值与扣背景值，明场强度只表示灰度。
+
+单球 SD 描述同一编号的跨帧差异。入选组逐帧汇总.csv 的 SD 描述同一帧内不同球的差异。解释波动时报告时间窗、通道、区域、单位、缺测和有效帧数。不能由编号数推断独立实验数或分裂率。
 
 读取项目时检查 parameters.regionPolicy。channelName 非空表示逐视野独立校准，regionWidths 只表示备用宽度。视野的 region_sampling.calibration.scope 取 frame、reference、fixed，分别代表多球共识、单球参考、备用。adaptive 为真时，每条观测的 sampling_px.gap 为实际间隔，base_gap 为基础间隔，adjusted 表示是否缩短。按帧报告调整数、内部有效数和像素数。区分观测条数、编号数和连续入选轨迹数，避免把缩短间隔后的信号变化解释为分子变化。旧版未提供的字段保留未知。
 

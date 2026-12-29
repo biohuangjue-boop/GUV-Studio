@@ -136,6 +136,7 @@
       const p=focusParams();
       p.metric=zone==="both"?"delta":zone==="core"?(p.reading==="net"?"net":"raw"):zone+(p.reading==="net"?"Net":"Raw");
       el("group").href="正式统计/入选组趋势.html?"+new URLSearchParams(p);
+      el("track-stats-link").href="正式统计/单球统计.html?"+new URLSearchParams(p);
     }
     for(const button of buttons)button.onclick=()=>{
       if(button.getAttribute("aria-disabled")==="true")return;
@@ -362,9 +363,43 @@
       for (const plot of plots) plot.mark?.(i);
     }
 
+    const statRows=el("track-stats-values"),statNote=el("track-stats-note");
+    function trackStats(){
+      const box=el("track-stats");
+      box.hidden=!selected;
+      if(!selected)return;
+      const entries=Array.from(selected.rows.values()).filter(o=>!o.provisional);
+      el("track-stats-link").hidden=!model.hasTrackSummary||el("group").hidden||
+        selected.candidate||selected.removed||!entries.length;
+      const note=locked?"参数更新后显示单球统计":selected.removed||selected.candidate?"此编号未入选，不计入单球统计":
+        !entries.length?"身份待定，保留逐帧读数，不合并为单球统计":entries.length<selected.rows.size?"已排除身份待定的帧":"";
+      statNote.textContent=note;statNote.hidden=!note;
+      statRows.replaceChildren();
+      statRows.closest("table").hidden=locked||selected.removed||selected.candidate||!entries.length;
+      if(statRows.closest("table").hidden)return;
+      function append(name,unit,get){
+        const [n,mean,sd]=model.groupValues(entries,get),row=statRows.insertRow();
+        const key=row.insertCell();
+        key.append(Object.assign(document.createElement("span"),{textContent:name}));
+        if(unit)key.append(Object.assign(document.createElement("small"),{textContent:" "+unit}));
+        for(const v of [mean,sd]){
+          const cell=row.insertCell();
+          cell.textContent=v==null?"—":String(Number(v.toPrecision(5)));
+          if(v!=null)cell.dataset.tip=String(v);
+        }
+        row.insertCell().textContent=n;
+      }
+      append("实测等效直径",field.spatialUnit,o=>o.d);
+      append("实测截面积",field.spatialUnit+"²",o=>o.area);
+      for(const key of zone==="both"?["mem","inner"]:[zone]){
+        append(GUVSignalColumns.name(key,el("reading").value,field),field.signalUnit,o=>valueOf(o,key));
+      }
+      if(zone==="both")append("膜区 − 内部",field.signalUnit,o=>o.signals[el("channel").value]?.delta);
+    }
     function renderMeasurements() {
       if (!selected) return;
       linkGroup();
+      trackStats();
       const paired=zone==="both";
       el("pair").setAttribute("aria-pressed",String(paired));
       el("zones").classList.toggle("paired",paired);
@@ -684,6 +719,7 @@
       if(custom)custom.disabled=locked;
       el("primary").hidden=false;
       el("group").hidden=!model.hasGroup||!model.confirmed||model.dirty||model.filtersEdited||locked;
+      if(el("group").hidden)el("track-stats-link").hidden=true;
       linkGroup();
       el("selected").textContent=selected?.id||"请选择编号";
       el("measurement").hidden=!selected;
@@ -693,7 +729,7 @@
       el("shape-single").textContent=shape?"圆度 "+format(shape[4],3)+" · 长宽比 "+format(shape[3],2)+"　单球形状 ↗":"单球形状 ↗ · 本帧无有效轮廓";
       renderActions();
       el("count").textContent=pick.pending?"—":(view.frames[frameIndex].count??"未入组");
-      if(previous!==selected||view!==oldView||changedChannel)renderMeasurements();
+      if(previous!==selected||view!==oldView||changedChannel||wasLocked!==locked)renderMeasurements();
       else markMeasurements(frameIndex);
       drawCounts();
     }

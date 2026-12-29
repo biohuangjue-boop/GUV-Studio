@@ -1877,8 +1877,8 @@ function start(study) {
       $("flow-title").dataset.tip=flow.online?(live?"仅更新筛选 · 沿用已有编号和实测，无需读取原图。确认后按当前名单另存统计。":"确认后按当前名单另存统计。"):"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
       $("flow-results").textContent=previousSizeRule?"查看旧版统计":eventEdit?"已保存的统计":"正式统计";
-      confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!previousSizeRule&&!live&&!edited&&!eventEdit&&model.hasGroup&&!model.needsPaired);
-      confirm.textContent=live?"确认并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
+      confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!previousSizeRule&&!live&&!edited&&!eventEdit&&model.hasGroup&&model.hasTrackSummary&&!model.needsPaired);
+      confirm.textContent=live?"确认并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&!edited&&!eventEdit&&!model?.hasTrackSummary?"补充单球统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
       confirm.disabled=confirm.hidden||!eventReview?.valid();
       contourEditor?.refresh();
       $("flow-use-saved").hidden=!pending&&!shapeEdit;

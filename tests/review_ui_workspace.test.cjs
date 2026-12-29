@@ -531,7 +531,7 @@ test("current track CSV includes actual measurements and frame exclusion",async 
 
 test("undo refreshes saved status and a size filter never turns the remove list into an add list",t=>{
   const data=fixture({stage:"confirmed"});
-  data.simpleAnalysis.groupSummaryVersion=2;
+  data.simpleAnalysis.groupSummaryVersion=2;data.simpleAnalysis.trackSummaryVersion=1;
   const {$,d,event,click}=mount(t,{data});
   assert.equal($("flow-results").hidden,false);
   d.querySelector("#tracks .change").click();
@@ -980,7 +980,7 @@ test("standalone closed-boundary override offers matching detection and carries 
 
 test("optional morphology is confirmed without rerunning detection or changing selection",async t=>{
   const data=fixture({stage:"confirmed"});
-  data.simpleAnalysis.shapeMode="off";data.simpleAnalysis.groupSummaryVersion=2;
+  data.simpleAnalysis.shapeMode="off";data.simpleAnalysis.groupSummaryVersion=2;data.simpleAnalysis.trackSummaryVersion=1;
   const {$,click,event,requests}=mount(t,{data});
   assert.equal($("shape-option").hidden,false);
   assert.equal($("shape-mode").value,"off");
@@ -1579,4 +1579,42 @@ test("trial passes the selected minimum score to the full analysis, including a 
   click("applyFull");await sleep(100);
   const job=requests.find(r=>r.url==="review-api/apply");
   assert.deepEqual(job?.body?.topN,{mode:"score",value:0});
+});
+
+test("selected trajectory shows sample SD, updates after a masked frame, and leaves a singleton blank",t=>{
+  const data=fixture({stage:"confirmed"});
+  data.simpleAnalysis.groupSummaryVersion=2;
+  data.simpleAnalysis.trackSummaryVersion=1;
+  const {$,click,d}=mount(t,{data});
+  const cells=i=>[...$("track-stats-values").rows[i].cells].slice(1).map(c=>c.textContent);
+  assert.equal($("track-stats").hidden,false);
+  assert.deepEqual(cells(0),["32","1","3"]);
+  assert.deepEqual(cells(2),["52","1","3"]);
+  assert.equal($("track-stats-link").hidden,false);
+  assert.match($("track-stats-link").href,/guv=01_00_G01/);
+  d.querySelector('#zones [data-zone="mem"]').click();
+  assert.deepEqual(cells(2),["104","2","3"]);
+  click("pair");
+  assert.deepEqual(cells(3),["46","3","3"]);
+  assert.deepEqual(cells(4),["58","1","3"]);
+  click("mask-frame");
+  assert.deepEqual(cells(0),["32.5","0.70711","2"]);
+  assert.equal($("track-stats-link").hidden,true);
+  click("next");click("mask-frame");
+  assert.deepEqual(cells(0),["33","—","1"]);
+  click("undo");click("undo");
+  assert.deepEqual(cells(0),["32","1","3"]);
+  assert.equal($("track-stats-link").hidden,false);
+});
+test("a legacy confirmed result can add cross-frame statistics without redetection",async t=>{
+  const data=fixture({stage:"confirmed"});
+  data.simpleAnalysis.groupSummaryVersion=2;
+  const {$,click,requests}=mount(t,{data});
+  assert.equal($("track-stats-link").hidden,true);
+  assert.equal($("flow-confirm").hidden,false);
+  assert.equal($("flow-confirm").textContent,"补充单球统计");
+  click("flow-confirm");await sleep(30);
+  const saved=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(saved.action,"confirm");
+  assert.equal(saved.selection,undefined);
 });

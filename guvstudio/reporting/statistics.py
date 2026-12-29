@@ -13,7 +13,7 @@ import numpy as np
 from guvstudio.measurement import region_signal
 from guvstudio.measurement.size import SIZE_SELECTION, final_size, in_range
 from guvstudio.reporting import fluorescence as fluor
-from guvstudio.reporting import size_events
+from guvstudio.reporting import size_events, track_summary
 from guvstudio.reporting.confirmed_stats import (
     _canonical,
     _distribution,
@@ -113,6 +113,7 @@ HEADERS = {
         "入选实测直径中位数",
         "入选实测截面积中位数",
         "尺寸单位",
+        *track_summary.SIZE_COLUMNS,
     ],
     "signals": [
         *FRAME,
@@ -269,6 +270,9 @@ def _write_field(
     # With no output writers, reuse the exact membership rules for a draft's
     # new removals, stopping as soon as every requested ID has been observed.
     validating = writers is None
+    summary = None if validating else writers.get("track_summary")
+    if summary:
+        summary.start(field)
     frames = _canonical(
         field, {"baseline": {}}, "baseline", check, clear_strictness if clear_only else "standard"
     )
@@ -476,6 +480,7 @@ def _write_field(
             if "selected" in writers:
                 writers["selected"].setdefault(field["key"], {}).setdefault(t, set()).add(i)
             certain = not o.provisional
+            entry = summary.record(o, t, meta[t]["objects"][i]) if summary else None
             stable = (
                 stability_reason in ("stable", "track_support")
                 if screening is not None
@@ -520,6 +525,8 @@ def _write_field(
                     if writers.get("has_regions")
                     else []
                 )
+                if entry is not None:
+                    entry.signal(ch["id"], values, regions)
                 if regions:
                     if ch["id"] == primary:
                         main_regions = [regions[j] for j in fluor.ZONE_OFFSETS]
@@ -641,8 +648,11 @@ def _write_field(
                 median(v[0] for v in values) if values else None,
                 median(v[1] for v in values) if values else None,
                 unit,
+                *(summary.sizes(id_) if summary else (None,) * 4),
             ]
         )
+    if summary:
+        summary.finish(check)
     _distribution(
         writers["sizes"],
         common,
@@ -882,10 +892,14 @@ img{{max-width:100%;height:auto;display:block}}table{{border-collapse:collapse;f
 <link rel="stylesheet" href="../workspace_ui.css"><script defer src="../ui_words.js"></script><script defer src="../review_words.js"></script><script defer src="../ui_locale.js"></script>
 <main><div style="display:flex;align-items:center;justify-content:space-between"><h1>GUV 正式统计</h1><button id="ui-language" type="button" lang="en" translate="no">English</button></div><p>{name} · 按视野和原始帧分别统计</p>
 <nav>{link("../单球原图与轨迹.html", "返回复核")}{link("../单球原图与轨迹.html#review-expert", "高级设置")}</nav>
-{overview}
+<section style="border-left:5px solid #276087"><h2>单球跨帧统计</h2>
+<p>每个编号单独汇总入选且身份明确的帧。查看各项的均值、样本标准差（SD）和有效帧数。</p>
+<nav><strong>{link(track_summary.PAGE, "按球号查看均值与 SD")}</strong>{link(FILES["tracks"], "单球尺寸 CSV")}{link(track_summary.CHANNELS, "单球通道 CSV")}</nav></section>
 <section style="border-left:5px solid #087a69"><h2 title="按视野、帧和通道汇总入选数、直径、截面积与荧光。均值和样本标准差仅使用有效实测值。">入选组汇总 ⓘ</h2>
+<p>每帧分别汇总这一帧的入选球，SD 表示球与球之间的差异。</p>
 <nav>{sheet_link}<strong>{link("入选组趋势.html", "查看入选组趋势")}</strong><strong>{link("入选组逐帧汇总.csv", "下载逐帧汇总 CSV")}</strong></nav>
 </section>
+{overview}
 {event_section}<section>{picture}</section><section><h2>明细与设置</h2><ul>{tables}</ul></section>{reference_section}
 <section><h2>各视野统计与参数</h2><table><tr><th>视野编号</th><th>来源</th><th>视野</th><th>入组方式</th><th>实测等效直径范围</th><th>尺寸测量</th><th>追踪匹配</th><th>帧数</th>
 <th title="同一编号在不同帧的入选记录分别计数。">入选记录数</th><th>身份明确观测数</th><th>尺寸实测数</th></tr>{"".join(rows)}</table>
@@ -967,6 +981,9 @@ def write_results(
                 "masks": {k: set(v) for k, v in masks.items()},
                 "has_regions": any(f.get("regionFluorescence") for f in fields),
             }
+            summary = writers["track_summary"] = track_summary.TrackReport(
+                stage, stack, regions=writers["has_regions"], shapes=options.get("shapeMode", "basic") != "off"
+            )
             for key, name in FILES.items():
                 writer = csv.writer(
                     stack.enter_context((stage / name).open("x", encoding="utf-8-sig", newline=""))
@@ -1026,6 +1043,8 @@ def write_results(
                 )
                 reports.append(r)
                 plots.append(points)
+        check()
+        summary.publish(stage)
         from guvstudio.reporting.selected_group import write_group
 
         progress(total, total, "汇总入选组的逐帧尺寸和荧光")
@@ -1116,6 +1135,8 @@ def write_results(
                     shapeMode=shape_mode,
                     **(dict(clusterVersion=VERSION) if shape_mode == "cluster" else {}),
                     groupSummaryVersion=2 if writers["has_regions"] else 1,
+                    trackSummaryVersion=track_summary.VERSION,
+                    trackSummary=track_summary.RULE,
                     study=study.get("study"),
                     stage=options.get("stage"),
                     confirmedFrom=options.get("confirmedFrom"),

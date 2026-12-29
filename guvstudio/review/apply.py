@@ -87,6 +87,7 @@ def _rescreen(project, settings, progress, check, *, sources=None):
         study["simpleAnalysis"]["reusedFields"] = [f["key"] for f in project.fields]
         study["simpleAnalysis"].pop("confirmedFrom", None)
         study["simpleAnalysis"].pop("groupSummaryVersion", None)
+        study["simpleAnalysis"].pop("trackSummaryVersion", None)
         study["simpleAnalysis"].update(
             version=5,
             reusedFrom=old_id,
@@ -150,6 +151,7 @@ def _rescreen(project, settings, progress, check, *, sources=None):
         record = json.loads(audit.read_text("utf8"))
         record.pop("confirmedFrom", None)
         record.pop("groupSummaryVersion", None)
+        record.pop("trackSummaryVersion", None)
         record["trackingStrength"] = relink_level(settings["relink"])
         record.update(
             updatePlan=settings["updatePlan"],

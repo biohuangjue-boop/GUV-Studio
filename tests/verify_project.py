@@ -241,6 +241,40 @@ def rows(directory, name):
             yield row
 
 
+def check_track_summary(directory, channel_no, channels, resolved, measured):
+    """Require a complete summary of confirmed identities, including n=0 and n=1."""
+    file_in(directory, "单球统计.html")
+    sizes, signals = set(), set()
+
+    def numeric(row, prefix, n):
+        mean, sd = row[prefix + "均值"], row[prefix + "样本标准差"]
+        check(bool(mean) == (n > 0) and (not mean or math.isfinite(float(mean))), f"{prefix} 均值与帧数不符")
+        check(bool(sd) == (n > 1) and (not sd or 0 <= float(sd) < math.inf), f"{prefix} SD 与帧数不符")
+
+    for row in rows(directory, "按编号轨迹.csv"):
+        key = row["视野编号"], row["GUV编号"]
+        check(key not in sizes and key in resolved, f"单球汇总包含重复或未入选的编号 · {key}")
+        check(int(row["入选身份明确帧数"]) == resolved[key], f"身份明确帧数不符 · {key}")
+        check(int(row["入选尺寸实测帧数"]) == measured[key], f"实测帧数不符 · {key}")
+        for label in ("实测等效直径", "实测截面积"):
+            numeric(row, label, measured[key])
+        sizes.add(key)
+    check(sizes == set(resolved), "单球尺寸表缺少已确定的入选编号")
+    for row in rows(directory, "单球通道统计.csv"):
+        key = row["视野编号"], row["GUV编号"]
+        cell = key, channel_no(row)
+        check(key in resolved and cell not in signals, f"单球通道出现未知或重复的编号 · {cell}")
+        check(int(row["入选身份明确帧数"]) == resolved[key], f"单球通道帧数不符 · {cell}")
+        metrics = [s.removesuffix("有效帧数") for s in row if s.endswith("有效帧数")]
+        check(len(metrics) >= 2, f"单球通道缺少原始值或扣背景值 · {cell}")
+        for name in metrics:
+            count = int(row[name + "有效帧数"])
+            check(0 <= count <= resolved[key], f"通道有效帧数超出范围 · {cell}")
+            numeric(row, name, count)
+        signals.add(cell)
+    check(len(signals) == sum(len(channels[k]) for k, _ in sizes), "单球统计表缺少通道")
+
+
 def check_confirmed(root, data, totals):
     directory = root / "正式统计"
     report = read_json(directory, "统计设置.json")
@@ -274,10 +308,17 @@ def check_confirmed(root, data, totals):
         counts[pos] = int(row["入选数"])
     check(counts.keys() == frames.keys(), "正式统计的逐帧记录不全")
     chosen = {pos: set() for pos in frames}
+    resolved, measured = Counter(), Counter()
     for row in rows(directory, "入选逐球观测.csv"):
         pos, track = frame_key(row), row["GUV编号"]
         check(track in frames[pos] and track not in chosen[pos], f"未知或重复的入选观测 · {pos} · {track}")
         chosen[pos].add(track)
+        if report.get("trackSummaryVersion") and row["身份明确"] == "是":
+            key = pos[0], track
+            resolved[key] += 1
+            measured[key] += int(bool(row["实测等效直径"] and row["实测截面积"]))
+    if report.get("trackSummaryVersion"):
+        check_track_summary(directory, channel_no, channels, resolved, measured)
     for pos, tracks in chosen.items():
         check(len(tracks) == counts[pos], f"入选逐球观测与逐帧入选数不符 · {pos}")
     coverage = set()

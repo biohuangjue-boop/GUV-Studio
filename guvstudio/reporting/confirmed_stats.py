@@ -18,6 +18,7 @@ from guvstudio.measurement import region_signal
 from guvstudio.measurement.size import final_size, in_range, valid_size
 from guvstudio.measurement.validity import core_valid
 from guvstudio.reporting import fluorescence as fluor
+from guvstudio.reporting import track_summary
 from guvstudio.reporting.plot_lock import serialize_plots
 from guvstudio.selection.clear_rules import evaluate
 from guvstudio.selection.clear_rules import saved as saved_clarity
@@ -117,6 +118,7 @@ HEADERS = {
         "稳定实测直径中位数",
         "稳定实测截面积中位数",
         "尺寸单位",
+        *("清晰" + label for label in track_summary.SIZE_COLUMNS),
     ],
     "signals": COMMON
     + [
@@ -522,6 +524,9 @@ def _write_field(field, variants, s, spec, writers, check, advance):
             if _in_range(o, spec) and (not spec.clear_only or o.clear)
         }
     good_ids = {t: {o.id for o in rows if o.clear and not o.provisional} for t, rows in frames.items()}
+    across = writers.get("track_summary")
+    if across:
+        across.start(field)
     counts, sizes, tracks, stable_sizes = [], {}, {}, defaultdict(lambda: ([], []))
     raw_sizes, clear_sizes = defaultdict(list), defaultdict(list)
     outcome = Counter()
@@ -618,7 +623,15 @@ def _write_field(field, variants, s, spec, writers, check, advance):
             writers["raw"].writerow(row)
             if eligible:
                 writers["clear"].writerow(row)
+            entry = across.record(o, t) if across and clear else None
             for c in channels:
+                core = _signal(o, c["id"])
+                # Never attach a parent's regions to a differently measured variant.
+                zones = region_signal.from_observation(
+                    metadata[t]["objects"][index] if o.roi_mode == "first_observation_core" else (), c["id"]
+                )
+                if entry is not None:
+                    entry.signal(c["id"], core, zones)
                 writers["signals"].writerow(
                     [
                         *common,
@@ -628,16 +641,12 @@ def _write_field(field, variants, s, spec, writers, check, advance):
                         _yn(stable),
                         c["id"] + 1,
                         c["name"],
-                        *_signal(o, c["id"]),
+                        *core,
                         signal_unit,
                         roi,
                         o.roi_radius,
                         unit,
-                        # Old variants have a different outline, never attach the parent's measurements.
-                        *region_signal.from_observation(
-                            metadata[t]["objects"][index] if o.roi_mode == "first_observation_core" else (),
-                            c["id"],
-                        ),
+                        *zones,
                     ]
                 )
         for code, n in sorted(reasons.items()):
@@ -689,8 +698,11 @@ def _write_field(field, variants, s, spec, writers, check, advance):
                 median(values[0]) if values else None,
                 median(values[1]) if values else None,
                 unit,
+                *(across.sizes(id_) if across else (None,) * 4),
             ]
         )
+    if across:
+        across.finish(check)
     _distribution(writers["distributions"], common, unit, sizes, stable_sizes, check)
     return dict(
         selection=s,
@@ -837,6 +849,7 @@ def _index(stage, reports, figures):
  background:white;border:1px solid #d9e2df;border-radius:7px;margin:14px 0;overflow:auto}h1,h2{line-height:1.25}
  h2{font-size:21px}td,th{border-bottom:1px solid #dde5e2;text-align:left;padding:.35em .65em}table{border-collapse:collapse}
  a{color:#126d68}img{max-width:100%;height:auto}ul{columns:2}</style><main><a href="../使用说明.html#files" target="_blank" rel="noopener noreferrer">使用说明 ↗</a><h1>已确认单球统计</h1>
+ <section><a href="单球统计.html">按球号查看均值与 SD</a>　<a href="逐球轨迹简表.csv">尺寸 CSV</a>　<a href="单球通道统计.csv">通道 CSV</a></section>
  <section><table><thead><tr><th>视野</th><th>来源</th><th>确认方案</th><th>入组</th><th>实测等效直径范围</th><th>帧数</th>
  <th>清晰确定球帧数</th><th>稳定球帧数</th><th>稳定编号数</th></tr></thead><tbody>"""
         + "".join(summary)
@@ -884,7 +897,8 @@ def finalize(
         # Variant packages may mix fixed circles with per-observation core apertures.
         baseline_only = all(s["variantKey"] == "baseline" for _, _, s, _ in chosen)
         with ExitStack() as stack:
-            writers = {}
+            across = track_summary.TrackReport(stage, stack, regions=True, legacy=True, fixed=baseline_only)
+            writers = {"track_summary": across}
             for key, file in FILES.items():
                 writer = csv.writer(
                     stack.enter_context((stage / file).open("x", encoding="utf-8-sig", newline=""))
@@ -906,12 +920,15 @@ def finalize(
                 reports.append(report)
                 graphs.append(graph)
         check()
+        across.publish(stage)
         progress(total, total, "生成计数与实测尺寸分布图")
         figures = _figures(stage, reports, graphs, check)
         provenance = dict(
             version=1,
             created=now.isoformat(timespec="seconds"),
             projectId=project_id,
+            trackSummaryVersion=track_summary.VERSION,
+            trackSummary="仅清晰且身份明确的有效观测。" + track_summary.RULE,
             sourceProject=project.root.name,
             fields=reports,
             figures=figures,

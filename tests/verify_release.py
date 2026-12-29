@@ -138,6 +138,11 @@ def verify_agent(installed, portable, work, microscopy, formal):
             variables["<track>"] = result["items"][0]["track"]
         elif name == "guv_track":
             check(result["total"] == 5, "Guide missed track frames")
+            check("formal_summary" in result, "Agent missing per-GUV summary field")
+            summary = result["formal_summary"]
+            if summary:
+                check(len(summary["channels"]) == 2 and summary["sd_method"] == "sample_n_minus_1",
+                      "Invalid per-GUV summary")
             measurements = [x["measurement"] for x in result["items"] if x["observed"]]
             check(measurements and len(measurements[0]["signals"]) == 2, "Missing signals")
     print(
@@ -447,6 +452,8 @@ def verify_analysis(work, desktop, portable_desktop, agent, portable_agent):
             original = Path(__file__).resolve().parents[1] / "viewer" / name
             check(digest(original) == digest(folder / name), "Missing offline project help")
     check("../数据简表.html" in (formal / "正式统计/index.html").read_text("utf8"), "Missing metrics link")
+    check("单球统计.html" in (formal / "正式统计/index.html").read_text("utf8"), "Missing per-track summary link")
+    check("track-stats" in (formal / "单球原图与轨迹.html").read_text("utf8"), "Missing track statistics")
     check("custom-export" in (full / "单球原图与轨迹.html").read_text("utf8"), "Missing custom export")
     verify_agent(agent, portable_agent, work, microscopy, formal)
     return audit

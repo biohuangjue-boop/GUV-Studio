@@ -550,6 +550,7 @@ class TestAgentWorkflow(unittest.TestCase):
         tid = all_tracks["items"][0]["track"]
         series = task(self.api, "guv_track", **fields, track=tid)
         self.assertEqual(series["total"], 7)
+        self.assertIsNone(series["formal_summary"])
         tail = task(self.api, "guv_track", **fields, track=tid, offset=5, limit=2)
         self.assertEqual(tail["items"], series["items"][5:])
         self.assertEqual(task(self.api, "guv_track", **fields, track=tid, offset=100)["items"], [])
@@ -562,7 +563,9 @@ class TestAgentWorkflow(unittest.TestCase):
         same = next(o for o in task(self.api, "guv_frame", **fields, frame=1)["items"] if o["track"] == tid)
         self.assertEqual(raw["signals"], same["signals"])
         formal = apply(self.p, dict(action="confirm", excludedIds={self.f: [tid]}))
-        rows = task(self.api, "guv_track", project=formal.name, field=self.f, track=tid)["items"]
+        excluded = task(self.api, "guv_track", project=formal.name, field=self.f, track=tid)
+        self.assertIsNone(excluded["formal_summary"])
+        rows = excluded["items"]
         self.assertTrue(all(r["measurement"]["selected"] is False for r in rows))
         self.assertTrue(task(self.api, "guv_frames", project=formal.name)["confirmed"])
         check = task(self.api, "guv_diagnose", project=formal.name, field=self.f, frame=1, track=tid)

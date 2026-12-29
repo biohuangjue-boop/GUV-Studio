@@ -369,6 +369,83 @@ class EventSelection(unittest.TestCase):
             self.assertEqual(pair["事件类型"], "邻近一大一小（待核）")
             self.assertEqual(pair["同步变化重合(%)"], "")
 
+    def test_track_moments_separate_frames_channels_sizes_and_unresolved_ids(self):
+        from guvstudio.reporting import track_summary
+        from guvstudio.reporting.fluorescence import CORE_RAW, CORE_NET
+
+        a, b, c = [observed(1, v) for v in (10, 12, 12)]
+        missing_size = observed(1, 12, measured=False)
+        unresolved = observed(2, 11, certain=False)
+        field = field_of([a, unresolved], [b], [], [c], [missing_size], size=(0, 0))
+        field["channels"].append(dict(id=2, name="Cy5"))
+        field["regionFluorescence"] = region_signal.method((2, 3, 1))
+        a[13]["1"] = [0, 0, 10, -10, None, 0, 10, "实测"]
+        b[13]["1"] = [20, 20, 10, 10, None, 0, 200, "实测"]
+        c[13]["1"] = [900, 900, 10, 890, None, 2, 20, "达到编码上限"]
+        missing_size[13] = {"2": [70, 70, None, None, None, 0, 20, "实测"]}
+        a[25] = {"1": [4, -6, 40, 0, "实测", 0, -10, 90, 0, "实测", 24, 14, 170, 0, "实测"]}
+        b[25] = {"1": [6, -4, 50, 0, "实测", None, None, 0, None, "有效像素不足"]}
+        c[25] = {"1": [10, 0, 50, 0, "实测", 8, -2, 90, 0, "实测"]}
+        with TemporaryDirectory() as folder:
+            stage = self.export(folder, field)
+            with (stage / "按编号轨迹.csv").open(encoding="utf-8-sig", newline="") as fp:
+                (track,) = csv.DictReader(fp)
+            with (stage / track_summary.CHANNELS).open(encoding="utf-8-sig", newline="") as fp:
+                gfp, cy5 = csv.DictReader(fp)
+            self.assertTrue((stage / track_summary.PAGE).exists())
+            self.assertIn(track_summary.PAGE, (stage / "index.html").read_text("utf8"))
+            self.assertEqual(track["入选身份明确帧数"], "4")
+            self.assertEqual(track["入选尺寸实测帧数"], "3")
+            self.assertAlmostEqual(float(track["实测等效直径均值"]), 34 / 3)
+            self.assertAlmostEqual(float(track["实测等效直径样本标准差"]), (4 / 3) ** 0.5)
+            self.assertEqual((gfp[CORE_RAW + "有效帧数"], gfp[CORE_RAW + "均值"]), ("2", "10.0"))
+            self.assertAlmostEqual(float(gfp[CORE_NET + "样本标准差"]), 200 ** 0.5)
+            self.assertEqual(gfp[CORE_NET + "均值"], "0.0")
+            self.assertEqual(gfp[region_signal.HEADERS[10] + "有效帧数"], "1")
+            self.assertEqual(gfp[region_signal.HEADERS[0] + "有效帧数"], "3")
+            self.assertEqual(gfp[region_signal.DELTA + "有效帧数"], "2")
+            self.assertEqual(gfp[region_signal.DELTA + "均值"], "3.0")
+            self.assertEqual((cy5[CORE_RAW + "均值"], cy5[CORE_RAW + "样本标准差"]), ("70.0", ""))
+            self.assertEqual((cy5[CORE_NET + "有效帧数"], cy5[CORE_NET + "均值"]), ("0", ""))
+
+    def test_track_summary_respects_start_and_keeps_singletons_without_inventing_sd(self):
+        from guvstudio.reporting import track_summary
+
+        field = field_of([observed(1, 10)], [observed(1, 11)], [observed(1, 12)])
+        with TemporaryDirectory() as folder:
+            stage = self.export(
+                folder, field, cohort=dict(mode="since", frames={"01_00": 2}), shapeMode="off",
+                excludedObservations={"01_00": ["2:01_00_G01"]},
+            )
+            with (stage / "按编号轨迹.csv").open(encoding="utf-8-sig", newline="") as f:
+                (row,) = csv.DictReader(f)
+            self.assertEqual(row["首次入选原始帧"], "3")
+            self.assertEqual(float(row["实测等效直径均值"]), 12)
+            self.assertEqual(row["实测截面积样本标准差"], "")
+            self.assertFalse((stage / "入选按编号形状.csv").exists())
+            self.assertEqual(json.loads((stage / "统计设置.json").read_text("utf8"))["trackSummaryVersion"],
+                             track_summary.VERSION)
+
+    def test_summary_acquisition_checks_use_only_recorded_values_in_one_channel(self):
+        from guvstudio.reporting.track_summary import _acquisition
+
+        frames = [{}, {"acquisition": {"1": {"gain": 0, "exposure_ms": 50}}},
+                  {"acquisition": {"1": {"gain": 2, "exposure_ms": 50}, "2": {"gain": 7}}}]
+        self.assertEqual(_acquisition({"frames": frames}, 1), dict(changes=["gain"], exposures=2))
+        self.assertEqual(_acquisition({"frames": frames}, 2), dict(changes=[], exposures=0))
+
+    def test_small_variance_does_not_collapse_and_zero_is_measured(self):
+        from guvstudio.reporting.track_summary import Moments
+
+        stats = Moments()
+        for value in (None, "", float("nan"), float("inf"), 0, "0"):
+            stats.add(value)
+        self.assertEqual(stats.results(), [2, 0.0, 0.0])
+        stats = Moments()
+        for value in (10**10, 10**10 + 1, 10**10 + 2):
+            stats.add(value)
+        self.assertEqual(stats.results(), [3, 10**10 + 1, 1])
+
     def test_group_export_uses_valid_per_ball_denominators_and_paired_differences(self):
         a, b, c = [observed(i, d) for i, d in enumerate((10, 11, 12), 1)]
         field = field_of([observed(4, 10)], [a, b, c], [])

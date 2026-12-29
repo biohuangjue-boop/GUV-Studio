@@ -111,7 +111,9 @@ def definitions(scope):
         ),
         Tool(
             "guv_track",
-            "One GUV timeline. A missing observation is null. Channel numbers start at one.",
+            "One GUV timeline. Missing observations are null. Channel numbers start at one. "
+            "At offset 0, formal_summary gives per-metric n, mean and sample SD across all selected "
+            "resolved frames, or null when unavailable.",
             dict(**field, track=string(), **pagination),
             ("project", "field", "track"),
         ),
