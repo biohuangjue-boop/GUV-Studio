@@ -357,6 +357,13 @@ def save_contours(project, settings, progress, check, sources=None):
                 update_links(f, opts["relink"])
             link_audit(stage, study["fields"], opts["relink"])
         progress(0, 1, "更新全段逐球统计、形状、排名和筛选")
+        from guvstudio.reporting.motion_audit import write as write_motion
+
+        if (opts.get("strategy") or {}).get("split_detection"):
+            from guvstudio.tracking.split_candidates import with_plan
+
+            with_plan(field, plan, check)
+        write_motion(stage, study["fields"], check)
         refresh_shapes(stage, study["fields"], check)
         write_open_tables(stage, study["fields"])
         write_track_summary(stage, study, check)

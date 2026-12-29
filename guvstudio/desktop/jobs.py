@@ -135,10 +135,19 @@ class RunSettings:
             title, scope = "重新建号并复核", "按新起点重新追踪"
         elif keys & MEASURE:
             title, scope = "重测尺寸与荧光", "核对追踪并重测尺寸和荧光"
+        elif "drift_tracking" in keys:
+            title, scope = "更新追踪", "重新核对编号，单球统计可能变化"
         elif keys & {"smart_bridge", "trackingFit", "relink"}:
             title, scope = "核对追踪并复核", "核对编号，必要时重新追踪"
         elif "regionWidths" in keys:
             title, scope = "更新膜区与内部荧光", "沿用轮廓，更新膜区和内部荧光"
+        elif "split_detection" in keys:
+            title = "更新分裂候选"
+            scope = (
+                "沿用编号，有膜通道时核对局部原图"
+                if self.strategy.get("split_detection")
+                else "沿用编号，新版本不标记疑似分裂"
+            )
         else:
             title, scope = "仅更新筛选", "沿用编号和实测，打开复核"
         return title, "、".join(self._labels(keys)) + " · 预计" + scope

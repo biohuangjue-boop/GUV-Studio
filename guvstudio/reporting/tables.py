@@ -260,6 +260,8 @@ def write_open_tables(root, fields, *, include_counts=True):
                     )
             for e in f["openEvents"]:
                 event_label = labels.get(e["event"], e["event"])
+                if e.get("motionJoin") and e["event"] == "relink":
+                    event_label = "漂移追踪接回原编号"
                 if (e.get("recoveryEvidence") or {}).get("method") == "bracketed_native_edges":
                     event_label += "（双端实测）"
                 row = [

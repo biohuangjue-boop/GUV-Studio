@@ -29,7 +29,7 @@ def normalize(strategy):
         return {}
     if not isinstance(strategy, dict):
         raise ValueError("高级策略应为参数对象")
-    unknown = set(strategy) - CHOICES.keys() - RANGES.keys() - {"keyframes", "smart_bridge"}
+    unknown = set(strategy) - CHOICES.keys() - RANGES.keys() - {"keyframes", "smart_bridge", "drift_tracking", "split_detection"}
     if unknown:
         raise ValueError("未知的高级策略字段：" + ", ".join(map(str, unknown)))
     result = {}
@@ -45,9 +45,11 @@ def normalize(strategy):
             lo, hi = RANGES[k]
             if type(v) not in (int, float) or not math.isfinite(v) or not lo <= v <= hi:
                 raise ValueError(f"{k} 的可调范围是 {lo:g}–{hi:g}")
-        elif k == "smart_bridge":
+        elif k in ("smart_bridge", "drift_tracking", "split_detection"):
             if type(v) is not bool:
-                raise ValueError("缺口接回开关须为布尔值")
+                raise ValueError(f"{k} 开关须为布尔值")
+            if k != "smart_bridge" and not v:
+                continue
         elif k == "keyframes":
             if not isinstance(v, (list, tuple)) or any(type(t) is not int or t < 1 for t in v):
                 raise ValueError("校准关键帧须使用从 1 开始的原始帧号")

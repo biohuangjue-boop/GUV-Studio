@@ -64,6 +64,8 @@ for name in (
     "control_help.css",
     "size_events.js",
     "event_review.js",
+    "motion_review.js",
+    "motion_review.css",
     "selection_review.js",
     "selection_review.css",
     "selection_model.js",

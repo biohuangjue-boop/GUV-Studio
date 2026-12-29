@@ -18,6 +18,7 @@
     if(owner && owner.getAttribute("aria-describedby")===bubble.id)owner.removeAttribute("aria-describedby");
     owner=null;
     bubble.hidden=true;
+    if(bubble.parentElement!==document.body)document.body.append(bubble);
   }
   function show(event){
     const target=event.target.closest("[data-tip],[data-tip-source]");
@@ -26,6 +27,9 @@
       .map(id=>el(id)).filter(Boolean).map(node=>[node.textContent,node.title].filter(Boolean).join(" ")).join(" ");
     if(!message.trim()){hide();return;}
     hide();
+    // A modal dialog is above the document, regardless of the tooltip z-index.
+    const layer=target.closest("dialog[open]")||document.body;
+    if(bubble.parentElement!==layer)layer.append(bubble);
     owner=target;ownerMessage=message;
     const lines=(window.GUVLocale?.translate(message)||message).split("\n");
     if(lines.length>1){
@@ -58,6 +62,7 @@
   let wait;
   const dismiss=()=>{clearTimeout(wait);hide();};
   window.addEventListener("guv-language",dismiss);
+  document.addEventListener("close",e=>{if(e.target.contains(owner))dismiss();},true);
   document.addEventListener("pointerover",event=>{
     clearTimeout(wait);
     const target=event.target.closest("[data-tip],[data-tip-source]");

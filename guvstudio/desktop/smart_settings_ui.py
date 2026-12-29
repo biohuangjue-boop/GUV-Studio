@@ -7,8 +7,8 @@ from dataclasses import replace
 from tkinter import messagebox, ttk
 
 from guvstudio.desktop import widgets as ui
-from guvstudio.desktop.words import tr
 from guvstudio.desktop.help_text import hint
+from guvstudio.desktop.words import tr
 from guvstudio.pipeline.smart_overrides import CHOICES, normalize
 from guvstudio.selection.relink_settings import DEFAULTS as RELINK_DEFAULTS
 from guvstudio.selection.relink_settings import normalize as normalize_relink
@@ -166,7 +166,6 @@ def edit_source(panel, key):
 
     def reset():
         from guvstudio.desktop.intake import guess
-
         from guvstudio.imaging.brightfield import identify
 
         g, m = guess(info)
@@ -190,14 +189,15 @@ def edit_source(panel, key):
 
 
 def edit(panel, *, tracking_tab=False):
+    from guvstudio.desktop import ranking_ui
     from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
-    from guvstudio.desktop.target_ui import TARGETS, target_note
     from guvstudio.desktop.jobs import resolved_cohort
+    from guvstudio.desktop.motion_ui import MotionOptions
+    from guvstudio.desktop.target_ui import TARGETS, target_note
     from guvstudio.desktop.workspace import PROFILES
     from guvstudio.measurement.region_signal import DEFAULT
     from guvstudio.measurement.region_signal import normalize as normalize_regions
     from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES, clarity_preset
-    from guvstudio.desktop import ranking_ui
     from guvstudio.selection.diameter_preview import validate_range
     from guvstudio.selection.track_control import relink_level, relink_settings
 
@@ -330,6 +330,10 @@ def edit(panel, *, tracking_tab=False):
     level = relink_level(panel.relink)
     strength = combo(6, "接回力度", ["自定义", *map(str, range(11)), "11 · 加强", "12 · 长缺口"], 0 if level is None else level + 1)
     hint(strength, "改变力度会同步上面的接回阈值。手改阈值后显示「自定义」。")
+    motion = MotionOptions(body, config)
+    motion.grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
+    motion_note = ui.Label(body, wraplength=455, style="Hint.TLabel")
+    motion_note.grid(row=8, columnspan=2, sticky="w", pady=(4, 0))
 
     def set_relink(settings):
         enabled.set(settings["enabled"])
@@ -406,9 +410,19 @@ def edit(panel, *, tracking_tab=False):
             control.pack(side="left")
             hint(control, "按正式统计的等效直径筛选。固定编号时按入组帧判断。0 或留空表示该端不限。")
     trial_count = entry(6, "试跑帧数（3–10）", panel.trial_count.get())
+
+    def update_motion_note(*_):
+        scope = scope_modes[mode.current()] if mode.current() < len(scope_modes) else panel.scope_mode
+        motion_note.configure(text=motion.notice(scope, trial_count.get()))
+
+    mode.bind("<<ComboboxSelected>>", update_motion_note, add="+")
+    for var in (*motion.variables.values(), trial_count):
+        var.trace_add("write", update_motion_note)
+    update_motion_note()
     ui.Label(body, text="按视野应用筛选，完整复核仍可调整。").grid(row=8, columnspan=2, sticky="w", pady=8)
     # Widgets are exposed for keyboard/UI tests without storing a second set of run settings.
     win.tabs = tabs
+    win.motion = motion
 
     def reset():
         nonlocal manual
@@ -423,6 +437,7 @@ def edit(panel, *, tracking_tab=False):
         for var in entries.values():
             var.set("")
         set_relink(RELINK_DEFAULTS)
+        motion.restore({})
         stable.current(stability_levels.index("balanced"))
         profile.current(0)
         policy.current(0)
@@ -440,6 +455,7 @@ def edit(panel, *, tracking_tab=False):
 
     def read_form():
         result = {k: vals[box.current()] for k, (box, vals) in menus.items() if box.current()}
+        motion.write_to(result)
         for k, var in entries.items():
             if var.get().strip():
                 result[k] = float(var.get().strip())
@@ -484,6 +500,7 @@ def edit(panel, *, tracking_tab=False):
         panel.restoring = True
         try:
             panel.strategy = strategy
+            panel.motion.restore(strategy)
             panel.detection_box.current(policy.current())
             panel.relink = relink
             panel.stability = stability_levels[stable.current()]
@@ -556,6 +573,7 @@ def edit(panel, *, tracking_tab=False):
                         *(box for box, _ in menus.values())):
             control.bind("<<ComboboxSelected>>", update_preview, add="+")
         for var in (ref, keys, *entries.values(), *widths, enabled, clear, limit, top_n, trial_count,
+                    *motion.variables.values(),
                     *(var for var, _ in controls.values()), *(v for pair in sizes.values() for v in pair)):
             var.trace_add("write", update_preview)
         update_preview()

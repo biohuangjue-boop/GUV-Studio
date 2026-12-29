@@ -53,7 +53,7 @@ SHORT = {
     "tune": "接回和质量优选",
     "signal": "单球荧光与膜区",
     "acquisition": "曝光与成像条件",
-    "events": "事件与邻球协同",
+    "events": "漂移、分裂与尺寸事件",
     "sheets": "自定义简表",
     "files": "正式统计和文件",
     "resume": "继续分析与分享",

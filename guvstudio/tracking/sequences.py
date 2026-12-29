@@ -114,6 +114,7 @@ def track_field(frames, plan, options, cancel, on_sequence, on_tracking_frame=No
         from guvstudio.tracking.open_tracking import open_tracks
         from guvstudio.tracking.ring_gap import enabled as ring_enabled
 
+        drift_tracking = plan.pop("_drift_tracking", False)
         validate_pool = "localRecovery" in plan
         dual_recovery = plan.get("bracketRecoveryEnabled") or ring_enabled(plan, options)
         if (
@@ -135,7 +136,8 @@ def track_field(frames, plan, options, cancel, on_sequence, on_tracking_frame=No
             )
             validate_pool = False
         tracks = open_tracks(
-            frames, plan, options, cancel, primary_recovery=validate_pool, on_frame=on_tracking_frame
+            frames, plan, options, cancel, primary_recovery=validate_pool, on_frame=on_tracking_frame,
+            drift_tracking=drift_tracking,
         )
         return tracks, [set(tr) for tr in tracks], tracks
     if options.size_filter:

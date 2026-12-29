@@ -20,7 +20,12 @@ def saved_relink_version(study):
 
 def calibration_seeds(study, strategy, ranges):
     """Trial candidates scoped to a verified source, spatial sampling and locator."""
-    if not study.get("previewOnly") or (study["simpleAnalysis"].get("strategy") or {}) != (strategy or {}):
+    def calibration_options(settings):
+        return {k: v for k, v in (settings or {}).items() if k not in ("drift_tracking", "split_detection")}
+
+    if not study.get("previewOnly") or calibration_options(
+        study["simpleAnalysis"].get("strategy")
+    ) != calibration_options(strategy):
         return {}
     seeds = {}
     for field in study["fields"]:
@@ -74,8 +79,8 @@ def run(
     reuse = reuse or ReuseState()
     from guvstudio.pipeline.smart_overrides import normalize as normalize_strategy
     from guvstudio.selection.best_tracks import validate_limit
-    from guvstudio.selection.quality import normalize as quality_profile
     from guvstudio.selection.cohort import normalize as normalize_cohort
+    from guvstudio.selection.quality import normalize as quality_profile
     from guvstudio.selection.track_control import validate_stability
 
     if tracking_profile not in ("recommended", "conservative", "adaptive", "legacy"):

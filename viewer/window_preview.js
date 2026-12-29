@@ -128,7 +128,9 @@ window.GUVWindowPreview=function(study,flow,context){
     const {field,frame,locked}=context(),p=flow.read(),s=flow.previewSettings();
     const changed=k=>!flow.same(s[k],flow.def[k]);
     const pick=flow.selection(field);
-    const raw=changed("strategy")||flow.rebuildScope(s.cohort)||
+    // Drift and 1→2 checks need temporal context beyond a local raw crop.
+    const methods=options=>Object.fromEntries(Object.entries(options).filter(([k])=>!["drift_tracking","split_detection"].includes(k)));
+    const raw=!flow.same(methods(s.strategy),methods(flow.def.strategy))||flow.rebuildScope(s.cohort)||
       (changed("trackingFit")&&(pick.missingProfile||pick.identityPreview))||
       (changed("relink")&&(GUVStability.ringChange(field,s.relink)||pick.replay.pending||pick.replay.changed||
         (field.candidateMode!=="free_outline"&&Boolean(field.bracketRecovery?.enabled)!==(GUVStability.strengthNumber(s.relink)>=10))));
@@ -137,7 +139,7 @@ window.GUVWindowPreview=function(study,flow,context){
     }
     panel.hidden=false;lastSettings=s;
     const start=s.cohort.mode==="forward"?(s.cohort.frames[field.key]??field.frames[0].sourceFrame):null;
-    const body={field:field.key,frame:frame.sourceFrame,start,strategy:s.strategy,trackingFit:s.trackingFit,relink:s.relink,
+    const body={field:field.key,frame:frame.sourceFrame,start,strategy:methods(s.strategy),trackingFit:s.trackingFit,relink:s.relink,
       regionWidths:context().regionBase||s.regionWidths,...(s.regionPolicy?.adaptive?{adaptive:true}:{}),
       workers:Math.min(3,Math.max(1,el("expert-workers").valueAsNumber||1))};
     const sig=JSON.stringify(body);

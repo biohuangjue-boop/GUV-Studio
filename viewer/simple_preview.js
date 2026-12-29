@@ -60,7 +60,7 @@
   function syncStrength(){
     const mode=get("stability-mode").value;
     showStrength(mode,relink.settings());
-    get("stability-guide").textContent=GUVStability.hint(mode)+"。大小、清晰度和已保存的接回证据可即时预看。更换找球或轮廓方案可先试跑 3–10 帧；应用时先核对已有接回证据。";
+    get("stability-guide").textContent=flow.def.strategy.drift_tracking?"漂移追踪沿用已保存的编号。修改接回或匹配设置后，应用时重新追踪。":GUVStability.hint(mode)+"。大小、清晰度和已保存的接回证据可即时预看。更换找球或轮廓方案可先试跑 3–10 帧；应用时先核对已有接回证据。";
     get("waiting-key").hidden=mode==="off";
   }
   const relink=GUVRelink.panel(linkedSettings,()=>{
@@ -128,9 +128,10 @@
   function actualFit(){const v=get("fit").value;return v==="recommended"?(field.simpleFits?.recommended||field.trackingProfile.selected):v;}
   function identities(){
     const cache=field.simpleFits,chosen=actualFit();
-    if(cache && chosen!==cache.current && cache.profiles[chosen])idFrames=cache.profiles[chosen];
+    const hold=GUVRelink.keepSaved(field,flow.def.strategy)||advanced.strategy().drift_tracking===true;
+    if(!hold&&cache&&chosen!==cache.current&&cache.profiles[chosen])idFrames=cache.profiles[chosen];
     else idFrames=GUVReliable.idsFrom(field);
-    replay=GUVRelink.evaluate(field,idFrames,relink.settings(),chosen!==field.trackingProfile.selected,flow.def.relink,chosen);
+    replay=GUVRelink.evaluate(field,idFrames,relink.settings(),chosen!==field.trackingProfile.selected,flow.def.relink,chosen,hold);
     idFrames=replay.ids;relink.update(field,replay);
     certain=field.frames.map((fr,t)=>new Set(idFrames[t].filter((id,i)=>id>0&&(!get("clear").checked||shape(fr.objects[i]).keep))));
   }
@@ -265,7 +266,7 @@
     get("lo").value=range[0];get("hi").value=range[1];bars.sync(field);
     get("units").textContent=field.spatialUnit+" · 0 为不限";
     for(const item of get("fit").options){const k=item.value==="recommended"?(field.simpleFits?.recommended||field.trackingProfile.selected):item.value;
-      item.disabled=!field.trackingStartFrame&&k!==field.trackingProfile.selected&&!field.simpleFits?.profiles?.[k];}
+      item.disabled=!GUVRelink.keepSaved(field,flow.def.strategy)&&!field.trackingStartFrame&&k!==field.trackingProfile.selected&&!field.simpleFits?.profiles?.[k];}
     get("fitCacheHint").hidden=![...get("fit").options].some(item=>item.disabled);
     if(get("fit").selectedOptions[0]?.disabled)get("fit").value="recommended";
     identities();advanced.fieldChanged();timeline(Number(params.get("frame")));
@@ -318,6 +319,9 @@
       get(id).closest("label").classList.toggle("method-edited",s.strategy[id]!==flow.def.strategy[id]);
     }
     get("trial-method-change").hidden=flow.same(s.strategy,flow.def.strategy);
+    if(!get("trial-method-change").hidden)get("trial-method-change").textContent=
+      s.strategy.drift_tracking!==flow.def.strategy.drift_tracking||s.strategy.split_detection!==flow.def.strategy.split_detection?
+      "当前显示已保存的结果。重新试跑或运行全段后，才会更新追踪与分裂检查。":"主图保留上次的轮廓，点「重新试跑」才会更新边界。";
     const msg=!valid?" · 请检查参数，保留上次有效预览":modified?" · 全段运行将沿用当前设置":"";
     get("trial-reset").hidden=!modified&&valid;
     const needsPlan=valid&&modified&&online&&workers.checkValidity()&&
@@ -375,7 +379,8 @@
     restore(flow.def);
     if(online)get("status").textContent="已恢复本次试跑设置。";
   };
-  const inputs=new Set(["fit","clear","clear-strictness","lo","hi","cohortMode","cohortFrame","detection_policy","candidate_mode","segmentation_strategy","area_boundary","core","sensitivity","center_method","keyframes","smart_bridge","trial-workers"]);
+  get("drift_tracking").onchange=()=>{identities();advanced.keyList();refresh(selected?rows.indexOf(selected):-1);};
+  const inputs=new Set(["fit","clear","clear-strictness","lo","hi","cohortMode","cohortFrame","detection_policy","candidate_mode","segmentation_strategy","area_boundary","core","sensitivity","center_method","keyframes","smart_bridge","drift_tracking","split_detection","trial-workers"]);
   for(const type of ["input","change"])document.addEventListener(type,e=>{if(inputs.has(e.target.id))draftChanged();});
   for(const id of ["useHere","pinKey","resetStrategy"])get(id).addEventListener("click",draftChanged);
 })();

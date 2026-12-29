@@ -254,7 +254,7 @@ def _links(identities, objects, columns, t, drift, last_image, forward, backward
     return definite, residual
 
 
-def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_frame=None):
+def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_frame=None, drift_tracking=False):
     """Return measured tracks. Time indices in metadata are zero-based; sourceFrame is one-based."""
     from guvstudio.core.geometry import native_center
     from guvstudio.tracking.enrollment import enrolled_indices
@@ -508,6 +508,12 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
                     on_frame("环边双端补测", 0, 0, frame)
 
             add_ring_gaps(original_frames, plan, tracks, channel, cancel, progress)
+    if drift_tracking:
+        from guvstudio.tracking.motion_join import reconnect
+
+        if on_frame:
+            on_frame("双向核对漂移轨迹", 0, 0, None)
+        tracks = reconnect(tracks, plan, smart_drifts, channel, cancel)
     plan["cohort_numbers"] = [tr.number for tr in tracks]
     plan["open_identity"] = [
         dict(

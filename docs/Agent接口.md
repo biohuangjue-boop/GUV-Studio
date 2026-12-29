@@ -81,6 +81,7 @@ $curve.items | ForEach-Object {
 | `guv_diagnose` | 解释已保存的帧与单球，比较三档清晰度，定位缺测前后观测 |
 | `guv_job` | 查询该项目根目录下的 Agent 任务。桌面或旧版批处理没有 Agent 任务号 |
 | `guv_inspect` | 指定 --inputs 后可检查原图或序列，按需读取某一帧的成像参数 |
+| `guv_motion` | 按项目、视野和分页读取已保存的漂移接回（`kind="links"`）或疑似分裂（`kind="splits"`），先检查 `available` 和 `fields_too_short` |
 | `guv_analyze` | 授权计算后开始一次试跑或全段分析 |
 | `guv_extend_trial` | 沿用已保存的试跑参数扩展至全段，需要本机原图记录 |
 | `guv_cancel` | 请求安全取消本接口创建的任务 |
@@ -175,6 +176,8 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
 
 | 需要调整 | 参数 | 含义 |
 | --- | --- | --- |
+| 漂移追踪 | `drift_tracking` | 布尔，默认关闭。至少 4 帧，改变编号前双向核对。按接回力度最多跨 6 帧，不插值 |
+| 分裂检测 | `split_detection` | 布尔，默认关闭。至少 6 帧，几何候选与膜双峰证据分列，不改变编号 |
 | 断轨接回 | `relink_level` | 整数 0–12，默认 5。11 和 12 分别最多跨 6 和 12 帧。0 关闭接回，不关闭相邻帧追踪 |
 | 稳定性 | `stability` | 独立设置 off、cautious、balanced、flexible |
 | 清晰单球 | `clear_only` 和 `clarity` | 是否只选清晰单球，宽松 relaxed、标准 standard、严格 strict |

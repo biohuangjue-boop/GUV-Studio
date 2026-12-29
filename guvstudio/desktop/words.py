@@ -59,6 +59,12 @@ def _translate(text):
             return template.format(*[catalog().get(v, v) if v else "" for v in match.groups()])
     if "\n" in text:
         return "\n".join(tr(line) for line in text.split("\n"))
+    if " · 预计" in text:
+        parameters, scope = text.split(" · 预计", 1)
+        return ", ".join(tr(part) for part in parameters.split("、")) + " · " + tr(scope)
+    if text.startswith("已同步试跑页 · "):
+        title, parameters = text.split(" · ", 1)
+        return tr(title) + " · " + ", ".join(tr(part) for part in parameters.split("、"))
     if " · " in text and not re.search(r"[/\\][^ ]", text):
         return " · ".join(tr(part.strip()) for part in text.split(" · "))
     return text

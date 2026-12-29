@@ -26,7 +26,14 @@ window.GUVRelink=(()=>{
     }
     return reasons.join("、");
   }
-  function evaluate(field,saved,settings,alternate,savedSettings,profile){
+  // The usual gap-link audit predates the optional drift pass. Replaying its
+  // original fragment IDs can silently undo links already in the saved study.
+  const keepSaved=(field,strategy)=>!!field.motionAudit||strategy?.drift_tracking===true;
+  function evaluate(field,saved,settings,alternate,savedSettings,profile,hold=false){
+    if(hold||keepSaved(field)){
+      return {ids:saved,decisions:[],available:false,pending:alternate||!equal(settings,savedSettings),
+        changed:false,alternate:false,note:"漂移追踪沿用已保存的编号。修改接回或匹配设置后，应用时重新追踪。"};
+    }
     const audit=alternate?field.simpleFits?.relinkAudits?.[profile]:field.relinkAudit;
     const baseline=normalize(audit?.settings||savedSettings),edited=!equal(settings,baseline);
     function unavailable(note){return {ids:saved,decisions:[],available:false,pending:edited,changed:false,alternate,note};}
@@ -165,5 +172,5 @@ window.GUVRelink=(()=>{
       frame(t){sourceFrame=t;if(el("current").checked){page=0;render();}},
       lock(value){for(const k of [...keys,...keys.map(k=>k+"-bar"),"enabled","reset","baseline"])el(k).disabled=value;}};
   }
-  return {normalize,valid,equal,summary,decide,panel,evaluate};
+  return {normalize,valid,equal,summary,decide,panel,evaluate,keepSaved};
 })();

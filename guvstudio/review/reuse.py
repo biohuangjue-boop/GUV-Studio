@@ -12,6 +12,10 @@ from guvstudio.tracking.track_relink import passes
 def same_links(field, previous, requested):
     if requested == previous:
         return True
+    if "motionAudit" in field:
+        # Motion evidence depends on the surviving track ends. A legacy replay
+        # cannot reconstruct that independent assignment.
+        return False
     audit = field.get("relinkAudit")
     if not audit or audit.get("settings") != previous or audit.get("version") not in (1, 2):
         return False

@@ -127,8 +127,9 @@ def execute(scope, task, params, progress, stop):
         "candidate_mode": params.get("candidate_mode", "auto_select"),
         "detection_policy": params.get("detection_policy", "balanced"),
     }
-    if "area_boundary" in params:
-        strategy["area_boundary"] = params["area_boundary"]
+    for key in ("area_boundary", "drift_tracking", "split_detection"):
+        if key in params:
+            strategy[key] = params[key]
     widths = tuple(params.get(k, 1.5) for k in ("membrane_in_px", "membrane_out_px", "interior_gap_px"))
     trial = params.get("trial_frames", 3) if params.get("mode", "trial") == "trial" else None
     return run(

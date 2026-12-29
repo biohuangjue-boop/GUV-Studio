@@ -184,10 +184,16 @@ window.GUVManual=(()=>{
 // its tuning and review pages, including tabs opened from the desktop app.
 window.GUVReviewFlow=function(study){
   const cfg=study.simpleAnalysis||{},smart=study.smartAnalysis||{},cache=new WeakMap();
+  const flags=["drift_tracking","split_detection"];
+  function normalizeStrategy(value){
+    const s={...value};
+    for(const k of flags)if(s[k]!==true)delete s[k];
+    return s;
+  }
   const stage=cfg.stage||(study.previewOnly?"trial":"legacy");
   const online=location.protocol==="http:"&&location.hostname==="127.0.0.1";
   const key="guv-review-settings:"+GUVDrafts.scope+":"+stage+":"+study.study+(cfg.reviewSelection?":"+JSON.stringify(cfg.reviewSelection):""), def={regionWidths:GUVBands.valid(cfg.regionWidths)?cfg.regionWidths:GUVBands.defaults,stability:GUVStability.valid(cfg.stability)?cfg.stability:"off",clearOnly:!!smart.clearOnly,clearStrictness:GUVStrict.normalize(smart.clearStrictness||cfg.clearStrictness),trackingFit:cfg.trackingFit||"recommended",
-    ranges:smart.ranges||{},cohort:cfg.cohort||{mode:"all",frames:{}},strategy:cfg.strategy||{},
+    ranges:smart.ranges||{},cohort:cfg.cohort||{mode:"all",frames:{}},strategy:normalizeStrategy(cfg.strategy),
     regionPolicy:cfg.regionPolicy||{channelName:"",adaptive:false},
     relink:window.GUVRelink.normalize(cfg.relink),topN:GUVReliable.value(cfg.topN),quality:GUVQuality.fromConfig(cfg)};
   let topN=def.topN,quality=def.quality,clearOnly=def.clearOnly,level=def.clearStrictness,stability=def.stability,relink=def.relink,ranges={...def.ranges};
@@ -197,11 +203,12 @@ window.GUVReviewFlow=function(study){
   const savedIds=new WeakMap();
   const tracking={recommended:"自动推荐",conservative:"严格匹配",adaptive:"允许更大变化",legacy:"传统基线"};
   const policyNames={detection_policy:"检测偏好",candidate_mode:"分析对象",area_boundary:"面积边界",segmentation_strategy:"描边",core:"核心比例",
-    center_method:"圆心",sensitivity:"灵敏度",keyframes:"校准帧",smart_bridge:"原追踪双侧核对"};
+    center_method:"圆心",sensitivity:"灵敏度",keyframes:"校准帧",smart_bridge:"原追踪双侧核对",drift_tracking:"漂移追踪",split_detection:"分裂检测"};
   const policyValues={quality:"高质量",quantity:"尽可能多",free_outline:"按实际轮廓",multiscale:"多尺度",edge_circle:"边缘约束圆",hybrid:"霍夫＋阈值",hough:"霍夫圆",contour:"阈值轮廓",
     follow:"跟随轮廓",disk:"外侧梯度",rim:"膜峰",inner_rim:"膜内缘",best_circle:"最佳拟合圆",profile:"时序核对膜峰",temporal:"时序边缘",
     auto:"自适应原图",legacy:"初始轮廓",circle:"稳健圆拟合",centroid:"轮廓质心",true:"启用",false:"关闭"};
   function policyValue(k,v){
+    if(flags.includes(k))return v===true?"启用":"关闭";
     if(v==null)return ({candidate_mode:"圆球为主（自动）",area_boundary:"跟随描边",detection_policy:"均衡"})[k]||"自动";
     if(v==="free_outline")return k==="candidate_mode"?"含杆状或异形":"原图闭合轮廓";
     return Array.isArray(v)?v.join("、"):policyValues[v]??String(v);
@@ -217,6 +224,10 @@ window.GUVReviewFlow=function(study){
   function restoreDraft(raw){
     if(!record(raw))return null;
     const d={...def,clearStrictness:"standard",...raw};
+    if(record(d.strategy)){
+      if(flags.some(k=>Object.hasOwn(d.strategy,k)&&typeof d.strategy[k]!=="boolean"))return null;
+      d.strategy=normalizeStrategy(d.strategy);
+    }
     const validRange=r=>Array.isArray(r)&&r.length===2&&r.every(n=>Number.isFinite(n)&&n>=0)&&(!r[1]||r[0]<=r[1]);
     if(!GUVBands.valid(d.regionWidths)||typeof d.regionPolicy?.channelName!=="string"||typeof d.regionPolicy?.adaptive!=="boolean"||
        !GUVStability.valid(d.stability)||!GUVStrict.valid(d.clearStrictness)||
@@ -344,14 +355,17 @@ window.GUVReviewFlow=function(study){
       kind="segment";work="核对找球校准，重新分割、追踪并测量。";
     }else if(scopeRebuild){
       kind="rebuild";work="从原图重新建立编号并测量。";
+    }else if(strategyKeys.includes("drift_tracking")){
+      kind="track";work="复用已保存的检测结果，重新追踪和测量。编号可能变化。";
     }else if(strategyKeys.some(k=>["area_boundary","core","center_method"].includes(k))){
       kind="measure";work="尽量沿用检测校准与候选，核对关联并更新尺寸与荧光。";
-    }else if(strategyKeys.length){
+    }else if(strategyKeys.some(k=>k!=="split_detection")){
       kind="track";work="核对追踪与缺口，更新编号及实测。";
     }else{
       const bracket=GUVStability.strengthNumber(s.relink)>=10;
       const dirty=study.fields.filter(f=>{
         const fit=s.trackingFit==="recommended"?(f.trackingProfile?.recommended||f.trackingProfile?.selected):s.trackingFit;
+        if(GUVRelink.keepSaved(f,def.strategy))return changed("relink")||changed("trackingFit");
         if(fit!==f.trackingProfile?.selected)return true;
         if(!changed("relink"))return false;
         if(GUVStability.ringChange(f,s.relink))return true;
@@ -365,6 +379,10 @@ window.GUVReviewFlow=function(study){
         work=(partial?"预计 "+dirty+"/"+study.fields.length+" 个视野需重新追踪和实测，其余沿用。":"从原图重新追踪和实测。")+"沿用可用的检测校准。";
       }else if(changed("regionWidths")||changed("regionPolicy")){
         kind="regions";work="保留追踪，仅更新膜区与内部荧光。";
+      }else if(strategyKeys.includes("split_detection")){
+        kind="split";work=s.strategy.split_detection?
+          "用已保存的实测轮廓查找 1→2 变化。有膜通道原图时核对两峰间信号。":
+          "新版本不再列出疑似分裂，保留原有追踪和测量。";
       }else{
         if(changed("trackingFit")||changed("relink"))kind="reuse";
         work="沿用编号和逐球实测，更新设置与筛选。";
@@ -379,15 +397,16 @@ window.GUVReviewFlow=function(study){
     const scope=rebuilding?def.cohort:cohort;
     const t=scope.mode!=="all"?(scope.frames[field.key]??field.frames[0].sourceFrame):null;
     const {excludedIds,includedIds,excludedObservations={}}=GUVManual.current;
-    const signature=JSON.stringify([topN,quality,clearOnly,level,stability,relink,range,t,scope.mode,trackingFit,excludedIds[field.key],includedIds[field.key],excludedObservations[field.key]]);
+    const hold=GUVRelink.keepSaved(field,def.strategy)||strategy.drift_tracking===true;
+    const signature=JSON.stringify([topN,quality,clearOnly,level,stability,relink,range,t,scope.mode,trackingFit,hold,excludedIds[field.key],includedIds[field.key],excludedObservations[field.key]]);
     const old=cache.get(field);
     if(old?.signature===signature)return old;
     if(!savedIds.has(field))savedIds.set(field,GUVReliable.idsFrom(field));
     const fits=field.simpleFits||{},current=field.trackingProfile?.selected,actual=trackingFit==="recommended"?(fits.recommended||current):trackingFit;
     // A manually inserted observation has no identity in precomputed alternate fits.
-    const mapped=actual!==current&&!field.manualGapCount?fits.profiles?.[actual]:null,missingProfile=actual!==current&&!mapped;
-    const linkKey=JSON.stringify([relink,actual]);
-    const replay=old?.linkKey===linkKey?old.replay:GUVRelink.evaluate(field,mapped||savedIds.get(field),relink,!!mapped,def.relink,actual);
+    const mapped=!hold&&actual!==current&&!field.manualGapCount?fits.profiles?.[actual]:null,missingProfile=actual!==current&&!mapped;
+    const linkKey=JSON.stringify([relink,actual,hold]);
+    const replay=old?.linkKey===linkKey?old.replay:GUVRelink.evaluate(field,mapped||savedIds.get(field),relink,hold?trackingFit!==def.trackingFit:!!mapped,def.relink,actual,hold);
     const result=GUVStability.select(field,replay.ids,range,clearOnly,level,stability,t,topN,
       mapped||replay.changed ? [] : excludedIds[field.key],mapped||replay.changed ? [] : includedIds[field.key],scope.mode,excludedObservations[field.key],quality);
     Object.assign(result,{signature,linkKey,replay,missingProfile,identityPreview:!!mapped||replay.changed});cache.set(field,result);return result;
@@ -399,6 +418,7 @@ window.GUVReviewFlow=function(study){
     if(!decisionCache.has(key)){
       const bracket=GUVStability.strengthNumber(settings)>=10;
       decisionCache.set(key,study.fields.every(f=>{
+        if(GUVRelink.keepSaved(f,def.strategy))return false;
         const a=f.relinkAudit;
         if(!same(settings,def.relink)&&GUVStability.ringChange(f,settings))return false;
         return (f.candidateMode==="free_outline"||Boolean(f.bracketRecovery?.enabled)===bracket) && a && [1,2].includes(a.version)
@@ -466,7 +486,7 @@ window.GUVReviewFlow=function(study){
     rebuildScope,setTop(n,p){topN=GUVReliable.value(n);if(p)quality=GUVQuality.normalize(p);},getTop:()=>topN,
     setShape(only,l){clearOnly=!!only;level=GUVStrict.normalize(l);},getShape:()=>({clearOnly,clearStrictness:level}),
     setTracking(mode,settings){stability=GUVStability.valid(mode)?mode:"off";relink=GUVRelink.normalize(settings);},
-    setStrategy(value){strategy=value;},
+    setStrategy(value){strategy=normalizeStrategy(value);},
     setScope(value,fit){cohort=value;trackingFit=fit;},
     setRegions(w,p){regionWidths=w;if(p)regionPolicy=p;},
     setRanges(v){ranges={...v};},

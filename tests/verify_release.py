@@ -78,9 +78,15 @@ def verify_agent(installed, portable, work, microscopy, formal):
     check(guide["restricted_projects"] and not guide["allow_run"], "Unexpected Agent manual scope")
     check(guide["available_tools"] == [t["name"] for t in tools["tools"]], "Tool guidance mismatch")
     check(guide["instructions"] == tools["instructions"], "Inconsistent guide")
+    expected_readers = {
+        "guv_projects", "guv_project", "guv_experiment", "guv_frames", "guv_tracks",
+        "guv_frame", "guv_track", "guv_acquisition", "guv_diagnose", "guv_motion",
+    }
     check(
-        tools["app_version"] == release_version() and len(tools["tools"]) == 9
-        and "guv_experiment" in guide["available_tools"] and not tools["allow_run"],
+        tools["app_version"] == release_version()
+        and len(tools["tools"]) == len(expected_readers)
+        and set(guide["available_tools"]) == expected_readers
+        and not tools["allow_run"],
         "Agent scope",
     )
     check(all(t["annotations"]["readOnlyHint"] for t in tools["tools"]), "Unexpected compute access")
@@ -155,6 +161,8 @@ def verify_agent(installed, portable, work, microscopy, formal):
         candidate_mode="free_outline",
         detection_policy="quantity",
         clear_only=False,
+        drift_tracking=True,
+        split_detection=True,
     )
     ticket = tool("guv_analyze", **job)
     again = tool("guv_analyze", **job)
@@ -180,6 +188,14 @@ def verify_agent(installed, portable, work, microscopy, formal):
     trial = wait(ticket, 3)
     full = wait(tool("guv_extend_trial", project=trial.name, request_id="sample-full"), 5)
     check(trial.exists() and full != trial, "Original trial replaced")
+    for kind, minimum in (("links", 4), ("splits", 6)):
+        audit = tool("guv_motion", project=full.name, kind=kind)
+        check(
+            audit["enabled"] and audit["available"] and audit["minimum_frames"] == minimum
+            and bool(audit["fields_too_short"]) == (minimum > 5)
+            and audit["total"] == 0,
+            f"Unexpected {kind} audit on a stable 5-frame sequence",
+        )
     for table in ("逐帧GUV实测明细.csv", "多通道荧光实测.csv", "逐球初步统计.csv"):
         check(
             digest(full / "results" / table) == digest(formal / "results" / table),

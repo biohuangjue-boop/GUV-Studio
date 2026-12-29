@@ -299,7 +299,7 @@ def _hypothesis(motion, previous, key, a, b, start, config):
     )
 
 
-def find_splits(motion, config=Parameters(), *, read_membrane=None):
+def find_splits(motion, config=Parameters(), *, read_membrane=None, check=None):
     """Candidate time is the first simultaneous *measured* pair. Retain the
     identity ambiguity separately from visible membrane evidence. Any image
     reader must return a registered 2-D image in original pixel coordinates.
@@ -310,6 +310,8 @@ def find_splits(motion, config=Parameters(), *, read_membrane=None):
     for k, trace in tracks.items():
         starts[min(trace)].append(k)
     for start, fresh in starts.items():
+        if check is not None:
+            check()
         frames = motion.by_frame[start]
         if len(frames) < 2:
             continue

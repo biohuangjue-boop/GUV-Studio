@@ -1,0 +1,53 @@
+/* Motion checks belong to a saved field. Keep the image canvas and roster in place. */
+#extra-menu label:has(#split_detection),#motion-flags label {display:flex;gap:5px;align-items:center}
+#method-controls label:has(#drift_tracking),#extra-menu label:has(#split_detection) {cursor:pointer;accent-color:#007970}
+#method-controls label.method-edited:has(#drift_tracking),#extra-menu label.method-edited:has(#split_detection) {background:#fff4df;color:#754405;border-radius:5px;box-shadow:0 0 0 4px #fff4df}
+#motion-results:not([hidden]),#motion-results>div:not([hidden]),#motion-dialog .motion-tools,#motion-dialog .motion-head,#motion-evidence {display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+#motion-results {margin-top:6px;font-size:13px}
+#motion-results>div:not([hidden]) {gap:9px}
+#motion-results button {padding:4px 9px;font-size:13px;border:1px solid #badbd6;background:#f0faf8;color:#04655f}
+#motion-results button:hover:enabled {border-color:#057976;background:#e2f5f2}
+#motion-results button:disabled {background:#f8fafa;border-color:#d7e0e2;color:#365d66;opacity:1;cursor:default}
+#motion-results a {color:#176364;text-decoration:none;font-weight:600}
+#motion-results a:hover {text-decoration:underline}
+#motion-dialog {width:min(1120px,95vw);max-width:95vw;max-height:92vh;box-sizing:border-box;overflow:auto;border:1px solid #d1e2e3;border-radius:14px;background:#fff;padding:18px 20px;color:#153944;box-shadow:0 12px 56px #1437403d;font-size:14px}
+#motion-dialog::backdrop {background:#0b2b36a0}
+#motion-dialog .motion-head {justify-content:space-between;margin-bottom:10px}
+#motion-heading {font-size:18px}
+#motion-scope {font-size:14px;color:#496b73}
+#motion-dialog .motion-tools {gap:7px;padding-bottom:12px;border-bottom:1px solid #d2e2e4}
+#motion-dialog .motion-tools label {display:flex;align-items:center;gap:5px;max-width:100%;min-width:0}
+#motion-dialog :is(button,select) {padding:6px 10px;border-radius:6px;max-width:100%;min-width:0;margin:0;font-size:14px}
+#motion-dialog .motion-tools button {font-size:19px;line-height:1.1;min-width:34px}
+#motion-dialog #motion-choice {flex:1 1 230px;max-width:calc(100% - 86px);font-variant-numeric:tabular-nums}
+#motion-dialog #motion-channel {max-width:min(240px,55vw)}
+#motion-frames {display:grid;grid-template-columns:repeat(var(--cards,2),minmax(158px,1fr));overflow-x:auto;gap:10px;margin:10px auto 12px;padding-bottom:4px}
+#motion-frames figure {margin:0;min-width:0;position:relative;text-align:center}
+@media(min-width:901px){
+  #motion-dialog:has(#motion-frames figure:nth-child(7)) {width:min(1430px,95vw)}
+  #motion-frames:has(figure:nth-child(7)) {grid-template-columns:repeat(var(--cards),minmax(137px,1fr))}
+  #motion-frames:has(figure:nth-child(7)) figcaption {min-height:3.3em}
+}
+#motion-frames figcaption {display:flex;flex-wrap:wrap;justify-content:center;align-content:center;padding:0;gap:3px 9px;min-height:2.2em;margin-bottom:7px;color:#375e68;font-size:13px;line-height:1.5}
+#motion-frames canvas {display:block;width:100%;aspect-ratio:1;max-width:min(44vh,100%);height:auto;background:#12222a;margin:0 auto;border-radius:7px}
+#motion-frames small:not([hidden]) {display:block;margin:6px 0 2px;color:#934f25}
+#motion-frames figure>div {display:flex;flex-wrap:wrap;justify-content:center;gap:4px 8px;margin-top:7px}
+#motion-frames figure button {padding:4px 8px;font-size:13px;background:#e9f9f6;color:#006660;border:1px solid #b6ded9}
+#motion-frames figure button+button {background:#fff7e3;color:#825010;border-color:#ead19a}
+#motion-evidence {padding:9px 13px;background:#eff6f6;border-radius:7px;color:#204950}
+#motion-evidence span[data-tip] {border-bottom:1px dotted #698f94;cursor:help}
+#motion-caution {font-size:13px;color:#4a636d;line-height:1.6;margin:8px 0 0}
+#motion-swipe {margin-top:8px}
+@media(max-width:1160px){
+  #motion-frames figcaption {min-height:3.3em}
+}
+@media(max-width:900px){
+  #motion-frames {display:flex;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px}
+  #motion-frames figure {flex:1 0 calc((100% - 20px)/3);scroll-snap-align:start}
+  #motion-dialog {padding:14px}
+}
+@media(max-width:620px){
+  #motion-frames figure {flex-basis:calc((100% - 10px)/2)}
+  #motion-frames figure button {padding-inline:6px}
+  #motion-frames figcaption {min-height:3.4em}
+}

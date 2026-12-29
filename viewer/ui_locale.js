@@ -19,6 +19,13 @@ window.GUVLocale = (() => {
   // Translate whole structured messages, then their individual editable labels.
   // Captured names and values (file names, measured quantities, channel names) stay intact.
   const rules=[
+    [/^漂移追踪 · 额外接回 (\d+) 段$/,"Drift links · $1 additional"],
+    [/^疑似分裂 · (\d+) 条候选$/,"Possible splits · $1"],
+    [/^第 (\d+) 帧起连续两帧出现双峰间谷$/,"Dip between peaks in two successive frames starting at frame $1"],
+    [/^面积比 ([\d.]+)$/,"Area ratio $1"],
+    [/^质心偏差 ([\d.]+)%$/,"Centroid offset $1%"],
+    [/^缺测 (\d+) 帧$/,"Missing frames $1"],
+    [/^片段 (G\d+)$/,"Fragment $1"],
     [/^最终名单 (\d+)（对照第 (\d+) 帧）$/,"Final roster $1 (reference frame $2)"],
     [/^可用帧数占统计时段至少 (\d+)%$/,"At least $1% of frames must be usable"],
     [/^其中有尺寸实测的帧至少占 (\d+)%$/,"At least $1% of those frames need measured sizes"],

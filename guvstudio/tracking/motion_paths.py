@@ -150,7 +150,7 @@ def predict(points, to, drift, use_velocity=True):
     return x + dx * factor, y + dy * factor
 
 
-def associate(frames, options=Parameters(), *, moving=True):
+def associate(frames, options=Parameters(), *, moving=True, check=None):
     """Sparse global one-to-one assignment with explicit no-match choices."""
     tracks, drift, support, edges, ambiguous = {}, {}, {}, {}, set()
     contacts = set()
@@ -158,6 +158,8 @@ def associate(frames, options=Parameters(), *, moving=True):
     active = {}
     last_number = None
     for n, rows in frames.items():
+        if check is not None:
+            check()
         if type(n) is not int or any(row.frame != n for row in rows):
             raise ValueError("观测和时序帧号不一致。")
         if last_number is not None and n <= last_number:
@@ -226,6 +228,8 @@ def associate(frames, options=Parameters(), *, moving=True):
     # Identity through a close encounter can be underdetermined, even if a
     # unique lowest-cost path exists. Keep this separate from measured gaps.
     for t, entries in by_frame.items():
+        if check is not None:
+            check()
         if len(entries) < 2:
             continue
         points = cKDTree([o.xy for k, o in entries])
@@ -250,7 +254,7 @@ def associate(frames, options=Parameters(), *, moving=True):
     )
 
 
-def reverse_disagreements(frames, motion, options=Parameters()):
+def reverse_disagreements(frames, motion, options=Parameters(), *, check=None):
     """Find measurements whose incident one-to-one links depend on time direction.
 
     Use original observation order within each frame, not the label, as the
@@ -260,7 +264,7 @@ def reverse_disagreements(frames, motion, options=Parameters()):
     if not frames:
         return set()
     rev_frames = {-n: [replace(o, frame=-n) for o in rows] for n, rows in reversed(frames.items())}
-    reverse = associate(rev_frames, options, moving=motion.velocity)
+    reverse = associate(rev_frames, options, moving=motion.velocity, check=check)
     ids = {}
     for n, rows in frames.items():
         for i, o in enumerate(rows):

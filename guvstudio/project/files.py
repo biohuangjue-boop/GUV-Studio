@@ -55,14 +55,15 @@ def copy_project(root, destination, check, *, skip=()):
 
 def copy_for_review(project, stage, check, *, study_id=None, remeasure=False):
     """Copy retained artifacts once. Rebuild only the derived files written below."""
-    from guvstudio.measurement.region_signal import CACHE_FILE
-
     from guvstudio.library import experiment
+    from guvstudio.measurement.region_signal import CACHE_FILE
 
     skip = {"正式统计", SNAPSHOT_NAME, "data/study.js", "data/review_context.json", experiment.FILENAME, *TEMPLATES}
     experiment.inherit(project.root, stage)
     if study_id is not None:
-        skip.add("results/逐帧全场计数.csv")
+        from guvstudio.reporting.motion_audit import LINKS, SPLITS
+
+        skip.update({"results/逐帧全场计数.csv", f"results/{LINKS}", f"results/{SPLITS}"})
     if remeasure:
         skip.update({"results/多通道荧光实测.csv", "data/" + CACHE_FILE})
     copy_project(project.root, stage, check, skip=skip)

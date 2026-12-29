@@ -47,6 +47,8 @@ PARAMETERS = {
     "core": "荧光核心半径",
     "keyframes": "校准关键帧",
     "smart_bridge": "智能接回",
+    "drift_tracking": "漂移追踪",
+    "split_detection": "分裂检测",
 }
 DETECT = {"detection_policy", "candidate_mode", "sensitivity", "keyframes", "segmentation_strategy"}
 MEASURE = {"area_boundary", "center_method", "core"}
@@ -96,7 +98,7 @@ class UpdatePlan:
             kind=self.kind,
             label=self.label,
             reason=self.reason,
-            rawRequired=self.kind != "filter",
+            rawRequired=self.kind not in ("filter", "split"),
             changed=list(self.changed),
             totalFields=self.total,
             reusableFields=len(self.reusable),
@@ -122,6 +124,8 @@ def compact_project(project):
             if k in f
         }
         item["frames"] = [dict(sourceFrame=fr["sourceFrame"]) for fr in f["frames"]]
+        if "motionAudit" in f:
+            item["motionAudit"] = {"version": 1}
         audit = item.get("relinkAudit")
         if audit:
             keys = ("blocked", "gap", "shift", "sizeChange", "similarity", "accepted")
@@ -243,7 +247,7 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
         and saved == cohort
         and "keyframes" not in diff
     )
-    same_strategy = not diff
+    same_strategy = not (diff - {"split_detection"})
     reusable = set()
     if window and not rebuild and not search and same_strategy:
         for field in project.fields:
@@ -265,6 +269,8 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
         kind, label, reason = "track", "重新建立编号", "追踪起点变化，需要核对定位通道与候选，重新关联。"
     elif diff & MEASURE:
         kind, label, reason = "measure", "更新原图实测", "尽量复用校准和候选，核对关联并更新尺寸与荧光。"
+    elif "drift_tracking" in diff:
+        kind, label, reason = "track", "更新追踪", "沿用可用的检测结果，重新核对轨迹编号。"
     elif len(reusable) < total:
         kind, label, reason = "track", "更新追踪", "按新条件核对候选、编号及实测。"
     elif not same_regions:
@@ -273,9 +279,16 @@ def plan_update(project, settings, check=lambda: None, *, workers=None):
             "更新膜区和内部",
             "沿用编号与轮廓，优先恢复匹配的分区记录，必要时从原图重测。",
         )
+    elif "split_detection" in diff:
+        kind, label = "split", "更新分裂候选"
+        reason = (
+            "沿用编号与轮廓，有膜通道时读取局部原图核对。"
+            if strategy.get("split_detection")
+            else "移除分裂候选，编号与测量值不变。"
+        )
     else:
         kind, label, reason = "filter", "沿用逐球实测", "使用已保存的编号和测量值，无需读取原图。"
-    if kind not in ("filter", "regions") and (not same_regions or saved != cohort):
+    if kind not in ("filter", "regions", "split") and (not same_regions or saved != cohort):
         reusable.clear()
     return UpdatePlan(
         kind,

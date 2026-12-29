@@ -34,6 +34,10 @@ window.GUVMountExpertControls=function(host,inline=false){
 <label>圆心定位 <select id="center_method"></select></label>
 <label data-tip="用球半径的一定比例确定荧光取样区域。">荧光核心半径比例 <input id="core" type="number" min="0.15" max="0.8" step="any" placeholder="默认（0.15–0.80）"></label>
 <label>用前后帧核对单帧缺口 <select id="smart_bridge"></select></label></div>
+<div class="toolRow" id="motion-flags">
+<label data-tip="尝试接回持续移动的轨迹。应用后重新追踪和测量，编号可能改变。"><input type="checkbox" id="drift_tracking"> 漂移追踪</label>
+<label data-tip="在每个视野的全部已测轮廓中查找 1→2 变化。应用后查看候选，不改变入选名单。"><input type="checkbox" id="split_detection"> 分裂检测（1→2）</label>
+</div>
 <div class="toolRow"><button id="resetStrategy" type="button">恢复智能策略</button><span class="hint">这些参数用于下一次原图计算。</span></div></details>
 <details id="legacyPanel" class="subtools"><summary>双帧对照、人工纠错与导出</summary>
 <div class="toolRow"><label>浏览参考帧 <select id="compareFrame"></select></label><label>原项目 GUV 编号 <input id="baseTrack" list="baseIds" placeholder="可留空，例 G07"><datalist id="baseIds"></datalist></label></div>
@@ -74,6 +78,7 @@ window.GUVAdvanced=function(study,api,draft){
     smart_bridge:{true:"启用",false:"关闭"}
   };
   const keys=[...Object.keys(choices),"sensitivity","core","keyframes"];
+  const flags=["drift_tracking","split_detection"];
   const initial=cfg.strategy||{};
   const params=new URLSearchParams(location.search), invalid=[];
   const frameNumber=v=>Number.isSafeInteger(v)&&v>=1&&v<=10000000;
@@ -88,7 +93,7 @@ window.GUVAdvanced=function(study,api,draft){
       if(k==="keyframes")return Array.isArray(x)&&x.every(frameNumber);
       if(k==="sensitivity")return Number.isFinite(x)&&x>=.65&&x<=1.5;
       if(k==="core")return Number.isFinite(x)&&x>=.15&&x<=.8;
-      if(k==="smart_bridge")return typeof x==="boolean";
+      if(k==="smart_bridge"||flags.includes(k))return typeof x==="boolean";
       return Object.hasOwn(choices,k)&&typeof x==="string"&&Object.hasOwn(choices[k],x);
     });
   }
@@ -135,11 +140,13 @@ window.GUVAdvanced=function(study,api,draft){
     marks=items;if(api.context().frame){keyList();current();}
   },message=>{el("status").textContent=String(message);});
   el("bookmark").disabled=!markStore;
-  function fillStrategy(value){
+  function fillStrategy(value,resetMethods=false){
+    if(!resetMethods)for(const key of flags)el(key).checked=value[key]===true;
     for(const key of keys)el(key).value=key==="keyframes"?(value[key]||[]).join(", "):String(value[key]??"");
   }
   function strategy(){
     const s={};
+    for(const key of flags)if(el(key).checked)s[key]=true;
     for(const key of keys){
       const raw=el(key).value.trim();if(!raw)continue;
       if(key==="keyframes")s[key]=[...new Set(raw.split(/[\s,，;；]+/u).filter(Boolean).map(Number))].sort((a,b)=>a-b);
@@ -156,7 +163,8 @@ window.GUVAdvanced=function(study,api,draft){
   function reference(){return el("cohortMode").value!=="all"?refNumber():null;}
   function sorted(v){return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))));}
   function pending(){
-    const {field,alternate}=api.context(),s=strategy(),edited=sorted(s)!==sorted(initial);
+    const {field,alternate}=api.context(),s=strategy();
+    const edited=keys.some(k=>JSON.stringify(initial[k])!==JSON.stringify(s[k]));
     const temporal=alternate&&["temporal","profile","best_circle"].includes(field?.outlineMethod);
     el("strategyPending").hidden=!(edited||temporal);
     if(edited)el("strategyPending").textContent="主图仍显示本版实测。可先预览局部原图，或按当前设置试跑。";
@@ -270,7 +278,7 @@ window.GUVAdvanced=function(study,api,draft){
     el("keyframes").value=[...new Set([...list,frame.sourceFrame])].sort((a,b)=>a-b).join(", ");
     el("strategyPanel").open=true;keyList();pending();
   };
-  el("resetStrategy").onclick=()=>{fillStrategy({});el("keyframes").setCustomValidity("");keyList();pending();};
+  el("resetStrategy").onclick=()=>{fillStrategy({},true);el("keyframes").setCustomValidity("");keyList();pending();};
   for(const key of keys)el(key).addEventListener("input",()=>{if(key==="keyframes"){el(key).setCustomValidity("");keyList();}pending();});
   el("cohortMode").onchange=()=>{setScope();api.refresh();};
   el("cohortFrame").oninput=()=>{const t=refNumber();if(Number.isSafeInteger(t)&&t>0)refs[api.context().field.key]=t;setScope();api.refresh();};
@@ -293,7 +301,7 @@ window.GUVAdvanced=function(study,api,draft){
     setScope();validate(false);pending();
   }
   return {fieldChanged,current,keyList,pending,setScope,cohort,reference,strategy,validate,invalid,sync,
-    lock(value){for(const id of [...keys,"cohortMode","cohortFrame","useHere","resetStrategy","pinKey"])el(id).disabled=value;}};
+    lock(value){for(const id of [...keys,...flags,"cohortMode","cohortFrame","useHere","resetStrategy","pinKey"])el(id).disabled=value;}};
 };
 
 window.GUVTargetHelp=function(el,clear,edit){
@@ -401,7 +409,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     line("圆心",f.centerLabel);
     const specified=Object.keys(manual).map(k=>({detection_policy:"找球策略",candidate_mode:"找球方法",
       segmentation_strategy:"分割方法",sensitivity:"灵敏度",area_boundary:"面积边界",center_method:"圆心",
-      keyframes:"校准帧",smart_bridge:"单帧缺口核对",core:"核心半径比例"}[k]||k));
+      keyframes:"校准帧",smart_bridge:"单帧缺口核对",core:"核心半径比例",drift_tracking:"漂移追踪",split_detection:"分裂检测"}[k]||k));
     if(profile.requested&&profile.requested!=="recommended")specified.push("追踪匹配");
     byId("method-origin").textContent=!f.smartTuning?"实际方法":specified.length||f.smartLocator?.fixed?"实际方法（部分手选）":"本视野自动选择";
     if(specified.length)line("本版指定项",specified.join("、"));
@@ -458,7 +466,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     });
   }
   for(const input of byId("strategyPanel").querySelectorAll("input,select")){
-    input.addEventListener(input.tagName==="SELECT"?"change":"input",edit);
+    input.addEventListener(input.tagName==="SELECT"||input.type==="checkbox"?"change":"input",edit);
   }
   // Move after binding listeners so full and trial views follow the same path.
   for(const id of ["candidate_mode","segmentation_strategy","fit"]){
@@ -466,6 +474,11 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     quick.append(label);
     if(!row.childElementCount)row.remove();
   }
+  // The trial and full workspace edit one shared strategy, even when the
+  // controls live beside their respective tools in the full review.
+  quick.append(el("drift_tracking").closest("label"));
+  byId("event-toggle").after(el("split_detection").closest("label"));
+  byId("motion-flags").remove();
   el("fit").onchange=edit;
   for(const id of ["resetStrategy","pinKey"])el(id).addEventListener("click",edit);
   byId("expert-preflight").hidden=!flow.online;
@@ -480,7 +493,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       if(force||!GUVRelink.equal(links.settings(),s.relink))links.set(s.relink);
       el("fit").value=s.trackingFit;
     }
-    for(const id of ["candidate_mode","segmentation_strategy","fit"]){
+    for(const id of ["candidate_mode","segmentation_strategy","fit","drift_tracking","split_detection"]){
       const key=id==="fit"?s.trackingFit:s.strategy?.[id],base=id==="fit"?flow.def.trackingFit:flow.def.strategy?.[id];
       el(id).closest("label").classList.toggle("method-edited",key!==base);
     }

@@ -28,6 +28,8 @@
   <script src="selection_review.js" defer></script>
   <script src="size_events.js" defer></script>
   <script src="event_review.js" defer></script>
+  <script src="motion_review.js" defer></script>
+  <link rel="stylesheet" href="motion_review.css">
   <script src="region_preview.js" defer></script>
   <link rel="stylesheet" href="membrane_profile.css">
   <script src="simple_tools.js" defer></script>
@@ -211,7 +213,7 @@
         </details>
         <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert" data-tip="更改分割、面积边界、追踪规则或试跑设置。查看预计计算范围后再应用。">分析设置</button>
         <details class="action-menu" id="extra-menu">
-          <summary data-tip="可选分析。选择形状指标或检测变大、变小及邻球同步变化。">形状与事件</summary>
+          <summary data-tip="选择形状指标，检查直径变化或疑似分裂。">形状与事件</summary>
           <div>
         <label id="event-toggle" hidden data-tip="从入选轨迹中检测明显的直径变化和邻近球的协同变化，无需重跑图像。"><input type="checkbox" id="event-enabled"> 检测直径变化</label>
         <label id="shape-option" hidden data-tip="只决定正式统计导出哪些形状结果。不会重找目标或改变入选名单。基础含周长、圆度和长宽比，详细再测卡尺径与椭圆轴并分类。">
@@ -250,6 +252,35 @@
           <button class="soft" type="button" id="target-fix" hidden></button>
         </div>
       </div>
+      <div id="motion-results" hidden>
+        <span class="hint" data-tip="使用本视野保存的全部实测轮廓。修改入选名单不会改变这里的结果。">本视野 · 已保存</span>
+        <div id="motion-drift-group" hidden>
+          <button type="button" class="soft" id="motion-drift" aria-haspopup="dialog" data-tip="查看常规接回之后，通过漂移追踪额外接回的片段。"></button>
+          <a href="results/漂移接回.csv" download id="motion-drift-csv" aria-label="下载漂移接回 CSV" data-tip="下载本版所有视野的漂移接回记录。">CSV ↓</a>
+        </div>
+        <div id="motion-split-group" hidden>
+          <button type="button" class="soft" id="motion-split" aria-haspopup="dialog" data-tip="对照同一位置从一个轮廓变为两个轮廓的前后帧。候选不能单独证明分裂。"></button>
+          <a href="results/疑似分裂.csv" download id="motion-split-csv" aria-label="下载疑似分裂 CSV" data-tip="下载本版所有视野的疑似分裂候选，与直径变化事件分开。">CSV ↓</a>
+        </div>
+        <span class="hint" id="motion-note" hidden></span>
+      </div>
+      <dialog id="motion-dialog" aria-labelledby="motion-heading">
+        <div class="motion-head">
+          <div><strong id="motion-heading"></strong><span id="motion-scope"></span></div>
+          <button type="button" class="soft" id="motion-close">关闭</button>
+        </div>
+        <div class="motion-tools">
+          <button type="button" id="motion-prev" class="soft" aria-label="上一条">‹</button>
+          <select id="motion-choice" aria-label="选择复核记录"></select>
+          <button type="button" id="motion-next" class="soft" aria-label="下一条">›</button>
+          <label>图像通道 <select id="motion-channel"></select></label>
+          <label><input type="checkbox" id="motion-outlines" checked> 显示轮廓</label>
+        </div>
+        <div id="motion-swipe" class="hint" hidden>左右滚动查看其余帧</div>
+        <div id="motion-frames"></div>
+        <div id="motion-evidence" aria-live="polite"></div>
+        <p id="motion-caution"></p>
+      </dialog>
       <p id="size-migration" hidden>旧版按检测直径筛选。本页已改用最终等效直径，入选名单可能不同。请核对后重新确认，原统计保留。</p>
       <div id="review-progress" hidden>
         <progress id="review-progress-value" aria-label="当前步骤进度"></progress>

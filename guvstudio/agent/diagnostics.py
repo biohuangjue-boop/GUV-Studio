@@ -136,7 +136,11 @@ def diagnose(scope, project, field, frame, track=None, channel=None):
         notes.append("尚无确认后的正式名单。入选为空不代表淘汰。")
     elif kept is None:
         notes.append("此帧不在正式统计时间窗内。")
-    if selected is not None and settings.get("selection") != SIZE_SELECTION and any(info.get("size_range") or ()):
+    if (
+        selected is not None
+        and settings.get("selection") != SIZE_SELECTION
+        and any(info.get("size_range") or ())
+    ):
         notes.append("保留了历史正式名单。当前大小筛选按实测等效直径计算，与旧版名单可能不同。")
     if info["size_unit"] == "px":
         notes.append("本视野以像素计。换算实际尺寸需要核对采集标定或手动提供 µm/px。")
@@ -170,3 +174,98 @@ def diagnose(scope, project, field, frame, track=None, channel=None):
         if (signal["saturation_percent"] or 0) > 0:
             notes.append(f"通道 {signal['channel']} 固定核心存在饱和像素。请检查曝光和增益，定量可能偏低。")
     return report
+
+
+def motion(scope, project, kind, field=None, offset=0, limit=50):
+    """Read only the requested page of a saved audit, without parsing images or rerunning."""
+    import csv
+
+    from guvstudio.reporting.motion_audit import LINKS, SPLITS
+
+    entry = scope.project(project)
+    meta = read_manifest(entry.root)
+    fields = {row["field"]: row.get("frames") for row in _fields(meta)}
+    if field is not None:
+        require(field in fields, "视野不存在。")
+    split = kind == "splits"
+    option = "split_detection" if split else "drift_tracking"
+    strategy = meta.get("simple_analysis", {}).get("strategy") or {}
+    path = checked(entry.root, "results/" + (SPLITS if split else LINKS), optional=True)
+    needed = 6 if split else 4
+    result = dict(
+        project=project,
+        kind=kind,
+        enabled=bool(strategy.get(option)),
+        available=path.is_file(),
+        scope="all_measured_observations",
+        minimum_frames=needed,
+        fields_too_short=[
+            k for k, n in fields.items() if (not field or k == field) and n is not None and n < needed
+        ],
+        interpretation=(
+            "仅供复核的一变二候选，不能确认断膜。空的 gap_frame 表示未取得持续膜双峰证据。"
+            if split
+            else "每行是接回的一个已测片段。中间的缺测帧不增加测量。"
+        ),
+    )
+    if not result["available"]:
+        return dict(**result, **page([], offset, limit))
+    items, total = [], 0
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = csv.reader(stream)
+        header = next(rows, [])
+        require(
+            header[:2] == ["视野编号", "单轮廓参考编号" if split else "前段编号"], "运动复核表的列不匹配。"
+        )
+        for row in rows:
+            require(len(row) == len(header) and row[0] in fields, "运动复核表与项目不匹配。")
+            if field and row[0] != field:
+                continue
+            total += 1
+            if not offset < total <= offset + limit:
+                continue
+            if split:
+                items.append(
+                    dict(
+                        field=row[0],
+                        parent_reference_id=row[1],
+                        first_id=row[2],
+                        second_id=row[3],
+                        reference=int(row[4]),
+                        last_single=int(row[5]),
+                        first_pair=int(row[6]),
+                        last_pair=int(row[7]),
+                        gap_frame=int(row[8]) if row[8] else None,
+                        area_ratio=float(row[9]),
+                        centroid_error_diameters=float(row[10]),
+                        ambiguous=row[11] == "是",
+                        note=row[13],
+                        status="candidate",
+                    )
+                )
+            else:
+                items.append(
+                    dict(
+                        field=row[0],
+                        before=row[1],
+                        fragment=row[2],
+                        target=row[3],
+                        from_frame=int(row[4]),
+                        to_frame=int(row[5]),
+                        missing_frames=int(row[6]),
+                        fragment_measurements=int(row[7]),
+                        distance_px=float(row[8]),
+                        prediction_error_diameters=float(row[9]),
+                        size_change=float(row[10]),
+                        similarity=float(row[11]),
+                        method=row[14],
+                        verified_frames=[int(t) for t in row[15].split(",")],
+                    )
+                )
+    return dict(
+        **result,
+        items=items,
+        total=total,
+        offset=offset,
+        next_offset=offset + limit if offset + limit < total else None,
+    )

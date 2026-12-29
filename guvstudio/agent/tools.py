@@ -92,6 +92,12 @@ def definitions(scope):
             ("project",),
         ),
         Tool(
+            "guv_motion",
+            "Read saved drift joins (links) or possible one-to-two events (splits) across all measured outlines. Check availability and minimum frames before interpreting empty results. No confirmed scission or imputed values.",
+            dict(**field, kind=string("links", "splits"), **pagination),
+            ("project", "kind"),
+        ),
+        Tool(
             "guv_tracks",
             "Find saved track IDs ordered by frame coverage, including unselected tracks.",
             dict(**field, min_frames=number(1, 10**8), **pagination),
@@ -179,6 +185,14 @@ def definitions(scope):
                 description="0 disables gap closing. 11 and 12 permit gaps up to 6 and 12 frames. Stability screening is independent.",
             ),
             area_boundary=string("follow", "inner_rim", "rim", "disk"),
+            drift_tracking={
+                "type": "boolean", "default": False,
+                "description": "Join non-overlapping fragments after bidirectional motion and raw ROI checks. Needs at least 4 frames. May change IDs. No interpolated measurements.",
+            },
+            split_detection={
+                "type": "boolean", "default": False,
+                "description": "Review one-to-two candidates across all measurements. Needs at least 6 frames. No ID changes or confirmed scission. Optional membrane evidence.",
+            },
             membrane_in_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             membrane_out_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             interior_gap_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
@@ -313,6 +327,7 @@ def call(scope, name, args):
                 "guv_frame": results.observations,
                 "guv_frames": results.observations,
                 "guv_tracks": results.tracks,
+                "guv_motion": diagnostics.motion,
                 "guv_acquisition": diagnostics.acquisition,
                 "guv_diagnose": diagnostics.diagnose,
                 "guv_job": jobs.status,

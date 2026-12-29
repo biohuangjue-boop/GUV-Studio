@@ -1,4 +1,4 @@
-# GUV Studio 1.58.6 · 给 AI 的说明
+# GUV Studio 1.58.7 · 给 AI 的说明
 
 读取项目时检查 parameters.regionPolicy。channelName 非空表示逐视野独立校准，regionWidths 只表示备用宽度。视野的 region_sampling.calibration.scope 取 frame、reference、fixed，分别代表多球共识、单球参考、备用。adaptive 为真时，每条观测的 sampling_px.gap 为实际间隔，base_gap 为基础间隔，adjusted 表示是否缩短。按帧报告调整数、内部有效数和像素数。区分观测条数、编号数和连续入选轨迹数，避免把缩短间隔后的信号变化解释为分子变化。旧版未提供的字段保留未知。
 
@@ -92,6 +92,8 @@ $scope = @('--projects', 'D:\GUV\结果', '--only-project', '示例项目')
 
 ## 正确解释结果
 
+1.58.7 起，调用 `guv_motion`，传入 project，kind 选 links 或 splits。可传 field 限制视野。先检查 enabled、available 和 fields_too_short，再解释 total。未启用、没有表或时间过短，均不能解释为没有事件。编号与真实帧号可交给 guv_track 和 guv_frame 查具体测量。
+
 - `exposure_ms` 为曝光毫秒数，连同 `exposure_source` 报告。共聚焦可能只记录像素驻留 `dwell_us` 和扫描一帧耗时 `scan_frame_s`。两者和时间序列间隔均不能代替曝光。RGB 分量可能共享一次采集。缺失留空。
 - `pixel_um_x`、`pixel_um_y` 和 `scale_source` 对应文件标定与来源。`applied_pixel_um` 是分析采用的标定，可能来自自动识别或手动输入。新导入的连续 TIFF 要求各帧标定有效且一致。旧项目继续使用原单位。解释现有尺寸时先查实际采用的标定和尺寸单位，不能用单帧文件标定覆盖整组。不要从图中比例尺外观或屏幕分辨率推断实际尺寸。未标定的直径和面积用 px 和 px²。
 - 缺测时核对 `previous_observation`、`next_observation` 和邻近帧。紫框 `suspected_contact_regions` 仅表示未能可靠拆开的区域数。仅凭紫框或缺测不能判断球消失、换号或发生真实黏连。
@@ -122,6 +124,8 @@ $scope = @('--projects', 'D:\GUV\结果', '--only-project', '示例项目')
 | `solidity` | 轮廓面积 ÷ 轮廓凸包面积，边缘凹陷会降低凸实度 |
 
 ## 只有用户授权后才运行分析
+
+- 1.58.7 起，guv_analyze 可分别传入布尔值 drift_tracking 和 split_detection，默认均关闭。试跑可选 8–10 帧。前者核对漂移片段并可能改号，后者只找一变二候选。读取结果时分开报告额外连接、涉及的实测点、缺测帧和分裂候选。不能把片段数写成新增球数，不能把双峰低谷写成已证实的断膜。
 
 - 只读查询不需要 `--allow-run`。用户明确要求分析原图时，需由操作者另设受限的 `--projects` 和 `--inputs` 目录并启用 `--allow-run`。`--only-project` 不能与原图访问或计算同用。不要自行扩大权限。
 - 只检查用户授权的原图，可用 `guv_inspect` 传入 `{"source":"example.ome.tif","acquisition":true}`。默认查看首个视野、首个 Z 层的首个可用帧。可指定 `scene`、`z_plane`、`frame`、`channel`。结果见 `acquisition.items`，无需开启计算权限。

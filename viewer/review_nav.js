@@ -30,6 +30,10 @@
       "See the full roster and track scores","Choose All IDs to check ranks and exclusions. Select an ID for the image or a score for its breakdown.", "名单 评分明细 轨迹分数 未入选 结果 roster ranking details"],
     ["rank-frame-detail","rank","为什么本帧入选数比整段名单少？","查看没有同号记录和被筛选排除的数量，点击查看编号。",
       "See why a frame has fewer GUVs","Separate missing IDs from filtered observations. Select a row to inspect the track.", "只有3个 三个 70 帧数量不够 入选少 缺测 各帧 计数 遗漏 fewer missing"],
+    ["drift_tracking","expert","开启漂移追踪","应用后重新追踪，复核本视野额外接回的片段。",
+      "Track drifting GUVs","Apply to update tracks, then check the extra links in each field.", "漂移 追踪 移动 drift movement tracking"],
+    ["split_detection","extra","检测疑似分裂","在全部实测轮廓中检查 1→2 变化。应用后可对照前后帧。",
+      "Find possible splits","Check all measured outlines for 1→2 changes. Apply to compare the frames.", "分裂 一变二 一分为二 1→2 split division fission"],
     ["inspect-tail","gaps","查一条轨迹为什么提前结束","对照最后有记录的帧和后续原图，判断有无漏检或换号。",
       "Check why a track ended","Compare the last observation with later images for missed detections or ID changes.", "断轨 丢球 换号 跟丢 丢失 消失 突然 漏检 lost ID switch"],
     ["inspect-bracket","gaps","查看程序找回的帧","逐个查看已补测的轮廓，在前后帧核对同一编号。",
@@ -71,7 +75,7 @@
     if (panel === "rank") return !byId("rank-insight").hidden;
     if (panel === "filters") return !byId("selection-review").hidden;
     if (panel === "expert") return !byId("flow-tune").hidden;
-    if (panel === "extra") return !byId("shape-option").hidden;
+    if (panel === "extra") return id==="split_detection"?!byId("extra-menu").hidden:!byId("shape-option").hidden;
     if (panel === "scope") return !byId("flow-panel").hidden || byId("viewer").hidden;
     if (["edit-contour","channel","region-settings"].includes(id)) return !byId("details").hidden;
     return true;
@@ -104,6 +108,8 @@
   function suggested(text){
     const ids=[];
     const q=text.replace(/\s+/g,"");
+    if(/分裂|一变二|一分为二|1(?:→|->|到)2|split|division|fission/.test(q))ids.push("split_detection");
+    if(/漂移|drift/.test(q))ids.push("drift_tracking");
     const frame=/这一?帧|这张|本帧|当前帧|每帧|当帧|单帧|第\d+帧|\bframe\b/.test(text);
     const short=/不够|不足|只剩|才剩|只选(?:了|出|到)|只入选|只挑|为何少|没满|没选满|凑不|达不到|未选满|差额|未计入|未入选|被筛|少于|变少|数量少|怎么少|只[有得]?(?:[0-9一二三四五六七八九十两]+|几)[个颗条]?|仅[有剩]?\d+/.test(q) ||
       /\b(?:only (?:got |see |selected )?\d+|fewer|too few|not enough|less than|not selected|missing from|shortfall|not counted|excluded)\b/.test(text);

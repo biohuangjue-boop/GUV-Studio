@@ -205,8 +205,19 @@ def write_payload(job: Execution, schema: TableSchema):
             version=1, page="候选与版本.html", database="data/GUV候选库.sqlite"
         )
     if req.review:
+        from guvstudio.reporting.motion_audit import write as write_motion
         from guvstudio.selection.best_tracks import write_audit as write_ranking
 
+        if (req.strategy or {}).get("split_detection"):
+            from guvstudio.tracking.split_candidates import from_run
+
+            timer.begin("核对分裂候选")
+            from_run(project, sources, progress, cancel)
+            timer.begin("写入项目与逐球明细")
+        else:
+            for field in project:
+                field.pop("splitReview", None)
+        write_motion(stage, project, cancel)
         write_ranking(stage, payload, cancel)
     from guvstudio.imaging.acquisition import write_csv
     from guvstudio.project.study import write_study

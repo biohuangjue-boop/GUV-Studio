@@ -10,20 +10,21 @@ from tkinter import messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from guvstudio.desktop import widgets as ui
-from guvstudio.desktop.words import language, tr, use_language
 from guvstudio import updates
 from guvstudio.core.geometry import fixed_guv_id
+from guvstudio.desktop import ranking_ui
+from guvstudio.desktop import widgets as ui
 from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
 from guvstudio.desktop.help_text import heading, hint
-from guvstudio.desktop import ranking_ui
-from guvstudio.selection import ranking_rule
 from guvstudio.desktop.jobs import RunSettings, resolved_cohort, run_snapshot, saved_settings
 from guvstudio.desktop.layout import ScrollCard, logo, styles
+from guvstudio.desktop.motion_ui import MotionOptions
 from guvstudio.desktop.preview import FrameOverlay
 from guvstudio.desktop.smart_settings_ui import calibration_label, edit_source
 from guvstudio.desktop.update_ui import check_updates, open_link
+from guvstudio.desktop.words import language, tr, use_language
 from guvstudio.imaging.sources import spatial_unit
+from guvstudio.selection import ranking_rule
 from guvstudio.selection.diameter_preview import validate_range
 from guvstudio.selection.postselection import FieldSelection, SelectionSpec, load_project
 from guvstudio.selection.quality import from_config as saved_quality
@@ -520,8 +521,10 @@ class SimplePanel(ttk.Frame):
         hint(self.clear_box, "关闭后保留其它形态的候选。宽松容许边缘小缺口，严格要求更完整的边界。")
         self.strictness = StrictnessPicker(shape, self.clarity_changed, card=True, show_label=False)
         self.strictness.pack(side="left")
+        self.motion = MotionOptions(settings, self.strategy, changed=self.change_motion, card=True)
+        self.motion.pack(fill="x", pady=(9, 0))
         test = ttk.Frame(settings, style="Card.TFrame")
-        test.pack(fill="x", pady=(16, 6))
+        test.pack(fill="x", pady=(7, 4))
         self.trial_box = ui.Checkbutton(test, text="先试跑", variable=self.use_trial)
         self.trial_box.pack(side="left")
         self.count_box = ttk.Spinbox(test, from_=3, to=10, textvariable=self.trial_count, width=4)
@@ -1052,6 +1055,10 @@ class SimplePanel(ttk.Frame):
         self.update_advanced_hint()
         self.setting_changed()
 
+    def change_motion(self):
+        self.motion.write_to(self.strategy)
+        self.setting_changed()
+
     def sync_saved_view(self):
         """A reopened project has its own recipe. Never display the new-input defaults."""
         root = self.detached_trial or self.finished
@@ -1100,6 +1107,7 @@ class SimplePanel(ttk.Frame):
             self.clear_box,
             self.top_box,
             self.trial_box,
+            *self.motion.buttons.values(),
             self.advanced_button,
             self.more_button,
             self.choose_output,
@@ -1173,6 +1181,8 @@ class SimplePanel(ttk.Frame):
             title, note = snapshot.update_action(self.saved_run[1])
         elif self.trial and self.finished is None:
             note = "全段沿用当前参数 · 详细预览可继续调整"
+        if app.sources and (preview or not resume) and not busy:
+            note = self.motion.notice(self.scope_mode, self.trial_count.get() if preview else None) or note
         if snapshot is None and app.sources:
             note = "请检查统计范围、筛选参数和保存位置"
         if busy:
@@ -1352,7 +1362,8 @@ class SimplePanel(ttk.Frame):
             if self.reference_frames
             else (f"{scope_label} {self.reference_frame}" if self.reference_frame is not None else "")
         )
-        overrides = f"手动指定 {len(self.strategy)} 项" if self.strategy else ""
+        count = len(self.strategy.keys() - self.motion.variables.keys())
+        overrides = f"手动指定 {count} 项" if count else ""
         self.advanced_hint.set(" · ".join(filter(None, (refs, overrides))) or "自动为每个视野选择检测方法")
 
     def adopt_browser_run(self, path, *, trial, loaded=None):
@@ -1417,6 +1428,7 @@ class SimplePanel(ttk.Frame):
 
         self.app.set_regions(snapshot.regions)
         self.strategy = dict(snapshot.strategy)
+        self.motion.restore(self.strategy)
         policy = self.strategy.get("detection_policy", "balanced")
         self.detection_box.current(tuple(DETECTION_POLICIES).index(policy))
         self.relink = dict(snapshot.relink)
@@ -1553,16 +1565,22 @@ class SimplePanel(ttk.Frame):
         if signed is not None and len(signed) != len(frame["objects"]):
             signed = None
         cached = (bool(actual) and actual == fits.get("current")) or signed is not None
+        previous = config.get("strategy") or {}
+        changes = {k for k in self.strategy.keys() | previous.keys() if self.strategy.get(k) != previous.get(k)}
         if changed_relink and audit is None:
             note = "缩略图沿用已保存编号。请重新试跑以生成断轨接回证据。"
         elif self.profile != profile and not cached:
             note = "缩略图沿用试跑时的编号。重新试跑可更新追踪。"
-        elif self.strategy != (self.trial.study.get("simpleAnalysis") or {}).get("strategy", {}):
+        elif changes - self.motion.variables.keys():
             note = "检测或测量设置已改，重新试跑可更新边界和信号。"
+        elif "drift_tracking" in changes:
+            note = "缩略图沿用试跑编号。重新试跑或运行全段后更新追踪。"
+        elif "split_detection" in changes:
+            note = "分裂检测设置将在下次运行时生效。"
         elif self.use_trial.get() and self.trial_count.get().strip() != str(count):
             note = "已更改试跑帧数，重新试跑可查看新的帧段。"
         else:
-            note = ""
+            note = self.motion.notice(self.scope_mode, len(frames))
         from guvstudio.review.plan import bracket_required
 
         if len(frames) >= 3 and bool((field.get("bracketRecovery") or {}).get("enabled")) != bracket_required(

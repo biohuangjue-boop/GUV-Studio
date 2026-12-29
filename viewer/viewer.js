@@ -58,7 +58,7 @@ function start(study) {
     if(!$("figures").hidden && flow)renderTrend();
   });
   if(model)$("profile").open=location.hash==="#profile";
-  let roster=null,eventReview=null,contourEditor=null;
+  let roster=null,eventReview=null,motionReview=null,contourEditor=null;
   const onlySelected=()=>!!flow&&$("open-filter").value==="selected";
   if(!flow)$("open-filter").querySelector('[value="selected"]').remove();
   let preferredTrack=null;
@@ -357,10 +357,10 @@ function start(study) {
     return entry;
   }
 
-  function frameAsset(field, t) {
-    const bfMix=state.channel==="bright-mix";
-    if (state.channel !== "mix"&&!bfMix) return asset(imagePath(field,t,state.channel));
-    const key = `${field.key}:${t}:${state.channel}`;
+  function frameAsset(field, t, channel=state.channel) {
+    const bfMix=channel==="bright-mix";
+    if (channel !== "mix"&&!bfMix) return asset(imagePath(field,t,channel));
+    const key = `${field.key}:${t}:${channel}`;
     if (blends.has(key)) {
       const result = blends.get(key);
       blends.delete(key);
@@ -879,7 +879,7 @@ function start(study) {
         c.mode==="since"?"第 "+t+" 帧起":c.mode==="forward"?"第 "+t+" 帧起重新建号":"第 "+t+" 帧入组 · "+(c.mode==="reference"?"全段":"向后");
       $("scope-context").textContent="当前视野第 "+frame.sourceFrame+" 帧。"+(study.fields.length>1?"统计模式对所有视野生效，其他视野沿用各自帧号，未设时使用第一帧。":"仅改变入选范围，保留原始实测。");
     }
-    expert?.refresh();windowPreview?.update();
+    expert?.refresh();windowPreview?.update();motionReview?.update();
     updateRegionSample();
     eventReview?.update(pending);
     if($("profile").open){drawTrace();observations();}
@@ -903,6 +903,7 @@ function start(study) {
   }
 
   function paintAll() {
+    motionReview?.paint();
     if (state.page !== "viewer") return;
     for (const view of views) {
       if (!view.reference || isCompare()) paint(view);
@@ -1538,6 +1539,16 @@ function start(study) {
           locked:regionBlocked,canApply:!flow.read()?.incomplete};
       }});
     }
+    motionReview=window.GUVMotionReview?.(study,state,{
+      stop:stopPlayback,asset:frameAsset,membrane:membraneChannel,
+      jump(t,o){
+        stopPlayback();
+        if(state.page!=="viewer")showPage("viewer");
+        setFrame(t);
+        if(o)selectTrack(publicId(o),true);
+        $("viewer").scrollIntoView?.({block:"start"});
+      }
+    });
     topTable=GUVReliable.table(n=>{
       stopPlayback();
       const id=state.field.key+"_G"+String(n).padStart(2,"0");
@@ -1855,7 +1866,7 @@ function start(study) {
       const shapeEdit=model&&$("shape-mode").value!==(study.simpleAnalysis.shapeMode||"basic");
       $("shape-mode").disabled=saving||!!shift;
       $("extra-menu").hidden=$("shape-option").hidden && $("event-toggle").hidden && $("shape-group").hidden && $("shape-result").hidden;
-      $("extra-menu").classList.toggle("extra-active",$("event-enabled").checked || $("shape-mode").value!=="off");
+      $("extra-menu").classList.toggle("extra-active",$("event-enabled").checked || $("shape-mode").value!=="off" || visible.strategy.split_detection===true);
       const eventEdit=eventReview?.dirty||shapeEdit;
       $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":shapeEdit?"形状统计已改":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
@@ -1916,7 +1927,8 @@ function start(study) {
       const p=flow.read();
       if(p?.next||p?.incomplete||(searchMissing?!!p:!measureRegions&&!p?.draft&&flow.stage!=="trial"))return;
       if(!$("expert-workers").checkValidity()){expert.open();$("expert-workers").reportValidity();return;}
-      if(!measureRegions&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
+      const splitOnly=!searchMissing&&p?.draft&&flow.workKind(p.draft)==="split";
+      if(!measureRegions&&!splitOnly&&study.fields.some(f=>f.frames.some(fr=>Object.keys(fr.manualContours||{}).length))&&
           !window.confirm(window.GUVLocale?.translate("重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？")??"重新找球或重追将从自动候选开始，不沿用人工轮廓。当前修正版会保留。继续生成新版本？"))return;
       const settings=searchMissing?{...flow.def,searchMissing:true}:p?.draft||flow.def;
       const calibrated=!searchMissing&&!settings.regionPolicy?.channelName&&regionEvidence?.token&&flow.same(settings.regionWidths,regionEvidence.widths);
@@ -1991,7 +2003,7 @@ function start(study) {
   const overlays=document.querySelector(".overlay-options");
   document.addEventListener("click",e=>{if(overlays?.open&&!overlays.contains(e.target))overlays.open=false;});
   document.addEventListener("keydown",e=>{
-    if($("contour-editor")?.open)return;
+    if($("contour-editor")?.open||$("motion-dialog")?.open)return;
     if(e.key==="Escape"&&overlays?.open){overlays.open=false;overlays.querySelector("summary").focus();}
     if(state.page!=="viewer"||state.draft||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
        e.target.closest?.("input,select,textarea,button,a,summary,[contenteditable],[role=button]"))return;

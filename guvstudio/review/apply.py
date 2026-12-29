@@ -7,7 +7,6 @@ from dataclasses import replace
 from datetime import datetime
 
 from guvstudio.core.models import Cancelled
-from guvstudio.selection.quality import RANKING_VERSION
 from guvstudio.measurement import region_policy, region_signal
 from guvstudio.measurement.size import SIZE_SELECTION
 from guvstudio.pipeline.smart import calibration_seeds, run, saved_relink_version, write_landing
@@ -23,6 +22,7 @@ from guvstudio.review.variants import _prior_variants, save_manifest
 from guvstudio.selection.best_tracks import write_audit as write_ranking
 from guvstudio.selection.cohort import normalize as normalize_cohort
 from guvstudio.selection.postselection import load_project
+from guvstudio.selection.quality import RANKING_VERSION
 from guvstudio.selection.relink_settings import normalize as normalize_relink
 from guvstudio.selection.track_control import bracket_enabled, relink_level
 from guvstudio.tracking.track_relink import CURRENT_RELINK_VERSION
@@ -65,6 +65,15 @@ def _rescreen(project, settings, progress, check, *, sources=None):
                 policy=settings["regionPolicy"],
                 sources=sources,
             )
+        from guvstudio.reporting.motion_audit import write as write_motion
+
+        split = settings["strategy"].get("split_detection", False)
+        if split != bool((study["simpleAnalysis"].get("strategy") or {}).get("split_detection")):
+            from guvstudio.tracking.split_candidates import refresh
+
+            timer.begin("更新分裂候选")
+            refresh(project, split, progress, check, sources)
+        write_motion(stage, project.fields, check)
         timer.begin("更新筛选条件与名单")
         study["simpleAnalysis"]["regionWidths"] = settings["regionWidths"]
         region_policy.store(study["simpleAnalysis"], settings["regionPolicy"])
@@ -240,7 +249,7 @@ def apply(
     )
     full_rescreen = n is None and not preview
     same_strategy, rebuild_scope, reusable = update.same_strategy, update.rebuild_scope, update.reusable
-    if update.kind in ("filter", "regions"):
+    if update.kind in ("filter", "regions", "split"):
         settings["updatePlan"] = update.describe()
         settings["replayLinks"] = relink != saved_relink
         if settings["replayLinks"]:

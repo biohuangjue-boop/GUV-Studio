@@ -36,6 +36,8 @@ def track_and_refine(job: Execution, item, label, pool, field_options, detected)
                     o["_review_index"] = j
 
     def tracking_frame(stage, ordinal, count, source_frame):
+        if stage == "双向核对漂移轨迹":
+            timer.begin(stage, item["key"])
         suffix = "" if source_frame is None else f" · 原始第 {source_frame} 帧"
         progress(ordinal, count, f"{stage} · {label}" + suffix)
 
@@ -55,6 +57,8 @@ def track_and_refine(job: Execution, item, label, pool, field_options, detected)
         progress(0, len(detected), f"跨帧编号 · {label}")
     elif req.review:
         item["_motion_cache"] = {}
+    if job.is_open and (req.strategy or {}).get("drift_tracking"):
+        item["_drift_tracking"] = True
     tracks, initial, candidates = track_field(
         detected,
         item,

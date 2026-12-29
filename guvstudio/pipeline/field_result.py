@@ -113,6 +113,8 @@ def field_record(
         from guvstudio.imaging.acquisition import attach
 
         attach(field, dataset_meta, item)
+    if "motionAudit" in item:
+        field["motionAudit"] = item["motionAudit"]
     if "trackingStartFrame" in item:
         field["trackingStartFrame"] = item["trackingStartFrame"]
     if "localRecovery" in item:
@@ -169,7 +171,7 @@ def save_associations(
 
         finalize_indices(item["relinkAudit"], order, item["times"])
         field["relinkAudit"] = item["relinkAudit"]
-        if req.preview.plan is None and "trackingStartFrame" not in item:
+        if req.preview.plan is None and "trackingStartFrame" not in item and "motionAudit" not in item:
             progress(job.done, job.total, "准备复核时可即时切换的追踪编号 · " + label)
             field["simpleFits"] = review_fits(
                 item,

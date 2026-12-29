@@ -101,7 +101,7 @@ window.GUVWorkspace=(()=>{
   function actionLabel(kind){
     return {extend:"运行全段并复核",detect:"重新找球并复核",segment:"重新分割并复核",measure:"重测尺寸与荧光",
       rebuild:"重新建号并复核",track:"重新追踪并复核",filter:"仅更新筛选",regions:"更新膜区与内部荧光",
-      reuse:"沿用实测并保存设置"}[kind]||"保存新版本并复核";
+      split:"更新疑似分裂并复核",reuse:"沿用实测并保存设置"}[kind]||"保存新版本并复核";
   }
   function planner(container,delay=360){
     let timer,controller,signature="",generation=0,explanation="";
