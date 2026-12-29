@@ -328,6 +328,9 @@ test("quality changes ranks and coverage in place, formulas and confirmation agr
   const {w,d,$,event,click,requests}=mount(t,{data});
   event("top-limit","input","1");
   $("top-review").open=true;event("top-review","toggle");
+  const scope=d.querySelector("#top-rank-content select");
+  scope.value="chosen";
+  scope.dispatchEvent(new w.Event("change"));
   const row=()=>d.querySelector("#top-rank-content tbody tr")?.textContent;
   assert.match(row(),/G01/);
   assert.equal($("quality-controls").hidden,false);
@@ -386,7 +389,7 @@ test("live and trial size filters, sliders and charts use measured diameters wit
     const {$,event,click,requests}=mount(t,{data,page:trial?"GUV预览.html":"index.html"});
     assert.equal($(trial?"loBar":"flow-low-bar").max,"68");
     event(trial?"lo":"flow-low","input","57");
-    if(trial)assert.match($("count").textContent,/^入选 0 颗/);
+    if(trial)assert.match($("count").textContent,/^本帧入选 0 颗/);
     else{
       assert.equal($("frame-in").textContent,"0");
       assert.equal($("frame-clear").textContent,"0");
@@ -1169,7 +1172,9 @@ test("saved field choices stay visible when a proposed method needs a new result
   assert.match($("draft-lines").textContent,/追踪匹配.*严格/);
   click("flow-use-saved");
   event("flow-low","input","15");
-  assert.match($("apply-impact").textContent,/仅更新筛选.*无需读取原图/);
+  assert.equal($("apply-impact").hidden,true);
+  assert.match($("flow-title").dataset.tip,/仅更新筛选.*无需读取原图/);
+  assert.match($("flow-context").textContent,/名单已更新/);
   assert.equal($("flow-apply").hidden,true);
   assert.equal($("flow-confirm").hidden,false);
 });
@@ -1345,7 +1350,9 @@ test("quality search, coverage and bilingual controls preserve the same IDs and 
   click("top-enabled");
   assert.equal($("rank-insight").hidden,false);
   assert.match($("rank-counts").textContent,/目标 70 · 可排名 3 · 自动入选 3 · 最终名单 3/);
-  assert.match($("rank-short").textContent,/少于目标 67 个/);
+  assert.match($("rank-short").textContent,/共 3 条轨迹，已全部自动入选/);
+  assert.equal($("rank-adjust").hidden,true);
+  assert.equal($("rank-open-pool").hidden,true);
   assert.equal($("quality-minimumCoverage").value,"0");
   assert.equal($("quality-minimumMeasured").value,"0");
   event("quality-minimumCoverage","input","90");
@@ -1392,11 +1399,16 @@ test("questions in either language locate the relevant selection count without e
   }
   await locate("怎么选出最好的 ７０ 个球？","top-enabled");
   await locate("评分公式怎么看？","top-enabled");
+  await locate("前20%","top-enabled");
+  await locate("最低分","top-enabled");
   assert.equal($("top-enabled").checked,false);
   click("top-enabled");
   const summary=$("rank-counts").textContent;
   await locate("明明选了70个，为什么最后只有3个入选？","rank-why");
   await locate("是不是有一个threshold吗？","rank-formula");
+  await locate("按排名比例","top-percent");
+  await locate("按数量","top-count");
+  await locate("最低分","top-score");
   await locate("这帧怎么只有两个球","rank-frame-detail");
   click("task-finder");
   event("task-query","input","怎么查看曝光时间？");
@@ -1407,6 +1419,8 @@ test("questions in either language locate the relevant selection count without e
   await locate("Why did I get only 3 out of 70?","rank-why");
   await locate("Why are there fewer GUVs in this frame?","rank-frame-detail");
   await locate("How is my score calculated?","rank-formula");
+  await locate("Select 25 percent","top-percent");
+  await locate("score cutoff","top-score");
   await locate("How do I export a CSV?","custom-export");
   click("ui-language");await sleep(30);
   assert.equal($("rank-counts").textContent,summary);
@@ -1504,4 +1518,65 @@ test("search results reveal nested actions without closing their menus or applyi
   }
   assert.equal($("top-enabled").checked,before);
   assert.equal(requests.some(r=>r.url==="review-api/apply"),false);
+});
+
+test("rank count, percentage and minimum score have independent inputs and update the roster locally",async t=>{
+  const {w,d,$,click,event,requests}=mount(t);
+  const counts=()=>$("rank-counts").textContent.match(/\d+/g).slice(-3).map(Number);
+  click("toggle-filters");click("top-enabled");
+  event("top-limit","input","1");
+  $("top-review").open=true;event("top-review","toggle");
+  const filter=d.querySelector("#top-rank-content select"),find=d.querySelector("#top-rank-content input");
+  const scores=()=>Array.from(d.querySelectorAll("#top-rank-content tbody .score-link"),x=>Number(x.textContent));
+  assert.equal(filter.value,"all");
+  const all=scores();
+  assert.equal(all.length,3);
+  assert.equal(d.querySelectorAll(".score-bins>*").length,20);
+  click("rank-columns");
+  assert.equal($("rank-columns").getAttribute("aria-pressed"),"true");
+  assert.ok(d.querySelector(".top-table.show-evidence"));
+  click("rank-columns");
+  assert.equal(d.querySelector(".top-table.show-evidence"),null);
+  filter.value="chosen";filter.dispatchEvent(new w.Event("change"));
+  find.value="G03";find.dispatchEvent(new w.Event("input"));
+  assert.deepEqual(scores(),[]);
+  assert.match($("top-rank-content").textContent,/切换到「所有编号」/);
+  filter.value="all";filter.dispatchEvent(new w.Event("change"));
+  assert.equal(scores().length,1);
+  find.value="";find.dispatchEvent(new w.Event("input"));
+  click("top-percent");event("top-limit","input","50");
+  assert.deepEqual(counts(),[3,2,2]);
+  assert.match($("rank-indicator").textContent,/3 × 50% → 2/);
+  event("top-limit","input","10.01");
+  assert.equal($("top-error").hidden,false);
+  assert.ok($("flow-confirm").disabled||$("flow-confirm").hidden);
+  click("top-score");event("top-limit","input","1000");
+  assert.deepEqual(counts(),[3,0,0]);
+  assert.match($("rank-short").textContent,new RegExp(String(all[0])));
+  click("rank-adjust");assert.equal(d.activeElement,$("top-limit"));
+  event("top-limit","input",String(all[0]));
+  const passed=all.filter(x=>x>=all[0]).length;
+  assert.deepEqual(counts(),[3,passed,passed]);
+  event("top-slider","input","0");event("top-slider","change");
+  assert.deepEqual(counts(),[3,3,3]);
+  assert.deepEqual(scores(),all);
+  click("top-count");assert.equal($("top-limit").value,"1");
+  click("top-percent");assert.equal($("top-limit").value,"50");
+  click("top-score");assert.equal($("top-limit").value,"0");
+  click("flow-reference-here");assert.deepEqual(counts(),[2,2,2]);
+  click("flow-all");assert.deepEqual(counts(),[3,3,3]);
+  click("top-count");event("flow-low","input","200");
+  assert.equal($("rank-open-pool").hidden,true);
+  click("rank-adjust");assert.equal(d.activeElement,$("flow-low"));
+  assert.ok(!requests.some(x=>x.url==="review-api/apply"));
+});
+test("trial passes the selected minimum score to the full analysis, including a zero cutoff",async t=>{
+  const {click,event,$,requests}=mount(t,{data:fixture({stage:"trial"}),page:"GUV预览.html",query:"?trialFrames=6&workers=7"});
+  click("top-enabled");click("top-percent");event("top-limit","input","15.1");
+  assert.match($("count").textContent,/最终名单 1/);
+  click("top-score");event("top-limit","input","0");
+  assert.match($("count").textContent,/最终名单 3/);
+  click("applyFull");await sleep(100);
+  const job=requests.find(r=>r.url==="review-api/apply");
+  assert.deepEqual(job?.body?.topN,{mode:"score",value:0});
 });

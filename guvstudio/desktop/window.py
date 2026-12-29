@@ -584,7 +584,7 @@ class App:
                 else (0, 0)
             )
         except ValueError as exc:
-            messagebox.showwarning(tr("请检查固定数量、对照帧和直径范围"), tr(str(exc)), parent=self.root)
+            messagebox.showwarning(tr("请检查优选规则、入组帧和直径范围"), tr(str(exc)), parent=self.root)
             return
         if not self.show_simple():
             return

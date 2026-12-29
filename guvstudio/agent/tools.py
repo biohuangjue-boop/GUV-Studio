@@ -182,7 +182,14 @@ def definitions(scope):
             membrane_in_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             membrane_out_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
             interior_gap_px=number(0, 20, "number", multipleOf=0.5, default=1.5),
-            top_n=number(1, 500),
+            top_n=number(1, 500, description="Keep the first N eligible tracks per field. Choose only one ranking rule."),
+            top_percent=number(
+                0.1, 100, "number", multipleOf=0.1,
+                description="Top percentage of eligible tracks per field, rounded up. Exclusive with top_n and min_score.",
+            ),
+            min_score=number(
+                0, 1000, description="Inclusive composite score. All ties qualify. Exclusive with top_n and top_percent.",
+            ),
             quality_tracking=number(0, 100, default=60, description="Relative weight for continuity."),
             quality_edge=number(
                 0, 100, default=32, description="Relative weight for boundary coverage and gaps."
@@ -252,7 +259,7 @@ def validate(scope, name, args):
             require(type(x) is int or (kind == "number" and type(x) is float and math.isfinite(x)), msg)
             require(spec["minimum"] <= x <= spec["maximum"], msg)
             if "multipleOf" in spec:
-                require(x % spec["multipleOf"] == 0, msg)
+                require(round(x, 1) == x if k == "top_percent" else x % spec["multipleOf"] == 0, msg)
     if name == "guv_diagnose":
         require("channel" not in args or "track" in args, "请同时指定单球编号再查询其通道。")
     if name == "guv_inspect":
@@ -262,6 +269,8 @@ def validate(scope, name, args):
             "按视野、帧、通道或 Z 层查询时请开启成像参数。",
         )
     if name == "guv_analyze":
+        require(len(args.keys() & {"top_n", "top_percent", "min_score"}) <= 1,
+                "top_n、top_percent 和 min_score 只能选择一项。")
         require(
             args.get("membrane_in_px", 1.5) + args.get("membrane_out_px", 1.5) > 0,
             "膜区内宽和外宽不能同时为零。",

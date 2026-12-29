@@ -6,6 +6,7 @@ from pathlib import Path
 
 from guvstudio.project.manifest import saved_settings as saved_settings
 from guvstudio.selection.quality import normalize as quality_profile
+from guvstudio.selection.ranking_rule import Rule
 
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class RunSettings:
     strictness: str
     stability: str
     ranges: dict
-    top_n: int | None
+    top_n: Rule
     regions: tuple
     quality: dict = field(default_factory=quality_profile)
 
@@ -60,7 +61,7 @@ class RunSettings:
             stability=self.stability,
             regionWidths=encoded(self.regions),
             fit=self.fit,
-            topN=self.top_n or 0,
+            topN=encoded(self.top_n) if isinstance(self.top_n, dict) else self.top_n or 0,
             quality=encoded(self.quality),
             strategy=encoded(self.strategy),
             relink=encoded(self.relink),

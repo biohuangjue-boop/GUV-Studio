@@ -44,11 +44,15 @@ class Architecture(unittest.TestCase):
         self.assertNotIn("from analysis", (ROOT / "guvstudio/api.py").read_text("utf8"))
 
     def test_offline_viewer_and_server_use_the_same_dependencies(self):
+        self.assertIn("参数与追踪复核.html", TEMPLATES)
         for dest, asset in TEMPLATES.items():
             self.assertTrue((VIEWER / asset).is_file(), dest)
-            if dest not in {"单球原图与轨迹.html", "GUV预览.html", "入选复核.html"}:
+            if dest not in {"单球原图与轨迹.html", "GUV预览.html", "入选复核.html", "参数与追踪复核.html",
+                            "筛选后导出.html", "数据简表.html"}:
                 continue
             html = (VIEWER / asset).read_text("utf-8-sig")
+            if "reliable_tracks.js" in html:
+                self.assertLess(html.index("ranking_rule.js"), html.index("reliable_tracks.js"), dest)
             for ref in re.findall(r'<(?:script|link)[^>]*?(?:href|src)="([^"]+)"', html):
                 if ref.startswith("data/"):
                     continue

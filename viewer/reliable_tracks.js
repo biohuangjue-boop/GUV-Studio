@@ -1,7 +1,6 @@
 "use strict";
 window.GUVReliable=(()=>{
-  const valid=n=>Number.isInteger(n)&&n>=1&&n<=500;
-  const value=n=>valid(n)?n:null;
+  const {modes,value,valid,parse,ruleLabel,decide,labelFor,caption,ruleDetail}=window.GUVRankingRule;
   const positive=v=>Number.isFinite(v)&&v>0;
   const fraction=v=>Number.isFinite(v)&&v>=0&&v<=1;
   const rounded=(num,den)=>den>0?Math.floor((2*num+den)/(2*den)):0;
@@ -171,7 +170,13 @@ window.GUVReliable=(()=>{
       b.score-a.score||b.identityScore-a.identityScore||b.boundaryScore-a.boundaryScore||b.goodFrames-a.goodFrames||
       b.longestRun-a.longestRun||b.adjacentPairs-a.adjacentPairs||b.measuredFrames-a.measuredFrames||b.edgePermille-a.edgePermille:0)||a.id-b.id);
     const candidates=rows.filter(r=>r.eligible),selected=[];
-    candidates.forEach((r,i)=>{r.rank=i+1;r.selected=i<n;if(r.selected)selected.push(r.id);});
+    const selectionRule=decide(n,candidates);
+    candidates.forEach((r,i)=>{
+      r.rank=i+1;
+      r.selected=i<selectionRule.automatic;
+      if(r.selected)selected.push(r.id);
+      else r.outside=selectionRule.mode;
+    });
     good.forEach((group,t)=>{for(const [id,i] of group)if(records.get(id).selected)kept[t].add(i);});
     function reason(o,id){
       if(!o)return "这一帧缺测";
@@ -180,7 +185,7 @@ window.GUVReliable=(()=>{
       const r=records.get(Math.abs(id));return r?.selected?"":r?status(r,minimumFrames):"未入选固定队列";
     }
     const keptIds=kept.map((positions,t)=>new Set([...positions].map(i=>ids[t][i])));
-    return {version:GUVQuality.version,automatic:selected.length,target:n,quality,selected,eligible:candidates.length,minimumFrames,totalFrames,rows,records,kept,keptIds,pending,reason,anchor};
+    return {version:GUVQuality.version,automatic:selected.length,target:selectionRule.target,rule:n,selectionRule,quality,selected,eligible:candidates.length,minimumFrames,totalFrames,rows,records,kept,keptIds,pending,reason,anchor};
   }
   function status(row,minimum){
     if(row.manuallyAdded)return "复核时手动加入";
@@ -190,7 +195,7 @@ window.GUVReliable=(()=>{
       reference_stability:"入组帧不满足连续帧要求",reference_support:"入组帧仅有前后帧支持的弱边缘观测",
       provisional:"所有帧身份待定",shape:"未通过清晰单球筛选",stability:"不满足连续帧要求或缺少稳定性证据",outside_size:"实测等效直径超出范围或缺测",
       measurement:"尺寸实测占比不足",short:"可用帧不足 "+minimum+" 帧"};
-    return row.selected?"自动入选":row.eligible?"名次超过目标数":reasons[row.reason]||"未通过入组条件";
+    return row.selected?"自动入选":row.eligible?(row.outside==="score"?"低于最低分":row.outside==="percent"?"超出排名比例":"名次超过目标数"):reasons[row.reason]||"未通过入组条件";
   }
   // Only render existing evidence. Opening this dialog must never enable
   // ranking, modify the roster, recompute a score, or write a project.
@@ -212,7 +217,7 @@ window.GUVReliable=(()=>{
     const body=add(dialog,"div");body.className="score-body";
     const active=r&&!r.pending,quality=GUVQuality.normalize(r?.quality),parts=GUVQuality.parts(quality);
     const evidence=add(body,"p",row?status(row,r.minimumFrames)+(row.rank?" · 本视野第 "+row.rank+" 名":" · 无自动名次"):
-      active?"可排名 "+r.eligible+" 个 · 目标 "+r.target+" 个 · 自动入选 "+r.automatic+" 个":
+      active?ruleDetail(r):
       r?"指定的对照帧尚未载入。":"开启「按质量优选」才会排名。查看说明不会改变入选名单。");
     evidence.className="score-note";
     const single=r?.totalFrames===1;
@@ -260,20 +265,23 @@ window.GUVReliable=(()=>{
       ["尺寸实测占比",parts.size,ratio(row?.measuredFrames,row?.goodFrames)]]);
     add(body,"p","追踪分按窗口总帧数计算，相邻帧对的分母为总帧数减一。边界分只看合格帧，没有合格帧时为 0 分。比例换算成千分，各步四舍五入。分数用于比较轨迹质量，不能当作身份正确的概率。");
     if(row&&!single)add(body,"p","跨过 "+row.bridgedGaps+" 个单帧缺口 · 位置跳变 "+row.jumpCount+" 次 · 折返 "+row.motionOutliers+" 次。追踪分 = "+row.baseIdentityScore+" × "+(100-row.riskPermille/10)+"% = "+row.identityScore+"。");
-    add(body,"h3","为什么数量可能少于目标？");
-    add(body,"p","每个视野独立排名。至少有一帧身份明确，且符合你设置的直径、清晰单球、连续帧和入组条件，才有可用记录。没有最低分。");
+    add(body,"h3","如何确定入选名单？");
+    if(active&&row)add(body,"p",ruleDetail(r));
+    if(active)add(body,"p",modes[r.selectionRule.mode].tip);
+    if(r?.selectionRule?.boundaryTie)add(body,"p","名额处有同分，按下方同分规则确定先后。");
+    add(body,"p","先按统计范围、直径、形态和帧数筛选。至少有一帧满足条件且编号明确，轨迹才能参加排名。");
     if(active){
       const limits=["统计时段 "+r.totalFrames+" 帧"];
       if(quality.minimumCoverage)limits.push("至少需要 "+r.minimumFrames+" 帧可用");
       if(quality.minimumMeasured)limits.push("其中尺寸实测 ≥ "+quality.minimumMeasured+"%");
       if(limits.length>1)add(body,"p",limits.join(" · "));
     }
-    add(body,"p","按名次取前 N 个不同编号。同一帧可能只出现其中一部分。缺测时保留空值，不会临时用其他编号补上。");
+    add(body,"p","当帧只统计名单内的可用记录，缺测留空。");
     const rule=add(body,"details");add(rule,"summary","漏检和位置跳变如何影响分数？");
     add(rule,"p","连续段允许跨单帧未检出。前后各至少两帧合格，缺口两端必须有直接实测，直径小值至少是大值的 80%，扣漂移后相距不超过 2 px 与较小检测直径的 25% 两者中较大者。只累计真实合格帧，不补值，也不增加相邻帧对。重叠或待定被筛掉的同号行不算漏检。");
     add(rule,"p","至少有 3 个可比较步时，用位移除以较小检测直径，3 px 以内记零。超过 55% 且超过本轨迹中位数 3 倍，记一次跳变。每次跳变降低追踪基分 16%，每次折返降低 8%，累计最多 50%。只比较可校正全场平移的相邻步。全窗都无法校正时比原位置，缺口两步校正不齐时也用原位置。折返只降低分数，保留原始观测和编号。");
     const details=add(body,"details");add(details,"summary","同分、缺帧和人工修改怎么处理？");
-    add(details,"p","同分时依次比较追踪分、边界分、合格帧数、最长连续段、相邻合格帧对数、尺寸实测帧数和平均边缘覆盖。仍相同则取较小编号。每视野最多选 N 个，数量不足不凑数。缺测或手动移除不递补，手动加入可超过 N。");
+    add(details,"p","同分时依次比较追踪分、边界分、合格帧数、最长连续段、相邻合格帧对数、尺寸实测帧数和平均边缘覆盖。仍相同则取较小编号。数量和比例按名次截取，最低分保留全部达标轨迹。手动移除不递补，手动加入可改变最终数量。");
     add(details,"p","从指定帧起统计只在该时间窗内打分。试跑排名只看已算帧。优选调整不会改变接回力度或历史统计。完整依据可在启用优选的结果中查看「固定数量选球排名.csv」。");
     dialog.addEventListener("close",()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();close.focus();
@@ -281,23 +289,129 @@ window.GUVReliable=(()=>{
   function controls(initial,onChange,onInvalid,profile){
     const enabled=document.getElementById("top-enabled"),input=document.getElementById("top-limit"),label=document.getElementById("top-limit-label");
     const inline=label.hasAttribute("data-inline-limit");
-    let state=value(initial),locked=false;
+    const make=(tag,id,text)=>{
+      const el=document.createElement(tag);el.id=id;
+      if(text!=null)el.textContent=text;
+      return el;
+    };
+    const buttons=make("div","top-modes"),amount=make("label","top-amount");
+    buttons.setAttribute("role","group");buttons.setAttribute("aria-label","优选方式");
+    const lead=make("span","top-prefix"),tail=make("span","top-unit"),slider=make("input","top-slider");
+    const error=make("small","top-error");
+    error.setAttribute("role","alert");error.hidden=true;
+    slider.type="range";amount.append(lead,input,tail);
+    label.replaceChildren(buttons,amount,slider,error);
+    const memory=new Map(),switches=new Map();
+    let mode="count",state=value(initial),locked=false,scheduled=0;
     const quality=GUVQuality.controls(profile,()=>changed());
-    function sync(){
-      quality.lock(locked,enabled.checked);
-      label.hidden=!inline&&!enabled.checked;
-      input.disabled=locked||(!inline&&!enabled.checked);
+    for(const [key,m] of Object.entries(modes)){
+      const b=make("button","top-"+key,m.name);
+      b.type="button";b.dataset.tip=m.tip;
+      b.dataset.mode=key;
+      b.onclick=()=>{
+        if(locked||!enabled.checked||mode===key)return;
+        configure(key,memory.get(key)??m.seed);
+        changed();
+      };
+      switches.set(key,b);buttons.append(b);
     }
-    function set(n,p){if(p)quality.set(p);state=value(n);enabled.checked=state!==null;input.value=state??70;sync();}
+    function configure(key,v){
+      mode=key;
+      const m=modes[mode];
+      for(const [k,b] of switches)b.setAttribute("aria-pressed",String(k===mode));
+      for(const el of [input,slider]){
+        el.min=m.min;el.max=m.max;el.step=m.step;
+        el.setAttribute("aria-label",m.name+(key==="percent"?" (%)":key==="score"?" (0–1000)":""));
+        if(el.valueAsNumber!==v)el.value=v;
+      }
+      slider.hidden=mode==="count";
+      lead.textContent=m.prefix;tail.textContent=m.suffix;
+      amount.dataset.tip=slider.dataset.tip=m.tip;
+      memory.set(mode,v);
+      clearError();
+    }
+    function clearError(){error.hidden=true;input.removeAttribute("aria-invalid");}
+    function sync(){
+      const on=enabled.checked;
+      quality.lock(locked,on);
+      label.hidden=!on;
+      for(const b of switches.values())b.disabled=locked||!on;
+      input.disabled=locked||(!inline&&!on);
+      slider.disabled=locked||!on;
+    }
+    function set(n,p){
+      if(p)quality.set(p);
+      const next=value(n);
+      if(next!==null){
+        configure(next.mode||"count",next.value??next);
+      }else if(state!==null||!memory.size){
+        configure(mode,memory.get(mode)??modes[mode].seed);
+      }
+      state=next;enabled.checked=state!==null;clearError();sync();
+    }
     function changed(){
+      if(scheduled){cancelAnimationFrame(scheduled);scheduled=0;}
       sync();
-      if(enabled.checked&&!input.checkValidity()){onInvalid();return;}
-      state=enabled.checked?input.valueAsNumber:null;onChange(state,quality.get());
+      const v=input.valueAsNumber,rule=mode==="count"?v:{mode,value:v};
+      if(enabled.checked&&(!input.checkValidity()||!valid(rule))){
+        error.hidden=false;error.textContent=modes[mode].error;
+        input.setAttribute("aria-invalid","true");onInvalid();return;
+      }
+      clearError();
+      if(enabled.checked){memory.set(mode,v);slider.value=String(v);}
+      state=enabled.checked?rule:null;onChange(state,quality.get());
     }
     enabled.onchange=changed;
     input.oninput=()=>{if(inline)enabled.checked=true;changed();};
+    slider.oninput=()=>{
+      input.value=slider.value;
+      if(!scheduled)scheduled=requestAnimationFrame(()=>{scheduled=0;changed();});
+    };
+    slider.onchange=()=>{if(scheduled)changed();};
     set(state);
-    return {get:()=>state,quality:quality.get,set,valid:()=>!enabled.checked||input.reportValidity(),lock(v){locked=v;enabled.disabled=v;sync();}};
+    return {get:()=>state,quality:quality.get,set,error:()=>modes[mode].error,
+      valid:()=>!enabled.checked||input.reportValidity(),lock(v){locked=v;enabled.disabled=v;sync();}};
+  }
+  // The bars show automatic admission before manual edits. A bin can contain
+  // tracks on both sides of the cutoff, including an exact tie in rank modes.
+  function histogram(host,r){
+    host.replaceChildren();
+    host.hidden=!r||r.pending||!r.eligible;
+    if(host.hidden)return;
+    const bins=Array.from({length:20},()=>[0,0]);
+    for(const row of r.rows){
+      if(!row.eligible)continue;
+      const bin=bins[Math.min(19,Math.floor(row.score/50))];
+      bin[0]++;
+      if(row.rank<=r.automatic)bin[1]++;
+    }
+    const max=Math.max(...bins.map(b=>b[0]));
+    const title=document.createElement("div"),bars=document.createElement("div"),axis=document.createElement("div");
+    title.className="score-legend";bars.className="score-bins";axis.className="score-axis";
+    for(const s of ["综合分分布","自动入选","其余可排名轨迹"]){
+      const label=document.createElement("span");label.textContent=s;title.append(label);
+    }
+    if(r.selectionRule.lowestSelectedScore!==null){
+      const score=document.createElement("span");
+      score.textContent="自动入选最低分 "+r.selectionRule.lowestSelectedScore;
+      score.dataset.tip="自动入选轨迹中的最低实得分。手动调整名单不会改变此值。";
+      title.append(score);
+    }
+    for(let i=0;i<20;i++){
+      const [all,yes]=bins[i],bar=document.createElement("span"),part=document.createElement("i");
+      const low=i*50,high=i===19?1000:low+49;
+      bar.style.setProperty("--all",(100*all/max)+"%");
+      bar.style.setProperty("--in",(100*yes/max)+"%");
+      bar.dataset.tip=low+"–"+high+" 分 · 自动入选 "+yes+" / "+all;
+      bar.setAttribute("aria-label",bar.dataset.tip);
+      bar.setAttribute("role","img");
+      if(all)bar.tabIndex=0;
+      bar.append(part);bars.append(bar);
+    }
+    for(const tick of [0,250,500,750,1000]){
+      const x=document.createElement("span");x.textContent=tick;axis.append(x);
+    }
+    host.append(title,bars,axis);
   }
   function table(locate){
     const node=document.getElementById("top-rank-content"), badge=document.getElementById("top-badge"),box=node.closest("details");
@@ -306,10 +420,23 @@ window.GUVReliable=(()=>{
     description.className="hint";summary.className="top-summary";tools.className="top-tools";container.className="top-table";
     const filter=make("select"),search=make("input"),prev=make("button","上一页"),next=make("button","下一页"),position=make("span");
     for(const [v,t] of [["chosen","入选编号"],["eligible","所有可排名编号"],["out","未入选及原因"],["all","所有编号"]])filter.add(new Option(t,v));
+    filter.value="all";
     filter.setAttribute("aria-label","筛选排名");search.type="search";search.placeholder="查编号，例如 G118";search.setAttribute("aria-label","查找排名中的编号");
-    prev.type=next.type="button";tools.append(filter,search,prev,position,next);
+    const columns=make("button","显示全部列");
+    columns.type="button";columns.id="rank-columns";
+    columns.dataset.tip="展开连续帧、尺寸实测、边缘覆盖和位置跳变等指标。";
+    columns.setAttribute("aria-pressed","false");
+    columns.onclick=()=>{
+      const expanded=container.classList.toggle("show-evidence");
+      columns.setAttribute("aria-pressed",String(expanded));
+      columns.textContent=expanded?"只看主要列":"显示全部列";
+      container.scrollLeft=0;
+    };
+    prev.type=next.type="button";tools.append(filter,search,columns,prev,position,next);
     const tr=make("tr");for(const s of ["名次","GUV 编号","综合分 / 1000","追踪分","边界分","入选情况","可用帧","最长连续帧","相邻帧对","尺寸实测帧","边缘覆盖得分","折返疑点","位置跳变","跨过漏检"])tr.append(make("th",s));
-    table.append(make("thead"),body);table.tHead.append(tr);container.append(table);node.append(summary,description,tools,container);
+    const distribution=make("div");distribution.className="rank-distribution";distribution.hidden=true;
+    table.append(make("thead"),body);table.tHead.append(tr);container.append(table);node.append(summary,description,distribution,tools,container);
+    let plotted=null;
     let ranking=null,field=null,context="",page=0;
     const help=document.getElementById("score-help");
     if(help)help.onclick=()=>scoreGuide(ranking,null,field);
@@ -324,7 +451,7 @@ window.GUVReliable=(()=>{
       search.value="";filter.value=mode;page=0;box.open=true;render();
       filter.focus();box.scrollIntoView?.({block:"nearest"});
     }
-    if(whyButton)whyButton.onclick=()=>showRows("out");
+    if(whyButton)whyButton.onclick=()=>showRows(ranking.automatic===ranking.rows.length?"all":"out");
     if(detail)detail.onclick=()=>showRows("frame");
     function updateFrame(r,key,count,frame,pick){
       // Match the final (manually edited) roster to this frame only. A missing ID
@@ -332,7 +459,7 @@ window.GUVReliable=(()=>{
       missed=new Map();
       detail.hidden=true;
       if(!r||r.pending||count==null||!frame||!pick){
-        if(filter.value==="frame")filter.value="chosen";
+        if(filter.value==="frame")filter.value="all";
         return;
       }
       const tally=new Map();
@@ -346,15 +473,22 @@ window.GUVReliable=(()=>{
       }
       detail.hidden=missed.size===0;
       if(!detail.hidden){
-        detail.textContent=["本帧未计入 "+missed.size+" 个",...[...tally].map(([k,n])=>k+" "+n+" 个"),"查看编号"].join(" · ");
+        const reasons=[...tally].map(([k,n])=>k+" "+n+" 个");
+        if(tally.size>1)reasons.unshift("本帧未计入 "+missed.size+" 个");
+        detail.textContent=[...reasons,"查看编号"].join(" · ");
         detail.dataset.tip="只比较最终名单和当前帧。没有同号记录可能是漏检、编号变化或目标离开视野，不能据此判定球已消失。点击查看每个编号的原因。";
       }
     }
     if(adjust)adjust.onclick=()=>{
       if(document.getElementById("main-filters").hidden)document.getElementById("toggle-filters").click();
-      if(ranking.quality.minimumCoverage||ranking.quality.minimumMeasured)document.getElementById("quality-controls").open=true;
-      const focus=document.getElementById(ranking.quality.minimumCoverage?"quality-minimumCoverage":
-        ranking.quality.minimumMeasured?"quality-minimumMeasured":
+      if(ranking?.selectionRule.mode==="score"&&!ranking.automatic&&ranking.eligible){
+        const input=document.getElementById("top-limit");input.focus();input.select();return;
+      }
+      const coverage=ranking.rows.some(x=>x.reason==="short");
+      const measurement=ranking.rows.some(x=>x.reason==="measurement");
+      if(coverage||measurement)document.getElementById("quality-controls").open=true;
+      const focus=document.getElementById(coverage?"quality-minimumCoverage":
+        measurement?"quality-minimumMeasured":
         ranking.rows.some(x=>["stability","reference_stability"].includes(x.reason))?"flow-admission":
         ranking.rows.some(x=>["outside_size","reference_size"].includes(x.reason))?"flow-low":"flow-clear");
       focus?.focus();focus?.scrollIntoView?.({block:"center"});
@@ -370,37 +504,70 @@ window.GUVReliable=(()=>{
     }
     function render(){
       const r=ranking;
-      badge.textContent=r?(r.pending?"等待入组帧":"已选 "+r.selected.length+" / 目标 "+r.target):"关闭";
+      badge.textContent=r?(r.pending?"等待入组帧":caption(r)):"关闭";
       if(overview)overview.hidden=!r;
-      const totals=!r?"":r.pending?"指定的入组帧未载入。":("目标 "+r.target+" · 可排名 "+r.eligible+" · 自动入选 "+r.automatic+
+      const totals=!r?"":r.pending?"指定的入组帧未载入。":(labelFor(r)+" · 可排名 "+r.eligible+" · 自动入选 "+r.automatic+
         " · 最终名单 "+r.selected.length);
       const reasons=explain(r);
       if(overview)badge.hidden=true;
       const scoring=!r?"":r.totalFrames===1?"单帧只按边界分排名":GUVQuality.description(r.quality);
       if(overview&&r){
         counts.textContent=totals;
+        const indicator=document.getElementById("rank-indicator");
+        const decision=r.selectionRule;
+        const rankedBy=decision.mode;
+        counts.dataset.tip=ruleDetail(r);
+        if(indicator){
+          const note=[];
+          if(rankedBy==="percent")note.push(ruleDetail(r));
+          if(rankedBy==="score"&&r.eligible>r.automatic)note.push("低于最低分 "+(r.eligible-r.automatic)+" 条");
+          if(decision.boundaryTie)note.push("名额处有同分，按同分规则排序");
+          indicator.textContent=note.join(" · ");
+          indicator.hidden=r.pending||!note.length;
+        }
         formula.textContent="评分规则 · "+scoring;
         formula.onclick=()=>scoreGuide(r,null,field);
-        formula.dataset.tip="点击查看打分公式、同分规则和每项权重。评分只改变优选顺序，不会改变轮廓和编号。";
+        formula.dataset.tip="查看评分公式、权重和同分规则。调整权重会更新分数和名单，保留原轮廓与编号。";
         const lines=[];
-        if(r.automatic<r.target&&!r.pending){
+        const short=rankedBy==="count"&&r.automatic<r.target&&!r.pending;
+        const empty=!r.automatic&&!r.pending;
+        const allEligible=r.automatic===r.rows.length;
+        if(short&&allEligible){
+          lines.push(r.automatic?"本视野共 "+r.automatic+" 条轨迹，已全部自动入选。":"本视野没有检出的轨迹。");
+        }else if(short){
           lines.push("可排名编号少于目标 "+(r.target-r.automatic)+" 个");
           lines.push("共检出 "+r.rows.length+" 个编号");
           if(reasons)lines.push(reasons);
         }
-        if(r.selected.length!==r.automatic)lines.push("手动增减后不自动补位");
-        whyButton.hidden=adjust.hidden=!(r.automatic<r.target&&!r.pending);
+        if(!short&&empty){
+          if(!r.eligible)lines.push("没有可排名的轨迹",reasons);
+          else lines.push("没有轨迹达到最低分","可排名最高分 "+r.rows[0].score);
+        }
+        const added=r.rows.filter(x=>x.manuallyAdded).length;
+        const removed=r.rows.filter(x=>x.manuallyRemoved).length;
+        if(added)lines.push("手动加入 "+added+" 条");
+        if(removed)lines.push("手动移除 "+removed+" 条，未递补");
+        whyButton.hidden=!(short||empty)||!r.rows.length;
+        whyButton.textContent=allEligible?"查看所有编号":"查看未入选的编号";
+        adjust.hidden=!(short||empty)||allEligible;
+        if(empty&&r.eligible&&rankedBy==="score"){
+          adjust.textContent="调整最低分";
+        }else adjust.textContent="检查筛选条件";
         shortage.hidden=!lines.length;
         shortage.textContent=lines.join(" · ");
       }
       summary.textContent=r?[r.pending?"指定的入组帧未载入。":totals,context].filter(Boolean).join(" · "):"开启按质量优选后，各视野独立排名，缺测帧保持空白。";
-      description.textContent=r&&!r.pending?[scoring,"点击分数查看计算依据，点击编号定位图像。",reasons].filter(Boolean).join(" · "):"";
+      summary.hidden=!!overview;
+      description.textContent=r&&!r.pending?[overview?"":scoring,overview?"":ruleDetail(r),reasons].filter(Boolean).join(" · "):"";
+      description.hidden=!description.textContent;
       tools.hidden=container.hidden=!r||r.pending;
-      if(!r||r.pending||!box.open)return;
+      if(!r||r.pending){distribution.hidden=true;plotted=null;return;}
+      if(!box.open)return;
+      if(plotted!==r){histogram(distribution,r);plotted=r;}
       const query=search.value.trim().toUpperCase(),which=filter.value,match=query.match(/^(?:(\d+_\d+)_)?G?(\d+)$/);
       const rows=r.rows.filter(x=>{
         if(which==="frame"&&!missed.has(x.id))return false;
-        if(query)return !!match&&(!match[1]||match[1]===field)&&Number(match[2])===x.id;
+        if(query&&(!match||(match[1]&&match[1]!==field)||Number(match[2])!==x.id))return false;
         return which==="all"||which==="frame"||which==="chosen"&&x.selected||which==="eligible"&&x.eligible||which==="out"&&!x.selected;
       });
       page=Math.max(0,Math.min(page,Math.ceil(rows.length/12)-1));prev.disabled=page===0;next.disabled=(page+1)*12>=rows.length;
@@ -408,7 +575,8 @@ window.GUVReliable=(()=>{
       tr.cells[5].textContent=which==="frame"?"第 "+frameNumber+" 帧未计入原因":"入选情况";
       const view=document.createDocumentFragment();
       if(!rows.length){
-        const row=make("tr"),cell=make("td",query?"未找到这个编号":which==="frame"?"名单中的编号均已计入本帧":"没有符合条件的编号");
+        const elsewhere=match&&(!match[1]||field===match[1])&&r.records.has(Number(match[2]));
+        const row=make("tr"),cell=make("td",elsewhere?"当前筛选中没有此编号，切换到「所有编号」查看。":query?"未找到这个编号":which==="frame"?"名单中的编号均已计入本帧":"没有符合条件的编号");
         cell.colSpan=tr.cells.length;row.append(cell);view.append(row);
       }
       for(const x of rows.slice(page*12,(page+1)*12)){
@@ -434,13 +602,13 @@ window.GUVReliable=(()=>{
           frameNumber=frame?.sourceFrame;
           updateFrame(r,key,count,frame,pick);
         }
-        here.textContent=count==null?"早于统计起点":r?.pending?"等待入组帧":"本帧入选 "+count+" 个";
-        here.dataset.tip="按编号选满后，本帧只统计其中有可用记录的球。缺测、超出范围或手动排除都会让本帧数量变少。";
+        here.hidden=!!r&&!r.pending&&count===r.selected.length;
+        here.textContent=count==null?"早于统计起点":r?.pending?"等待入组帧":"本帧计入 "+count+" / "+(r?.selected.length??0);
+        here.dataset.tip="本帧只统计最终名单内有合格观测的编号。缺测、未通过筛选或手动排除的帧不计入。";
         active.hidden=!r||!row;
         if(!active.hidden){
           const id="G"+String(row.id).padStart(2,"0");
-          active.textContent=[id,row.rank?"第 "+row.rank+" 名":status(row,r.minimumFrames),
-            row.rank?row.score+" / 1000":"未参与排名","查看分项"].join(" · ");
+          active.textContent=[id,...(row.rank?["第 "+row.rank+" 名",row.score+" / 1000"]:["未参与排名"]),"查看分项"].join(" · ");
           active.onclick=()=>scoreGuide(r,row,key);
         }
       }
@@ -449,5 +617,5 @@ window.GUVReliable=(()=>{
       field=key;ranking=r;context=note;render();
     }};
   }
-  return {value,valid,diameter,area,inRange,rank,idsFrom,controls,table,status};
+  return {value,valid,parse,ruleLabel,caption,diameter,area,inRange,rank,idsFrom,controls,table,status};
 })();

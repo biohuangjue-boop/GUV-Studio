@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Callable, Literal
 
 from guvstudio.core.models import Options, Source
 from guvstudio.core.runtime import StageLog
+from guvstudio.selection.ranking_rule import Rule
 from guvstudio.tracking.track_relink import CURRENT_RELINK_VERSION
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ class Selection:
     clear_strictness: str = "standard"
     stability: str = "off"
     cohort: dict | None = None
-    top_n: int | None = None
+    top_n: Rule = None
     quality: dict | None = None
 
 

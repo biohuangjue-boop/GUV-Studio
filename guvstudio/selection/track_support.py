@@ -11,6 +11,8 @@ def _positive(v):
 
 def _weak(o, level):
     q = o[24] if len(o) > 24 else None
+    if not isinstance(q, dict):
+        return False
     codes = clarity(q, level)["reasons"]
     if not codes or q.get("contact") or not all(c in ("weak_edge", "open_arc") for c in codes):
         return False

@@ -1,6 +1,28 @@
 """Native controls and progress messages. Paths, aliases and data use their original spelling."""
 
 DESKTOP = {
+  "不优选": "No ranking",
+  "不限数量": "No limit",
+  "继续分析已有结果，请点「打开项目」。": "Use Open project to continue a saved analysis.",
+  "全段检测完成后，在复核页确认入选名单。": "Review the selection after analysis.",
+  "数量": "Count",
+  "比例": "Percent",
+  "最低分": "Min score",
+  "前": "Top",
+  "条": "IDs",
+  "分": "pts",
+  "优选方式与数值": "Selection rule",
+  "请检查优选数值": "Check the ranking value",
+  "每个视野单独排名。": "Each field is ranked separately.",
+  "先按直径、形态和帧数筛选，优选只改变统计名单。": "Size, shape and frame filters apply first. Ranking changes only the selected IDs.",
+  "取综合分最高的 N 条轨迹。数量不足时全部保留。": "Keep the N highest-scoring tracks or all eligible tracks if fewer qualify.",
+  "按可排名轨迹数计算，向上取整。例如 93 条取前 20%，保留 19 条。": "Top percentage of eligible tracks, rounded up. The top 20% of 93 tracks gives 19.",
+  "保留综合分达到最低分的所有轨迹。同分一起保留，0 分表示保留全部可排名轨迹。": "Include all eligible tracks at or above the cutoff. Zero includes every eligible track.",
+  "数量须为 1–500 的整数。": "Enter a whole number between 1 and 500.",
+  "最低分须为 0–1000 的整数。": "Enter a whole score between 0 and 1000.",
+  "比例须在 0.1%–100% 之间，最多一位小数。": "Enter 0.1–100%, with at most one decimal place.",
+  "请填写有效的优选数值。": "Enter a valid ranking value.",
+  "请检查优选规则、入组帧和直径范围": "Check ranking, enrollment frame and diameter limits",
   "囊泡荧光分析": "Vesicle fluorescence analysis",
   "1   导入数据": "1   Import data",
   "2   检测设置": "2   Detection",
@@ -463,6 +485,12 @@ DESKTOP = {
 }
 
 PATTERNS = [
+    (r"接回力度 (\d+)", "Gap linking {}"),
+    (r"综合分 ≥ (\d+) 分", "Score ≥ {}"),
+    (r"前 (\d+) 条", "Top {} tracks"),
+    (r"前 ([\d.]+)%", "Top {}%"),
+    (r"可排名 (\d+) 条", "{} eligible"),
+    (r"试跑入选 (\d+) 条", "{} selected in preview"),
     (r"已添加 (\d+) 份数据 · 共 (\d+) 份", "Added {}   ·   Total {}"),
     (r"膜区总宽 ([\d.]+) px · 内部距轮廓超过 ([\d.]+) px", "Band {} px · Interior starts > {} px inside"),
     (r"(\d+) · 灰度", "{} · Grayscale"),

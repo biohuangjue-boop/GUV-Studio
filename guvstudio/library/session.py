@@ -11,7 +11,7 @@ from guvstudio.project.templates import VIEWER
 from guvstudio.review.session import TYPES, _Handler, _Loopback
 
 ASSETS = frozenset(
-    {"ui_words.js", "review_words.js", "ui_locale.js", "workspace_ui.css", "library.html", "library.js", "library.css", "experiment_template.js", "experiment_template.css"}
+    {"ui_words.js", "review_words.js", "ui_locale.js", "workspace_ui.css", "library.html", "ranking_rule.js", "library.js", "library.css", "experiment_template.js", "experiment_template.css"}
 )
 
 

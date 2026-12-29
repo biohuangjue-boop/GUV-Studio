@@ -225,9 +225,10 @@ window.GUVStability=(()=>{
       for(const id of removed){
         const number=Number(id.split("_G").at(-1));
         const row=ranking.records.get(number);
-        if(row?.selected){
+        if(!row)continue;
+        row.manuallyRemoved=true;
+        if(row.selected){
           row.selected=false;
-          row.manuallyRemoved=true;
           excluded.add(number);
         }
       }

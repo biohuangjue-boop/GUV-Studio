@@ -273,7 +273,7 @@ window.GUVReviewFlow=function(study){
     return ["接回力度 "+GUVStability.strengthText(strength),"时间入选条件 · "+GUVStability.hint(s.stability||"off"),s.clearOnly?"只要清晰单球（"+GUVStrict.names[GUVStrict.normalize(s.clearStrictness)]+"）":"全部形态",limits.join(" / "),"追踪 "+(tracking[s.trackingFit]||s.trackingFit),refs,
       namePolicy(s.regionPolicy)+(s.regionPolicy?.channelName?" · 备用":" · ")+"内宽、外宽、间隔 "+(s.regionWidths||def.regionWidths).join(" / ")+" px",
       overrides.length?overrides.join("，"):"自动检测与测量",GUVRelink.summary(s.relink||def.relink),
-      s.topN?"每视野固定最多 "+s.topN+" 颗可靠轨迹 · "+GUVQuality.description(s.quality):"数量不限"].join(" · ");
+      s.topN?GUVReliable.ruleLabel(s.topN)+" · "+GUVQuality.description(s.quality):"不优选"].join(" · ");
   }
   // Compare the displayed draft with the immutable version, independently of
   // the planner. A new preview value need not imply any new image processing.
@@ -288,7 +288,7 @@ window.GUVReviewFlow=function(study){
     add("只选清晰单球",def.clearOnly,s.clearOnly,v=>v?"开启":"关闭");
     add("严格度",def.clearStrictness,s.clearStrictness,k=>GUVStrict.names[k]||k);
     add("稳定性",def.stability,s.stability,GUVStability.hint);
-    add("优选数",def.topN,s.topN,v=>v||"不限");
+    add("质量优选",def.topN,s.topN,GUVReliable.ruleLabel);
     add("质量标准",def.quality,s.quality,GUVQuality.description);
     add("统计范围",def.cohort,s.cohort,c=>{
       const title={all:"逐帧选球",since:"逐帧统计起点",anchor:"入组向后",reference:"入组全段",forward:"从指定帧重新追踪"};
@@ -319,7 +319,7 @@ window.GUVReviewFlow=function(study){
     if(changed("clearOnly")||changed("clearStrictness"))edits.push(s.clearOnly?"清晰单球 · "+GUVStrict.names[s.clearStrictness]:"全部形态");
     if(changed("ranges"))edits.push("等效直径 "+Object.entries(s.ranges).map(([u,[lo,hi]])=>(lo||0)+"–"+(hi||"不限")+" "+u).join(" / "));
     if(changed("quality")&&s.topN)edits.push(GUVQuality.description(s.quality));
-    if(changed("topN"))edits.push(s.topN?"每视野最多 "+s.topN+" 颗":"数量不限");
+    if(changed("topN"))edits.push(GUVReliable.ruleLabel(s.topN));
     if(changed("regionWidths"))edits.push((s.regionPolicy?.channelName?"备用":"膜区")+"内宽 / 外宽 / 间隔 "+s.regionWidths.join(" / ")+" px");
     if(changed("regionPolicy"))edits.push(namePolicy(s.regionPolicy));
     if(changed("trackingFit"))edits.push("匹配 "+tracking[s.trackingFit]);

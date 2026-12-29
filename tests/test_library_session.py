@@ -85,6 +85,7 @@ class LibrarySessionTests(unittest.TestCase):
         for name, kind in [
             ("library.html", "text/html"),
             ("library.js", "text/javascript"),
+            ("ranking_rule.js", "text/javascript"),
             ("library.css", "text/css"),
         ]:
             status, headers, data = self.request("GET", self.tab + name)

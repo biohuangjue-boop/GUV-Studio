@@ -101,6 +101,9 @@ def execute(scope, task, params, progress, stop):
         progress(0, 0, "核对试跑项目和本机原图")
         return _extend(scope, params["project"], workers, progress, stop)
     require(task == "guv_analyze", "未知的计算任务。")
+    from guvstudio.selection.ranking_rule import from_agent
+
+    sample = from_agent(params)
     progress(0, 0, "检查原图和通道")
     info = _inspect(scope, params["source"])
     src = info.source
@@ -142,7 +145,7 @@ def execute(scope, task, params, progress, stop):
         stability=params.get("stability", "balanced"),
         region_widths=widths,
         relink=relink_settings(params.get("relink_level", 5)),
-        top_n=params.get("top_n"),
+        top_n=sample,
         quality=dict(
             tracking=params.get("quality_tracking", 60),
             edge=params.get("quality_edge", 32),

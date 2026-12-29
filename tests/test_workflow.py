@@ -359,6 +359,49 @@ class Workflow(unittest.TestCase):
             self.assertIn("25 ∶ 65 ∶ 10", (folder / "index.html").read_text("utf8"))
             self.assertEqual(load_project(root).study["confirmedRoster"], load_project(out).study["confirmedRoster"])
 
+    def test_live_ranking_rules_reach_exports_without_rereading_images(self):
+        from guvstudio.selection.best_tracks import AUDIT_NAME
+        from guvstudio.selection.ranking_rule import label
+
+        before = (self.full / "data/study.js").read_bytes()
+        previous = None
+        for rule in [dict(mode="percent", value=33.3), dict(mode="score", value=0),
+                     dict(mode="score", value=1000)]:
+            with self.subTest(rule=rule), patch(
+                "guvstudio.imaging.sources.source_data", side_effect=AssertionError("reread original")
+            ):
+                filters = dict(
+                    topN=rule, clearOnly=False, clearStrictness="standard", stability="off",
+                    cohort=dict(mode="all"), ranges={"µm": [0, 0]},
+                )
+                self.assertEqual(plan_update(read_context(self.full), settings(**filters)).kind, "filter")
+                result = apply(self.full, dict(action="confirm", selection=filters))
+                folder = result / "正式统计"
+                report = json.loads((folder / "统计设置.json").read_text("utf8"))
+                self.assertEqual(report["selectionRule"], rule)
+                self.assertEqual(load_project(result).study["simpleAnalysis"]["topN"], rule)
+                decision = report["fields"][0]["selection"]["selectionRule"]
+                audit = rows(folder / AUDIT_NAME)
+                scores = [(item["GUV编号"], item["名次"], item["综合分(千分)"]) for item in audit]
+                if previous is not None:
+                    self.assertEqual(scores, previous)
+                previous = scores
+                eligible = [int(score) for _, rank, score in scores if rank]
+                wanted = ((len(eligible) * 333 + 999) // 1000 if rule["mode"] == "percent"
+                          else sum(v >= rule["value"] for v in eligible))
+                self.assertEqual(decision["eligible"], len(eligible))
+                self.assertEqual(decision["automatic"], wanted)
+                self.assertEqual(sum(item["自动入选"] == "是" for item in audit), wanted)
+                self.assertEqual(rows(result / "results" / AUDIT_NAME), audit)
+                counts = rows(folder / FILES["counts"])
+                self.assertTrue(counts)
+                for row in counts:
+                    self.assertEqual(row["优选规则"], label(rule))
+                    self.assertEqual(int(row["本视野可排名编号数"]), len(eligible))
+                    self.assertEqual(int(row["自动入选编号数"]), wanted)
+                self.assertNotIn("None 条", (folder / "index.html").read_text("utf8"))
+        self.assertEqual(before, (self.full / "data/study.js").read_bytes())
+
     def test_top_n_and_manual_reintroduction(self):
         limited = apply(self.full, settings(topN=2))
         version = apply(limited, dict(action="confirm"))

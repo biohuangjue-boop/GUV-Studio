@@ -24,6 +24,7 @@ from guvstudio.reporting.confirmed_stats import (
 )
 from guvstudio.reporting.region_audit import method as region_method
 from guvstudio.selection import quality as quality_rules
+from guvstudio.selection import ranking_rule
 from guvstudio.selection.best_tracks import (
     AUDIT_HEADERS,
     AUDIT_NAME,
@@ -582,7 +583,7 @@ def _write_field(
         quartiles = np.percentile(measured_d, [25, 50, 75]).tolist() if measured_d else [None] * 3
         n_used = len(measured_d)
         n_stable = counts["stable"] if assessable else None
-        extra = [top_n, len(fixed), len(fixed) - counts["selected"]] if fixed is not None else []
+        extra = [ranking["requested"], len(fixed), len(fixed) - counts["selected"]] if fixed is not None else []
         writers["counts"].writerow(
             [
                 *row_base,
@@ -609,6 +610,8 @@ def _write_field(
                 STABILITY_LABELS[stability],
                 counts["stabilityDeferred"],
                 len(observations) - counts["selected"] - counts["stabilityDeferred"],
+                *([ranking_rule.label(top_n), ranking["eligible"], len(ranking["selected"])]
+                  if ranking is not None else []),
             ]
         )
         other = len(observations) - counts["selected"] - counts["stabilityDeferred"]
@@ -697,7 +700,8 @@ def _write_field(
     )
     if ranking is not None:
         report["selection"].update(
-            targetCount=top_n,
+            targetCount=ranking["requested"],
+            selectionRule=ranking["selectionRule"],
             eligibleTrackCount=ranking["eligible"],
             selectedTrackCount=len(fixed),
             fixedTrackIds=fixed,
@@ -805,7 +809,8 @@ def _write_index(
             scope = f"从第 {s['referenceFrame']} 帧向后 · 固定 {s['referenceCount']} 个编号"
         if top_n is not None:
             scope += (
-                f" · 优选 {s['selectedTrackCount']}/{top_n} 个固定编号（合格 {s['eligibleTrackCount']} 个）"
+                f" · {ranking_rule.label(top_n)} · 可排名 {s['eligibleTrackCount']} 条"
+                f" · 自动入选 {s['selectionRule']['automatic']} 条 · 最终名单 {s['selectedTrackCount']} 条"
             )
         if s["excludedIds"]:
             scope += f" · 手动移除 {len(s['excludedIds'])} 个编号"
@@ -832,7 +837,7 @@ def _write_index(
         tables += "<li>" + link("../results/成像参数.csv", "成像参数（所有原始帧与定量通道）") + "</li>"
     tables += "<li>" + link(FRAME_COUNTS, "当帧清晰单球与入选轨迹对照") + "</li>"
     if top_n is not None:
-        tables += "<li>" + link(AUDIT_NAME, "固定数量选球排名与证据") + "</li>"
+        tables += "<li>" + link(AUDIT_NAME, "轨迹评分、排名与入选原因") + "</li>"
     tables += "<li>" + link("统计设置.json", "统计设置与口径") + "</li>"
     reference_section = ""
     if references:
@@ -849,24 +854,23 @@ def _write_index(
     membership_note = (
         "每帧入选数包含当帧有实测位置、跨帧身份待定的候选。稳定数只含本帧身份明确、在相邻原始帧也有合格同号观测的对象。形态开关同样作用于相邻帧。"
         if top_n is None
-        else "每视野固定最多指定数量的编号，缺测及不符合证据要求的帧留空。相邻两个原始帧均纳入该编号时计为稳定。"
-        "关闭“仅清晰单球”后允许有边缘证据的非圆轮廓，仍排除重叠、身份待定、弱边缘和瞬时折返疑点。"
-        "单帧视野无法评估连续性。综合分用于同视野候选排序，不能解释为身份正确的概率。"
+        else "每个视野独立排名。仅统计名单内各帧的有效观测，缺测留空。相邻两帧都有同号合格观测时计为稳定。"
     )
     if stability != "off":
         membership_note = (
             f"稳定性筛选为{STABILITY_LABELS[stability]}。{STABILITY_METHOD[stability]} "
-            "先在所选统计时段内判断同号实测段，再应用大小、对照帧和固定编号数。"
+            "先检查连续性、直径和入组帧，再应用所选的优选规则。"
             "单帧视野保留其余证据合格的实测，稳定性标为无法判断。单帧优选只比较边界分。"
         )
     ranking_note = (
         ""
         if top_n is None
-        else "<details><summary>固定编号的评分与折返检查</summary>"
+        else f"<p>{ranking_rule.label(top_n)}。{ranking_rule.note(top_n)}</p><details><summary>评分与同分规则</summary>"
         "<p>追踪连续性评分包括合格帧覆盖率（50%）、相邻原始帧对占比（30%）和可信连续段中的合格帧占比（20%）。异常位置跳变会降低追踪分。"
         "边缘由平均边缘覆盖率（75%）和一减平均最大缺口比例（25%）组成。"
         f"{quality_rules.describe(quality)}"
-        "荧光强度及其变化不参与评分。</p><p>" + escape(METHOD["motion"]) + "</p></details>"
+        "荧光强度不参与评分。分数不代表身份正确的概率。</p><p>"
+        + escape(METHOD["tieBreak"]) + "</p><p>" + escape(METHOD["motion"]) + "</p></details>"
     )
     (stage / "index.html").write_text(
         f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -980,6 +984,8 @@ def write_results(
                         extra.extend("主通道" + region_signal.HEADERS[j] for j in fluor.ZONE_OFFSETS)
                 if key == "counts":
                     extra.extend(["稳定暂缓数", "其他未入选数"])
+                    if top_n is not None:
+                        extra.extend(["优选规则", "本视野可排名编号数", "自动入选编号数"])
                 if key == "signals" and writers["has_regions"]:
                     extra.extend(
                         [
@@ -1054,7 +1060,7 @@ def write_results(
             if sel["mode"] == "reference":
                 title += f" · 对照第 {sel['referenceFrame']} 帧（{sel['referenceCount']} 个编号）"
             if top_n is not None:
-                title += f" · 固定 {sel['selectedTrackCount']}/{top_n}"
+                title += f" · {ranking_rule.label(top_n)} · 入选 {sel['selectedTrackCount']} 条"
             if r["sizeMethod"] == "最佳拟合圆":
                 title += " · 最佳拟合圆"
             if stability != "off":
@@ -1141,6 +1147,8 @@ def write_results(
                     **(
                         {
                             "trackRanking": quality_rules.method(METHOD, options.get("quality")),
+                            "selectionRule": dict(zip(("mode", "value"), ranking_rule.parts(top_n), strict=True)),
+                            "selectionMethod": ranking_rule.note(top_n),
                             "quality": quality_rules.normalize(options.get("quality")),
                         }
                         if top_n is not None
@@ -1149,7 +1157,7 @@ def write_results(
                     counts=(
                         "先按统计时间窗内的同号实测判断稳定段。逐帧按当帧大小，固定对照群仅在对照帧定大小与成员。启用时稳定暂缓与其他未入选分别计数。"
                         if stability != "off"
-                        else "固定数量只计实际入选编号的合格观测，缺帧不补位；全场逐帧按大小，对照组仅在对照帧定大小。"
+                        else "优选名单只计合格观测，缺帧不补位。全场按当帧直径筛选，固定入组只检查入组帧的直径。"
                         if top_n is not None
                         else "逐帧模式按当帧实测等效直径闭区间筛选；对照帧固定编号模式按对照帧大小和形态确定成员。各帧继续应用清晰开关。待定身份计入当帧总数。"
                     ),

@@ -25,7 +25,7 @@ PARAMETERS = {
     "clearOnly": "清晰单球",
     "clearStrictness": "单球筛选力度",
     "stability": "轨迹稳定性",
-    "topN": "优选数",
+    "topN": "优选方式与数值",
     "quality": "质量标准",
     "cohort": "统计范围",
     "trackingFit": "追踪匹配",

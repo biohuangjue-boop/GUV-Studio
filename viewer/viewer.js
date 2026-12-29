@@ -36,7 +36,7 @@ function start(study) {
       active("flow-clear")?(en?"Clear only":"仅清晰单球"):(en?"All shapes":"不限形状"),
       value("flow-admission")!=="off"?$("flow-admission").selectedOptions[0]?.textContent:"",
       (en?"Linking ":"断轨接回 ")+value("tracking-strength")+"/12",
-      active("top-enabled")?(en?"Top ":"优选前 ")+value("top-limit"):""
+      active("top-enabled")?caption(GUVReliable.ruleLabel(flow.getTop())):""
     ];
     chip.textContent=labels.filter(Boolean).join("   ·   ");
   }
@@ -780,7 +780,7 @@ function start(study) {
       $("stability-guide").hidden=!(pick.missingProfile||pick.replay.pending||mode==="trajectory"||bracket);
       $("selection-count").textContent=line.outside?"当帧清晰 "+line.clearCount+" 颗 · 本帧早于第 "+pick.windowStart+" 帧，不参与本组统计":pick.pending?"入选数待计算":(preview?"预览 · ":"")+"第 "+frame.sourceFrame+" 帧 · 入选 "+line.count+" 颗 · 当帧清晰 "+(line.clearCount??"—")+" 颗 · 检出 "+frame.objects.length+" 颗"+(mode!=="off"?" · 稳定性不足 "+line.waiting+" 颗":"")+
         (pick.windowStart&&pick.t===null?" · 从第 "+pick.windowStart+" 帧起逐帧统计":"")+
-        (ranking?" · 已选编号 "+ranking.selected.length+" / 目标 "+ranking.target+(pick.t!==null?"（对照第 "+pick.t+" 帧）":""):
+        (ranking?" · "+GUVReliable.caption(ranking)+(pick.t!==null?"（对照第 "+pick.t+" 帧）":""):
           pick.t!==null?" · 第 "+pick.t+" 帧入组 "+pick.members+" 个编号":
           state.field.frames.length>1?(pick.windowStart?" · 窗口内入选 ":" · 本视野全段入选 ")+pick.selectedIdCount+" 个编号":"");
       const unresolved=frame.contactRegions?.length||0;
@@ -1591,7 +1591,8 @@ function start(study) {
     poolButton=(s,ranking,locked)=>{
       if(!ranking||limitsOn(s))previousLimits=null;
       broaden.hidden=locked||!ranking||ranking.pending||(!previousLimits&&
-        (!limitsOn(s)||ranking.automatic>=ranking.target));
+        (!limitsOn(s)||ranking.selectionRule.mode!=="count"||ranking.automatic>=ranking.target||
+          !ranking.rows.some(x=>["shape","reference_shape","stability","reference_stability","measurement","short"].includes(x.reason))));
       broaden.textContent=previousLimits?"恢复形态和帧数限制":"取消形态和帧数限制";
       broaden.dataset.tip=previousLimits?"恢复刚才的清晰单球、最少实测帧和两项最低比例设置。":
         "在所有视野关闭清晰单球、连续帧和两项最低比例限制，按分数重新排名。保留直径范围、入组帧、评分权重和手动名单。不会重新找球。";
@@ -1734,7 +1735,7 @@ function start(study) {
       if(GUVStrict.valid(input.get("clearStrictness")))s.clearStrictness=input.get("clearStrictness");
       if(["0","1"].includes(input.get("clear")))s.clearOnly=input.get("clear")==="1";
       if(["recommended","adaptive","conservative","legacy"].includes(input.get("fit")))s.trackingFit=input.get("fit");
-      if(input.has("topN")&&(input.get("topN")==="0"||GUVReliable.valid(Number(input.get("topN")))))s.topN=GUVReliable.value(Number(input.get("topN")));
+      if(input.has("topN")){const rule=GUVReliable.parse(input.get("topN"));if(rule!==undefined)s.topN=rule;}
       if(input.has("quality"))s.quality=json("quality",GUVQuality.valid)||s.quality;
       if(input.has("relink"))s.relink=json("relink",GUVRelink.valid)||s.relink;
       if(input.has("regionWidths"))s.regionWidths=json("regionWidths",GUVBands.valid)||s.regionWidths;
@@ -1820,7 +1821,7 @@ function start(study) {
       for(const id of ["flow-clear","tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=!!shift;
       bars.lock(!!shift);
       $("clear-strictness").disabled=$("flow-clear").disabled||!visible.clearOnly;
-      if(changed||pendingChanged||topControls.get()!==n){
+      if(changed||pendingChanged||!flow.same(topControls.get(),n)){
         flow.setTop(n,visible.quality);
         if(pending?.issue!=="topN")topControls.set(n,visible.quality);
         flow.setShape(visible.clearOnly,visible.clearStrictness);flow.setTracking(visible.stability,visible.relink);flow.setRanges(visible.ranges);flow.setScope(visible.cohort,visible.trackingFit);flow.setStrategy(visible.strategy);
@@ -1830,13 +1831,13 @@ function start(study) {
       apply.hidden=!!live||!flow.online||!!shift||(!pending&&flow.stage!=="trial");
       apply.disabled=false;
       const issue=pending?.incomplete?(pending.issue||"tuning"):null;
-      apply.textContent=issue==="expert"||issue==="tuning"?"检查高级设置":issue==="regions"?"检查膜区设置":issue==="range"?"检查直径范围":issue==="topN"?"检查每视野目标数":
+      apply.textContent=issue==="expert"||issue==="tuning"?"检查高级设置":issue==="regions"?"检查膜区设置":issue==="range"?"检查直径范围":issue==="topN"?"检查优选数值":
         flow.stage==="trial"?"运行全段并复核":"保存新版本并复核";
       const planNeeded=!shift&&!issue&&draft&&!live;
       const workers=$("expert-workers");
       planner.update(planNeeded&&flow.online&&workers.checkValidity()?
         {...draft,action:"full",trialFrames:null,workers:workers.valueAsNumber}:null,
-        planNeeded?flow.impact(draft):live?"仅更新筛选 · 沿用已有编号和实测，无需读取原图。":"",
+        planNeeded?flow.impact(draft):"",
         planNeeded?apply:null,planNeeded?flow.workKind(draft):"");
       updateRegionSample();
       const oldMaximum=GUVStability.strengthNumber(flow.def.relink)>=10&&study.fields.some(f=>f.candidateMode!=="free_outline"&&f.frames.length>=3&&!f.bracketRecovery?.enabled);
@@ -1859,14 +1860,14 @@ function start(study) {
       $("flow-title").textContent=(shift?"已有新结果":issue?"参数待检查":live?"筛选预览":pending?"待更新":edited?"名单已调整":shapeEdit?"形状统计已改":eventEdit?"事件设置已改":title[flow.stage]||"全段复核")+(flow.online?"":" · 离线");
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
       $("flow-context").textContent=!flow.online?"从桌面程序打开可生成正式统计":shift?"":issue?"修正后可继续":
-        live?"筛选即时生效":pending?"主图保留本版实测":flow.stage==="trial"?"全段运行后可编辑名单":
+        live?"名单已更新，沿用原测量":pending?"主图保留本版实测":flow.stage==="trial"?"全段运行后可编辑名单":
         edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
       $("export-menu").hidden=!model && !document.querySelector("#export-menu :is(a,button):not([hidden])");
-      $("flow-title").dataset.tip=flow.online?"确认后按当前名单另存统计。":"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
+      $("flow-title").dataset.tip=flow.online?(live?"仅更新筛选 · 沿用已有编号和实测，无需读取原图。确认后按当前名单另存统计。":"确认后按当前名单另存统计。"):"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
       $("flow-results").textContent=previousSizeRule?"查看旧版统计":eventEdit?"已保存的统计":"正式统计";
       confirm.hidden=!model||!flow.online||(!!pending&&!live)||(flow.confirmed&&!previousSizeRule&&!live&&!edited&&!eventEdit&&model.hasGroup&&!model.needsPaired);
-      confirm.textContent=live?"确认当前筛选并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
+      confirm.textContent=live?"确认并生成统计":previousSizeRule&&flow.confirmed?"按等效直径重新生成统计":flow.confirmed&&model?.needsPaired&&!edited&&!eventEdit?"更新配对统计":flow.confirmed&&(edited||eventEdit)?"重新生成正式统计":"生成正式统计";
       confirm.disabled=confirm.hidden||!eventReview?.valid();
       contourEditor?.refresh();
       $("flow-use-saved").hidden=!pending&&!shapeEdit;
@@ -1878,7 +1879,7 @@ function start(study) {
         issue==="expert"?"请检查分析设置中的帧号或参数范围。":
         issue==="regions"?"请检查膜区宽度和间隔。":
         issue==="range"?"请检查直径范围，最大值填 0 表示不限。":
-        issue==="topN"?"每视野目标数需为 1–500 的整数。":
+        issue==="topN"?topControls.error():
         issue?"请补全分析设置中的参数。":
         draft&&flow.rebuildScope(draft.cohort)?"当前显示已保存的编号和范围。更新后按新范围重读原图并建立编号。":
         draft&&flow.online&&flow.same(widths,study.simpleAnalysis.previousRegions?.widths)&&flow.same(visible.regionPolicy,study.simpleAnalysis.previousRegions?.regionPolicy||{channelName:"",adaptive:false})?"当前显示原读数。应用后优先恢复上一组。":

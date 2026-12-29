@@ -180,8 +180,10 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
 | 清晰单球 | `clear_only` 和 `clarity` | 是否只选清晰单球，宽松 relaxed、标准 standard、严格 strict |
 | 面积边界 | `area_boundary` | 跟随策略 follow、亮带内缘 inner_rim、膜峰 rim、外侧强度边缘 disk。具体取决于所选轮廓方法 |
 | 采样区域 | `membrane_in_px`、`membrane_out_px`、`interior_gap_px` | 膜内宽、膜外宽、与内部的间隔，均为原图像素。默认各 1.5，允许 0–20，步长 0.5。内外宽不得同时为 0 |
+| 质量优选，三选一 | `top_n`、`top_percent`、`min_score` | 每个视野独立计算。数量 1–500 为整数，比例 0.1–100 最多一位小数，最低分 0–1000 为整数。三个参数都省略时关闭优选。 |
+| 比例和分数示例 | `top_percent=20` 或 `min_score=700` | 前者对可排名数向上取整，93 条保留 19 条。后者保留所有综合分 ≥ 700 的轨迹。分数为 0 的阈值会保留全部可排名轨迹。数量和比例按名次处理同分。 |
 | 优选权重 | `quality_tracking`、`quality_edge`、`quality_measurement` | 追踪、边缘、尺寸实测的相对权重，默认 60、32、8。各取整数 0–100，不能全为 0 |
-| 优选门槛 | `quality_min_coverage`、`quality_min_measured` | 合格帧占窗口的百分比、有效尺寸实测占合格帧的百分比，整数 0–100，默认 0、0。没有最低评分，不强制相邻帧。另设的清晰度、连续性、大小和入组规则仍生效。仅在启用优选时影响名单 |
+| 优选门槛 | `quality_min_coverage`、`quality_min_measured` | 合格帧占窗口的百分比、有效尺寸实测占合格帧的百分比，整数 0–100，默认 0、0。只有显式设置 `min_score` 才按综合分设下限。另设的清晰度、连续性、大小和入组规则仍生效。仅在启用优选时影响名单 |
 | 计算资源 | `workers` | 单次任务的进程上限，默认沿用 `--max-workers`（默认 4，可指定 1–32）。此上限与桌面项目栏分开，独立进程同时提交多项任务时开销会叠加 |
 
 `mode="full"` 表示从原图全跑。已有试跑时用 `guv_extend_trial`，传入 `project` 和新的 `request_id`。请求编号由客户端生成，同一组根目录、进程上限和参数重试时使用相同编号即可取回任务。任务描述和进度保存在 `%LOCALAPPDATA%\GUV Studio\Agent任务`，其中可能有原图相对名称。变更设置或重新分析时换用新编号。

@@ -16,6 +16,8 @@ from guvstudio import updates
 from guvstudio.core.geometry import fixed_guv_id
 from guvstudio.desktop.clear_strictness_ui import StrictnessPicker
 from guvstudio.desktop.help_text import heading, hint
+from guvstudio.desktop import ranking_ui
+from guvstudio.selection import ranking_rule
 from guvstudio.desktop.jobs import RunSettings, resolved_cohort, run_snapshot, saved_settings
 from guvstudio.desktop.layout import ScrollCard, logo, styles
 from guvstudio.desktop.preview import FrameOverlay
@@ -208,6 +210,9 @@ class SimplePanel(ttk.Frame):
         hint(self.share_button, "在项目旁生成 ZIP，包含复核页面、测量数据和已保存统计。分享前请核对接收人。")
         hint(self.folder_result_button, lambda: f"本版实际保存位置\n{self.finished}" if self.finished else "")
         self.build_body()
+        from guvstudio.desktop.icons import decorate
+
+        decorate(self)
         self.settings_card.protect_values()
         self.data_card.protect_values()
         self.clear_only.trace_add("write", self.setting_changed)
@@ -542,21 +547,14 @@ class SimplePanel(ttk.Frame):
         self.profile_box.pack(fill="x")
         self.profile_box.bind("<<ComboboxSelected>>", self.setting_changed)
         ranked = ttk.Frame(self.more, style="Card.TFrame")
-        ranked.pack(fill="x", pady=(6, 2))
-        self.top_box = ui.Checkbutton(ranked, text="按质量取前", variable=self.limit_enabled)
-        self.top_box.pack(side="left")
-        top_help = (
-            "每个视野按综合分取前 N 个编号。\n"
-            "先应用上面的筛选条件。默认不设最低分，优先考虑追踪连续、边界完整和有实测尺寸的轨迹。\n"
-            "同一帧可能只有部分编号出现。复核页可查看分数、调整权重和数量。"
-        )
-        hint(self.top_box, top_help)
-        self.top_entry = ttk.Spinbox(
-            ranked, from_=1, to=500, width=4, textvariable=self.limit_value, state="disabled"
-        )
-        self.top_entry.pack(side="left", padx=4)
-        hint(self.top_entry, top_help)
-        ui.Label(ranked, text="颗 / 视野", style="Card.TLabel").pack(side="left")
+        ranked.pack(after=self.scope_box, fill="x", pady=(8, 3))
+        self.top_box = ui.Checkbutton(ranked, text="按质量优选", variable=self.limit_enabled)
+        self.top_box.pack(anchor="w")
+        hint(self.top_box, ranking_ui.HELP)
+        self.rank_input = ranking_ui.RankingInput(ranked, self.limit_enabled, self.limit_value, card=True)
+        if self.limit_enabled.get():
+            self.rank_input.pack(fill="x", pady=(3, 0))
+        self.top_entry = self.rank_input.entry
         app.set_regions(app.region_widths)
         self.region_button = ui.Button(
             self.more, textvariable=app.region_caption, style="Action.TButton", command=app.edit_regions
@@ -937,14 +935,7 @@ class SimplePanel(ttk.Frame):
         self.setting_changed()
 
     def quality_limit(self):
-        if not self.limit_enabled.get():
-            return None
-        from guvstudio.selection.best_tracks import validate_limit
-
-        try:
-            return validate_limit(int(self.limit_value.get()))
-        except ValueError as exc:
-            raise ValueError("每个视野的选球数请输入 1 至 500 的整数。") from exc
+        return self.rank_input.get()
 
     def run_settings(self, *, validate=False):
         try:
@@ -1145,7 +1136,11 @@ class SimplePanel(ttk.Frame):
         self.strength_box.configure(state="disabled" if busy else "normal")
         self.strictness.enable(self.clear_only.get() and not busy)
         self.count_box.configure(state="normal" if self.use_trial.get() and not busy else "disabled")
-        self.top_entry.configure(state="normal" if self.limit_enabled.get() and not busy else "disabled")
+        self.rank_input.lock(busy)
+        if self.limit_enabled.get() and not self.rank_input.winfo_manager():
+            self.rank_input.pack(fill="x", pady=(3, 0))
+        elif not self.limit_enabled.get():
+            self.rank_input.pack_forget()
         snapshot = self.run_settings()
         resume = self.can_continue_review()
         preview = self.use_trial.get() and (self.trial is None or self.finished is not None)
@@ -1154,17 +1149,17 @@ class SimplePanel(ttk.Frame):
             (
                 "清晰单球" if self.clear_only.get() else "不限形态",
                 self.admission_box.choices[self.admission_modes.index(self.stability)],
-                self.strength_label.get().split(" · ")[0] + " 接回"
+                f"接回力度 {self.strength_value.get()}"
                 if self.strength_label.get() != "自定义"
                 else "自定义接回",
-                f"优选 {self.limit_value.get()} 颗" if self.limit_enabled.get() else "数量不限",
+                self.rank_input.label(),
             )
         )
         self.parameter_summary.set(brief)
         title = "运行全段并复核"
-        note = "先检测和追踪全部目标。复核入选名单后再生成正式统计。"
+        note = "全段检测完成后，在复核页确认入选名单。"
         if not app.sources:
-            note = "新分析先添加文件。继续上次分析请点「打开项目」。"
+            note = "继续分析已有结果，请点「打开项目」。"
             if self.detached_trial:
                 title = "继续试跑复核"
                 note = "可在试跑复核页调整设置并运行全段"
@@ -1437,7 +1432,7 @@ class SimplePanel(ttk.Frame):
         self.manual_clarity = True
         self.quality = dict(snapshot.quality)
         self.limit_enabled.set(snapshot.top_n is not None)
-        self.limit_value.set(str(snapshot.top_n or 70))
+        self.rank_input.restore(snapshot.top_n)
         for unit, limits in snapshot.ranges.items():
             for var, value in zip(self.ranges[unit], limits):
                 var.set(str(value) if value else "")
@@ -1721,7 +1716,7 @@ class SimplePanel(ttk.Frame):
         if top_n is not None:
             from guvstudio.selection.best_tracks import rank
 
-            cache_key = (stable_key, top_n, lo, hi, target_ref, tuple(self.quality.items()))
+            cache_key = (stable_key, ranking_rule.parts(top_n), lo, hi, target_ref, tuple(self.quality.items()))
             if self.ranking_cache is None or self.ranking_cache[0] != cache_key:
                 ranking = rank(
                     work_field,
@@ -1812,7 +1807,8 @@ class SimplePanel(ttk.Frame):
                 pending = " · 身份待定" if provisional else ""
                 recovered = " · 弱边缘补检" if "弱边缘补检" in (obj[9] or "") else ""
                 self.track_label.configure(text=f"{guv} · 等效直径 {diameter} · {detail}{pending}{recovered}")
-        prefix = f"本试跑选入 {len(ranking['selected'])}/{top_n} 个编号 · " if ranked_rows is not None else ""
+        prefix = (f"{ranking_rule.label(top_n)} · 可排名 {ranking['eligible']} 条 · "
+                  f"试跑入选 {len(ranking['selected'])} 条 · " if ranked_rows is not None else "")
         count = f"检出 {len(frame['objects'])} · 入选 {selected} · 待定 {deferred} · 排除 {len(frame['objects']) - selected - deferred}"
         recovered = sum("弱边缘补检" in (obj[9] or "") for obj in frame["objects"])
         if recovered:

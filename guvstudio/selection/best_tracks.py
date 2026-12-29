@@ -7,6 +7,7 @@ from statistics import median
 
 from guvstudio.measurement.size import final_size, in_range
 from guvstudio.selection import quality as quality_rules
+from guvstudio.selection import ranking_rule
 from guvstudio.selection.clear_rules import LABELS as CLARITY
 from guvstudio.selection.clear_rules import evaluate, saved
 from guvstudio.selection.clear_rules import validate as validate_clarity
@@ -57,9 +58,7 @@ REASONS = {
 
 
 def validate_limit(value):
-    if value is not None and (type(value) is not int or not 1 <= value <= 500):
-        raise ValueError("固定数量应为每视野 1 至 500 个编号，或选择不限数量")
-    return value
+    return ranking_rule.normalize(value)
 
 
 def _finite(value):
@@ -209,7 +208,7 @@ def rank(
     validate_stability(stability)
     limit = validate_limit(top_n)
     if limit is None:
-        raise ValueError("计算固定数量排名需先指定目标数量")
+        raise ValueError("请先选择优选方式")
     frames = field["frames"]
     total = len(frames)
     profile = quality_rules.normalize(quality)
@@ -395,15 +394,18 @@ def rank(
             r["id"],
         ),
     )
+    decision = ranking_rule.decide(limit, eligible)
+    cutoff = decision["automatic"]
     for pos, r in enumerate(eligible, 1):
-        r.update(rank=pos, selected=pos <= limit)
-    selected = [r["id"] for r in eligible[:limit]]
+        r.update(rank=pos, selected=pos <= cutoff)
+    selected = [r["id"] for r in eligible[:cutoff]]
     members = set(selected)
     rejected = sorted((r for r in records.values() if not r["eligible"]), key=lambda r: r["id"])
     return dict(
         version=RANKING_VERSION,
         quality=profile,
-        requested=limit,
+        requested=decision["target"],
+        selectionRule=decision,
         selected=selected,
         eligible=len(eligible),
         totalFrames=total,
@@ -465,6 +467,11 @@ AUDIT_HEADERS = [
     "边缘覆盖有效帧数",
     "最大缺口有效帧数",
     "追踪可评价",
+    "优选方式",
+    "排名比例(%)",
+    "最低综合分(千分，含等于)",
+    "自动入选最低分(千分)",
+    "名额处同分",
 ]
 
 
@@ -484,6 +491,9 @@ def audit_rows(
     included_numbers = {int(x.rsplit("_G", 1)[1]) for x in included}
     final = (set(result["selected"]) - excluded_numbers) | included_numbers
     count = len(final)
+    rule = result["selectionRule"]
+    mode = rule["mode"]
+    outside = {"score": "低于最低分", "percent": "超出排名比例", "count": "名次超过目标数"}[mode]
     base = [
         field["key"],
         field.get("source", ""),
@@ -498,7 +508,7 @@ def audit_rows(
         result["minimumFrames"],
     ]
     for r in result["rows"]:
-        note = REASONS.get(r["reason"]) or ("入选" if r["selected"] else "名次超过目标数")
+        note = REASONS.get(r["reason"]) or ("入选" if r["selected"] else outside)
         if r["id"] in excluded_numbers:
             note = "复核时手动移除"
         elif r["id"] in included_numbers:
@@ -539,6 +549,11 @@ def audit_rows(
             r["edgeFrames"],
             r["gapFrames"],
             "是" if result["totalFrames"] > 1 else "否",
+            ranking_rule.LABELS[mode],
+            rule["value"] if mode == "percent" else None,
+            rule["value"] if mode == "score" else None,
+            rule["lowestSelectedScore"],
+            "是" if rule["boundaryTie"] else "否",
         ]
 
 

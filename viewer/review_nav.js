@@ -14,8 +14,14 @@
       "Reconnect interrupted tracks","Increase gap linking, then compare IDs before and after a gap. Nearby GUVs can be linked in error.", "追踪 串号 断轨 漏检 消失 tracking missing gaps lost ID"],
     ["flow-admission","filters","同一编号至少要出现几帧？","选择「单帧合格即可」可保留短轨迹。选「连续 2 帧」可排除只出现一次的目标。原始记录保留。",
       "Set the minimum number of frames","Choose 1 frame is enough to keep short tracks, or 2 in a row to exclude isolated detections. Original measurements are retained.", "连续 稳定性 短轨迹 排除只出现一帧的球 exclude one-frame detections stable support"],
-    ["top-enabled","filters","每个视野选出前 N 条轨迹","勾选「按质量优选」并填数量。先按当前条件筛选，再按综合分排名。点击「评分规则」看公式。",
-      "Keep the best N tracks in each field","Enable Rank by quality and enter a count. Ranking follows the current filters. Select Scoring for the formula.", "70 优选 排名 评分 打分 固定数量 阈值 threshold top quality score rank"],
+    ["top-enabled","filters","按数量、比例或最低分选球","勾选「按质量优选」，选择数量、比例或最低分。各视野独立排名。",
+      "Select by count, percentage or minimum score","Enable Rank by quality. Choose a count, percentage or minimum score for each field.", "70 优选 排名 评分 打分 固定数量 阈值 threshold top quality score rank"],
+    ["top-percent","filters","按排名比例选球","点「比例」，填要保留的百分比。每个视野按可排名数计算，向上取整。",
+      "Select a percentage","Choose Percentage and enter the share to keep. Each field rounds up separately.", "比例 百分比 前20% 排名前 top percent percentage share"],
+    ["top-score","filters","按最低分选球","点「最低分」，填 0–1000 分。恰好达标的轨迹也入选。",
+      "Set a minimum score","Choose Min score and enter a value from 0 to 1000. Ties at the minimum all qualify.", "阈值 分数线 最低分 分数门槛 score cutoff minimum score threshold"],
+    ["top-count","filters","按名次选前 N 条","点「数量」，填每个视野要保留的条数。可排名轨迹不足时全部保留。",
+      "Select a fixed count","Choose Count and enter how many tracks to keep per field. Keep all eligible tracks if there are fewer.", "排名数量 前几名 固定数量 count top n"],
     ["rank-formula","rank","查看评分公式和每个编号的得分","先开启优选。点分数核对打分，展开全部排名可看未入选原因。",
       "Check a score or formula","Select a score for its components. Open the full ranking for excluded IDs.", "评分 评分系统 权重 算法 阈值 入选少 为什么 threshold formula score ranking"],
     ["rank-why","rank","为什么整段入选数少于目标？","比较目标数和可排名数。点击「查看未入选的编号」逐条核对限制条件，放宽筛选前可先查原因。",
@@ -61,6 +67,7 @@
   const visibleTopic = ([id,panel]) => {
     const el = byId(id);
     if (!el || el.hidden) return false;
+    if (["top-count","top-percent","top-score"].includes(id) && !byId("top-enabled")?.checked) return false;
     if (panel === "rank") return !byId("rank-insight").hidden;
     if (panel === "filters") return !byId("selection-review").hidden;
     if (panel === "expert") return !byId("flow-tune").hidden;
@@ -108,6 +115,9 @@
       ids.push(...(frame?["rank-frame-detail","rank-why"]:["rank-why","rank-frame-detail"]),
         "top-review","top-enabled","flow-admission");
     }
+    if(/比例|百分比|百分之|[%％]|percent(?:age)?/.test(q))ids.push("top-percent","top-enabled");
+    if(/最低分|分数线|分数阈值|评分阈值|按分数|得分筛选|至少\d+分|(?:minimum|min)score|score(?:cutoff|threshold)/.test(q))ids.push("top-score","top-enabled");
+    if(/按数量|排名数量|固定数量|按名次|前几名|topn|fixedcount/.test(q))ids.push("top-count","top-enabled");
     if(score)ids.push("rank-formula","top-enabled");
     if(/^\d+$|[选前要取挑留](?:出|择)?\d+|(?:最好|最优)的?\d+|优选|固定数量|排[名序]/.test(q)||
        /\b(?:top|rank|ranking|best|select|keep)\b/.test(text)&&/\d+|\b(?:rank|ranking)\b/.test(text)){

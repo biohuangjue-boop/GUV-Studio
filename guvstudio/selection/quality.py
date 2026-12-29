@@ -102,9 +102,9 @@ def describe(raw=None):
         limits.append(f"可用帧数占统计时段至少 {p['minimumCoverage']}%")
     if p["minimumMeasured"]:
         limits.append(f"其中有尺寸实测的帧至少占 {p['minimumMeasured']}%")
-    screening = "，".join(limits) if limits else "无最低分、帧数比例或连续帧要求"
+    screening = "，".join(limits) if limits else "不限制可用帧和实测帧比例"
     return (
         f"追踪、边缘和尺寸实测的权重为 {p['tracking']} ∶ {p['edge']} ∶ {p['measurement']}。"
-        f"优选 v4 在当前筛选后按分数从高到低取前 N 个明确编号。{screening}。"
+        f"通过筛选且身份明确的轨迹参与排名。{screening}。"
         "位置跳变与折返只扣分。仅一帧时按边界分排名，无法评价追踪。"
     )

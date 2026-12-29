@@ -116,6 +116,7 @@ test("legacy library revision gains structured template, routes search, comparis
     entries.unshift(record);
     return ok({status:"done",record,job:1});
   };
+  w.eval(source("ranking_rule.js"));
   w.eval(source("library.js"));
   await nextTask();
   click("[data-version]");

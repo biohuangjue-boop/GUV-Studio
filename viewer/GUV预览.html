@@ -5,7 +5,7 @@
   <script defer src="review_words.js"></script>
   <script defer src="ui_locale.js"></script>
 <script src="review_workspace.js" defer></script>
-<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
+<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
 </head>
 <body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a> <a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a><button type="button" id="ui-language" translate="no" lang="en">English</button></nav></header>
 <p id="tuning-version" class="hint"></p><p id="guide"></p>
@@ -27,8 +27,8 @@
 </div>
 <p id="stability-guide" hidden></p>
 <details id="top-panel" class="top-ranking"><summary>按质量优选与排名 <span id="top-badge" class="hint"></span></summary>
-<div class="toolRow"><label><input id="top-enabled" data-tip="按当前试跑帧评分，每个视野取前 N 个编号，没有最低分。全段运行后用完整时段重新排名。" type="checkbox"> 按质量优选</label>
-<label id="top-limit-label" hidden>每视野前 <input id="top-limit" type="number" min="1" max="500" step="1" value="70" required> 颗</label>
+<div class="toolRow rank-line"><label class="rank-enable"><input id="top-enabled" data-tip="试跑只按已计算的帧评分。全段运行后重新排名。" type="checkbox"> 按质量优选</label>
+<div id="top-limit-label" hidden><input id="top-limit" type="number" min="1" max="500" step="1" value="70" required></div>
 <button type="button" id="score-help" aria-haspopup="dialog">评分说明</button></div>
 <small id="relink-extended" role="status" hidden></small>
 <details id="quality-controls" hidden></details>

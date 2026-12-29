@@ -197,7 +197,7 @@ def edit(panel, *, tracking_tab=False):
     from guvstudio.measurement.region_signal import DEFAULT
     from guvstudio.measurement.region_signal import normalize as normalize_regions
     from guvstudio.pipeline.smart_overrides import DETECTION_POLICIES, clarity_preset
-    from guvstudio.selection.best_tracks import validate_limit
+    from guvstudio.desktop import ranking_ui
     from guvstudio.selection.diameter_preview import validate_range
     from guvstudio.selection.track_control import relink_level, relink_settings
 
@@ -385,12 +385,14 @@ def edit(panel, *, tracking_tab=False):
     stability_levels = panel.admission_modes
     stable = combo(1, "轨迹入选", panel.admission_box.choices, stability_levels.index(panel.stability))
     limit = tk.BooleanVar(win, panel.limit_enabled.get())
-    ui.Checkbutton(body, text="按质量优选", variable=limit).grid(row=2, column=0, sticky="w")
+    rank_box = ui.Checkbutton(body, text="按质量优选", variable=limit)
+    rank_box.grid(row=2, column=0, sticky="w")
+    hint(rank_box, ranking_ui.HELP)
     top_n = tk.StringVar(win, panel.limit_value.get())
-    box = ttk.Spinbox(body, textvariable=top_n, from_=1, to=500, width=9)
-    box.grid(row=2, column=1, sticky="w")
-    limit.trace_add("write", lambda *_: box.configure(state="normal" if limit.get() else "disabled"))
-    limit.set(limit.get())
+    rank_input = ranking_ui.RankingInput(body, limit, top_n)
+    rank_input.set(panel.rank_input.mode, panel.limit_value.get())
+    rank_input.grid(row=2, column=1, sticky="ew")
+    limit.trace_add("write", lambda *_: rank_input.lock(False))
     sizes = {}
     for i, unit in enumerate(panel.units):
         label(3+i, f"等效直径范围 ({unit})")
@@ -430,7 +432,7 @@ def edit(panel, *, tracking_tab=False):
         strictness.set("standard")
         show_policy()
         limit.set(False)
-        top_n.set("70")
+        rank_input.restore(None)
         trial_count.set("3")
         for pair in sizes.values():
             for var in pair:
@@ -466,8 +468,7 @@ def edit(panel, *, tracking_tab=False):
         n = int(trial_count.get())
         if not 3 <= n <= 10:
             raise ValueError("试跑帧数请输入 3 至 10 的整数。")
-        if limit.get():
-            validate_limit(int(top_n.get()))
+        rank_input.get()
         ranges = {unit: validate_range(*(v.get().strip() or 0 for v in pair))
                   for unit, pair in sizes.items()}
         return strategy, target, relink, regions, n, ranges
@@ -494,7 +495,7 @@ def edit(panel, *, tracking_tab=False):
             panel.app.set_regions(regions)
             panel.trial_count.set(str(n))
             panel.limit_enabled.set(limit.get())
-            panel.limit_value.set(top_n.get() if limit.get() else (top_n.get().strip() or "70"))
+            panel.rank_input.set(rank_input.mode, top_n.get())
             panel.manual_clarity = manual
             panel.clear_only.set(clear.get())
             panel.strictness.set(strictness.get())
@@ -543,7 +544,7 @@ def edit(panel, *, tracking_tab=False):
                     current, strategy=strategy, fit=tuple(PROFILES)[profile.current()],
                     cohort=scope, relink=relink, clear=clear.get(), strictness=strictness.get(),
                     stability=stability_levels[stable.current()], ranges=ranges,
-                    top_n=int(top_n.get()) if limit.get() else None, regions=regions,
+                    top_n=rank_input.get(), regions=regions,
                 )
                 title, summary = draft.update_action(prior)
             except (ValueError, OverflowError):

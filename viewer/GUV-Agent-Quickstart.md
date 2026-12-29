@@ -1,6 +1,6 @@
 # 用 AI 调用 GUV Studio
 
-Windows 版，程序版本 1.58.5，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
+Windows 版，程序版本 1.58.6，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
 
 检查膜区时，先读项目参数 regionPolicy 和视野 region_sampling，再读单球观测的 sampling_px。请分别汇报多球、单球和备用依据，标出内部间隔缩短的帧。Agent 读取已保存的版本。修改分界请从桌面复核操作。
 
@@ -111,9 +111,10 @@ Join-Path 'D:\GUV\结果' $state.project
 | `clear_only`、`clarity` | 默认仅要清晰单球。清晰度可选 `relaxed` 宽松、`standard` 标准、`strict` 严格。 |
 | `stability` | 轨迹入选规则。`balanced` 至少连续 2 帧合格，`cautious` 连续 3 帧，`flexible` 允许中间隔一帧，`trajectory` 结合前后同号实测判断弱边缘，`off` 关闭。 |
 | `membrane_in_px`、`membrane_out_px`、`interior_gap_px` | 从边界向内、向外的膜带宽度及膜带与内部之间的间隔。始终用原图像素，默认各 1.5，范围 0–20，步长 0.5。内外宽不能同时为 0。 |
-| `top_n` | 可选，按质量限制优选轨迹数，1–500。不会保证每一帧恰有 N 个。 |
+| 质量优选，三选一 | `top_n`、`top_percent`、`min_score` | 每个视野独立计算。数量 1–500 为整数，比例 0.1–100 最多一位小数，最低分 0–1000 为整数。三个参数都省略时关闭优选。 |
+| 比例和分数示例 | `top_percent=20` 或 `min_score=700` | 前者对可排名数向上取整，93 条保留 19 条。后者保留所有综合分 ≥ 700 的轨迹。分数为 0 的阈值会保留全部可排名轨迹。数量和比例按名次处理同分。 |
 | `quality_tracking`、`quality_edge`、`quality_measurement` | 轨迹连续性、边界证据与尺寸实测的相对权重，默认 60、32、8，整数 0–100，不能全为 0。 |
-| `quality_min_coverage`、`quality_min_measured` | 优选门槛。合格帧占统计窗口的比例、有效尺寸实测占合格帧的比例，按 0–100 的整数百分数输入，默认 0、0。按分数排序取每个视野前 N 个明确编号。两项均为 0 时，无最低分、帧比例或相邻要求。另设的筛选仍有效，逐帧数量可小于 N。 |
+| `quality_min_coverage`、`quality_min_measured` | 参与排名前的可用帧比例和尺寸实测比例要求，均为 0–100 的整数百分数，默认 0。直径、入组和清晰度条件仍生效。 |
 | `workers` | 本次任务的并行进程上限，不能超过授权的 `--max-workers`。后者默认 4，可设 1–32。 |
 
 ## 结果怎么读

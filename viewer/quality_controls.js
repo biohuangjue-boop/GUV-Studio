@@ -28,7 +28,7 @@ window.GUVQuality=(()=>{
   function description(p){
     const {tracking:t,edge:e,measurement:m,minimumCoverage:c,minimumMeasured:s}=normalize(p);
     const limits=[c?"可用帧占比 ≥ "+c+"%":"",s?"其中尺寸实测 ≥ "+s+"%":""].filter(Boolean);
-    return "追踪 "+pct(t,t+e+m)+"% · 边缘 "+pct(e,t+e+m)+"% · 尺寸实测 "+pct(m,t+e+m)+"% · "+(limits.join(" · ")||"无额外门槛");
+    return "追踪 "+pct(t,t+e+m)+"% · 边缘 "+pct(e,t+e+m)+"% · 尺寸实测 "+pct(m,t+e+m)+"%"+(limits.length?" · "+limits.join(" · "):"");
   }
   function scores(p,row,rounded){
     const {tracking:t,edge:e,measurement:m}=p;
@@ -57,7 +57,7 @@ window.GUVQuality=(()=>{
     const select=make("select",label);select.id="quality-preset";
     choices.forEach(([key,text])=>select.add(new Option(text,key)));
     const custom=new Option("自定义…","custom");select.add(custom);
-    const toggle=make("button",picker,"调整权重与最低比例");toggle.type="button";toggle.className="quality-toggle";toggle.setAttribute("aria-controls",host.id);
+    const toggle=make("button",picker,"评分设置");toggle.type="button";toggle.className="quality-toggle";toggle.setAttribute("aria-controls",host.id);
     toggle.onclick=()=>{host.open=!host.open;};
     const back=make("button",host,"恢复默认评分");back.type="button";back.id="quality-reset";
     const clear=make("button",picker,"取消最低比例");clear.type="button";clear.id="quality-unlimit";
@@ -96,7 +96,7 @@ window.GUVQuality=(()=>{
       clear.hidden=!(current.minimumCoverage||current.minimumMeasured);
       const found=choices.find(([,,p])=>weightKeys.every(k=>p[k]===current[k]));
       select.value=found?.[0]||"custom";
-      heading.textContent="调整权重与最低比例";
+      heading.textContent="评分设置";
       toggle.setAttribute("aria-expanded",String(host.open));
       for(const key of keys){
         inputs[key].value=current[key];
@@ -104,7 +104,7 @@ window.GUVQuality=(()=>{
       }
       note.textContent=description(current);
     }
-    host.ontoggle=()=>{toggle.setAttribute("aria-expanded",String(host.open));toggle.textContent=host.open?"收起自定义":"调整权重与最低比例";};
+    host.ontoggle=()=>{toggle.setAttribute("aria-expanded",String(host.open));toggle.textContent=host.open?"收起评分设置":"评分设置";};
     select.onchange=()=>{
       if(select.value==="custom"){host.open=true;inputs.tracking.focus();return;}
       const choice=choices.find(([key])=>key===select.value);

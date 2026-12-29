@@ -54,6 +54,7 @@ async function page(t,options={}){
     click("#new-experiment");fill("#f-project",project);fill("#f-experiment","实验一");fill("#f-author","甲");
   }
   w.eval(fs.readFileSync(path.join(__dirname,"..","viewer","experiment_template.js"),"utf8"));
+  w.eval(fs.readFileSync(path.join(__dirname,"..","viewer","ranking_rule.js"),"utf8"));
   w.eval(source("js"));
   await wait();
   return {w,$,all,click,fill,start,records,requests,files,api};

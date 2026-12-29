@@ -461,7 +461,7 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
 
         if preview:
             (stage / "data").mkdir(parents=True)
-            for name in ["参数与追踪复核.html", "track_compare.css", "track_compare.js", "reliable_tracks.js"]:
+            for name in ["参数与追踪复核.html", "track_compare.css", "track_compare.js", "ranking_rule.js", "reliable_tracks.js"]:
                 copy(templates / name, stage / name)
             (stage / "index.html").write_text(
                 '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=参数与追踪复核.html"><a href="参数与追踪复核.html">打开前三帧小试</a>',

@@ -19,6 +19,29 @@ window.GUVLocale = (() => {
   // Translate whole structured messages, then their individual editable labels.
   // Captured names and values (file names, measured quantities, channel names) stay intact.
   const rules=[
+    [/^最终名单 (\d+)（对照第 (\d+) 帧）$/,"Final roster $1 (reference frame $2)"],
+    [/^可用帧数占统计时段至少 (\d+)%$/,"At least $1% of frames must be usable"],
+    [/^其中有尺寸实测的帧至少占 (\d+)%$/,"At least $1% of those frames need measured sizes"],
+    [/^可用帧数占统计时段至少 (\d+)%[,，]其中有尺寸实测的帧至少占 (\d+)%$/,"At least $1% of frames must be usable and $2% of those need measured sizes"],
+    [/^前 (\d+) 条$/,"Top $1"],
+    [/^前 ([\d.]+)%$/,"Top $1%"],
+    [/^综合分 ≥ (\d+) 分$/,"Score ≥ $1"],
+    [/^(\d+) × ([\d.]+)% → (\d+) 条（向上取整）$/,"$1 × $2% → $3 tracks (rounded up)"],
+    [/^低于最低分 (\d+) 条$/,"Below minimum $1"],
+    [/^达标 (\d+) 条$/,"Qualified $1"],
+    [/^可排名 (\d+) 条$/,"Eligible $1"],
+    [/^自动入选 (\d+) 条$/,"Auto-selected $1"],
+    [/^最终名单 (\d+) 条$/,"Final roster $1"],
+    [/^可排名最高分 (\d+)$/,"Highest eligible score $1"],
+    [/^自动入选最低分 (\d+)$/,"Lowest automatic score $1"],
+    [/^(\d+)–(\d+) 分 · 自动入选 (\d+) \/ (\d+)$/,"$1–$2 points · Auto-selected $3 / $4"],
+    [/^本视野共 (\d+) 条轨迹，已全部自动入选。$/,"All $1 tracks in this field were selected."],
+    [/^本帧未入选 (\d+) 颗(.*)$/,([,n,rest],t)=>"Excluded in this frame "+n+t(rest)],
+    [/^本帧计入 (\d+) \/ (\d+)$/,"In this frame $1 / $2"],
+    [/^手动加入 (\d+) 条$/,"Added manually $1"],
+    [/^手动移除 (\d+) 条，未递补$/,"Removed manually $1, no replacements"],
+    [/^质量优选　(.+)$/,([,v],t)=>"Ranking　"+t(v)],
+    [/^清晰单球筛除（(.+)）$/,([,why],t)=>"Failed clarity filter ("+why.split("、").map(t).join(", ")+")"],
     [/^(\d+) 帧$/,([,n])=>n+" frame"+(n==="1"?"":"s")],
     [/^第 (\d+) 帧$/,"Frame $1"],
     [/^第 (\d+) 名$/,"Rank $1"],
@@ -281,6 +304,8 @@ window.GUVLocale = (() => {
     const raw=original(node);
     if(typeof raw!=="string"||!raw)return;
     let text=translate(raw);
+    if(locale==="en"&&host.id==="top-prefix"&&raw==="前")text="Top";
+    if(locale==="en"&&host.id==="top-count")text="Count";
     if(host.closest(".metrics")&&locale==="en"&&raw.trim()==="帧")text="frames";
     if(host.tagName==="OPTION"){
       // HTML without an explicit value uses the label as its data. Freeze the source

@@ -170,6 +170,7 @@ class Ranking(unittest.TestCase):
         src = """
         global.window=global;
         require('./viewer/quality_controls.js');
+        require('./viewer/ranking_rule.js');
         require('./viewer/reliable_tracks.js');
         const cases=JSON.parse(require('fs').readFileSync(0,'utf8'));
         console.log(JSON.stringify(cases.map(({field:f,profile:p})=>{

@@ -22,7 +22,7 @@ function open(t,{pixels=[.2,.2],seed={version:"test",revision:0,value:{}},port=1
     sent.push(body);
     return deny?{ok:false,status:409}:{ok:true,json:async()=>({revision:body.revision+1})};
   };
-  for(const script of ["clear_rules","quality_controls","relink_review","reliable_tracks","stability_review","review_flow"])w.eval(read(script));
+  for(const script of ["clear_rules","quality_controls","relink_review","ranking_rule","reliable_tracks","stability_review","review_flow"])w.eval(read(script));
   const flow=w.GUVReviewFlow(w.GUV_STUDY);
   const panel=w.GUVBands.panel($("panel"),flow.def.regionWidths,(regionWidths,ok,regionPolicy)=>{
     if(ok)flow.storeDraft({...flow.def,regionWidths,regionPolicy});else flow.incomplete("regions");

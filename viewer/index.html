@@ -15,7 +15,7 @@
   <script src="data/study.js" defer></script>
   <script src="review_marks.js" defer></script>
   <script src="relink_review.js" defer></script>
-  <script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="reliable_tracks.js" defer></script>
+  <script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script>
   <script defer src="stability_review.js"></script><script src="review_flow.js" defer></script>
   <link rel="stylesheet" href="selection_review.css">
   <link rel="stylesheet" href="review_workspace.css">
@@ -395,20 +395,25 @@
               </div>
               <div class="chart-toolbar">
                 <label class="tracking-strength-control" data-tip="同一颗球丢了几帧或换了编号？&#10;提高力度可尝试接回中断的轨迹。相邻目标可能被误接，请核对缺口前后。缺测值不会用插值填充。">断轨接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
-                <label data-tip="怎样优选 70 个编号？&#10;先应用你选择的筛选条件，再按综合分取前 70 名。默认不设最低分或最低帧占比。每个视野单独排名，各帧只统计这些编号的可用记录。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
-                <label id="top-limit-label" data-inline-limit>每视野前 <input id="top-limit" type="number" aria-label="每视野优选编号数" min="1" max="500" step="1" value="70" required> 个</label>
+              </div>
+              <small id="relink-extended" role="status" hidden></small>
+              <div class="chart-toolbar rank-line">
+                <label class="rank-enable" data-tip="每个视野单独排名。先按直径、形态和帧数筛选，再按数量、比例或最低分确定名单。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
+                <div id="top-limit-label" data-inline-limit hidden><input id="top-limit" type="number" min="1" max="500" step="1" value="70" required></div>
                 <button type="button" class="soft" id="score-help" aria-haspopup="dialog">评分说明</button>
                 <a id="top-apply-link" href="#flow-panel" hidden>查看本次更新</a>
               </div>
-              <small id="relink-extended" role="status" hidden></small>
-<details id="quality-controls" hidden></details>
+              <details id="quality-controls" hidden></details>
             </div>
             <span id="selection-object"></span>
             <button type="button" hidden id="contact-check" class="soft" title="附近两个轮廓短暂合成一个后重新分开。点击回看接触前的图像，仅提示，不改变入选或打分。"></button>
           </div>
           <section id="rank-insight" aria-label="本视野质量排名" hidden>
             <div class="rank-overview"><strong id="rank-counts" role="status"></strong><span id="rank-frame"></span></div>
-            <button id="rank-frame-detail" type="button" aria-controls="top-review" hidden></button>
+            <div class="rank-explain">
+              <div id="rank-indicator" hidden></div>
+              <button id="rank-frame-detail" type="button" aria-controls="top-review" hidden></button>
+            </div>
             <div class="rank-evidence"><button type="button" id="rank-formula" aria-haspopup="dialog"></button><button type="button" id="rank-current" aria-haspopup="dialog" hidden></button></div>
             <p id="legacy-ranking-notice" class="hint" hidden>当前是新版评分预览。旧版的名单和分数保存在原结果的「正式统计」和「固定数量选球排名.csv」中，重新确认会生成新副本。</p>
             <div id="rank-short" hidden></div>
@@ -569,7 +574,7 @@
           <a id="open-count-link" download hidden>CSV · 逐帧全场计数</a>
           <a id="open-event-link" download hidden>CSV · 逐帧身份事件</a>
           <a id="relink-audit-file" href="results/断轨接回记录.csv" download hidden>CSV · 本版断轨接回记录</a>
-          <a id="top-audit-file" href="results/固定数量选球排名.csv" download hidden>CSV · 本版固定数量选球排名</a>
+          <a id="top-audit-file" href="results/固定数量选球排名.csv" download hidden>CSV · 已保存的轨迹排名</a>
           <a data-summary-export href="results/逐帧汇总.csv" download>CSV · 逐帧汇总</a>
           <a href="results/多通道荧光实测.csv" download>CSV · 多通道逐球实测</a>
           <a data-summary-export href="results/多通道逐帧汇总.csv" download>CSV · 多通道逐帧汇总</a>

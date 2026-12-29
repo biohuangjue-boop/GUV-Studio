@@ -269,7 +269,7 @@
   const settingNames={trackingFit:"追踪拟合",trackingStrength:"追踪力度",shapeMode:"形状统计",regionWidths:"膜区宽度",
     regionCalibration:"智能分界依据",regionPolicy:"逐视野分界与小球自适应",
     cohort:"入组范围",stability:"稳定程度",relink:"断轨接回",clearStrictness:"单球筛选力度",clearOnly:"仅清晰单球",
-    eventDetection:"事件识别",quality:"质量偏好",topN:"优选数量",strategy:"识别策略",ranges:"大小范围"};
+    eventDetection:"事件识别",quality:"质量偏好",topN:"质量优选",strategy:"识别策略",ranges:"大小范围"};
   const fieldSettings={key:"视野编号",format:"格式",locator:"定位通道",strategy:"分割模式",boundary:"面积边界",
     tracking:"追踪方案",signalUnit:"信号单位"};
   function acquisitionRows(a){
@@ -280,6 +280,7 @@
     const data=Object.entries(a?.parameters||{});
     if(a?.eventCounts!=null)data.push(["事件计数",a.eventCounts]);
     return data.filter(([,v])=>v!=null).map(([k,v])=>[settingNames[k]||k,
+      k==="topN"?GUVRankingRule.ruleLabel(v):
       typeof v==="object"?JSON.stringify(v,null,2):typeof v==="boolean"?(v?"是":"否"):String(v)]);
   }
   function resultDetail(r){

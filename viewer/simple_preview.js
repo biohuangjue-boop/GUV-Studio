@@ -32,14 +32,14 @@
   let idFrames=[],certain=[],selection=null,replay=null;
   let ranked=null,rankKey="",rankIds=null,badTop=false,initialTop=draft?draft.topN:flow.def.topN;
   if(params.has("topN")){
-    const text=params.get("topN"),n=Number(text);
-    if(text==="null"||text==="0")initialTop=null;else if(/^\d+$/.test(text)&&GUVReliable.valid(n))initialTop=n;else badTop=true;
+    const rule=GUVReliable.parse(params.get("topN"));
+    if(rule===undefined)badTop=true;else initialTop=rule;
   }
   let initialQuality=draft?.quality||flow.def.quality;
   if(params.has("quality"))try{const p=JSON.parse(params.get("quality"));if(GUVQuality.valid(p))initialQuality=p;}catch{}
   const top=GUVReliable.controls(initialTop,()=>{refresh();draftChanged();},()=>{
     get("trial-reset").hidden=false;
-    flow.incomplete();get("tuning-version").textContent="每视野目标数需为 1–500 的整数。当前画面保留上一组有效设置。";
+    flow.incomplete();get("tuning-version").textContent=top.error();
   },initialQuality);
   const rankTable=GUVReliable.table((id,t)=>{
     wanted=id;
@@ -111,7 +111,7 @@
   if(advanced.invalid.length)get("status").textContent+=" "+advanced.invalid.join("、")+"参数无效，已使用项目内的设置。";
   if(badRelink)get("status").textContent+=" 传入的断轨参数无效，已恢复保存的设置。";
   if(requestedLevel!==null&&!GUVStrict.valid(requestedLevel))get("status").textContent+=" 传入的严格度无效，已使用项目的设置。";
-  if(badTop)get("status").textContent+=" 传入的固定数量无效，已恢复保存的设置。";
+  if(badTop)get("status").textContent+=" 优选规则无效，已恢复保存的设置。";
   if(location.hash==="#top-panel"){get("top-panel").open=true;requestAnimationFrame(()=>get("top-panel").scrollIntoView({block:"start"}));}
   function describe(o,i) {
     const id=idFrames[get("frame").selectedIndex][i],why=selection.reason(o),reasons=why?[why]:[];
@@ -212,8 +212,8 @@
     if(!trial)get("return-review").textContent=q.has("preview")?"预览改动":"返回复核";
     get("return-review").href="单球原图与轨迹.html?"+q;
     const unavailable=selection.pending;
-    get("count").textContent=unavailable?"对照帧未载入 · 入选数待算":(replay.pending?"已保存接回参数 · ":"")+"入选 "+selectedRows.length+" 颗 · 未入选 "+(rows.length-selectedRows.length)+" 颗"+(mode!=="off"?"（其中稳定性不足 "+selection.sizes[i].waiting+" 颗）":"")+
-      (ranked?" · 固定队列 "+ranked.selected.length+" / 目标 "+ranked.target+(selection.t!==null?"（对照第 "+ref+" 帧）":""):
+    get("count").textContent=unavailable?"对照帧未载入 · 入选数待算":(replay.pending?"已保存接回参数 · ":"")+"本帧入选 "+selectedRows.length+" 颗 · 本帧未入选 "+(rows.length-selectedRows.length)+" 颗"+(mode!=="off"?"（其中稳定性不足 "+selection.sizes[i].waiting+" 颗）":"")+
+      (ranked?" · "+GUVReliable.caption(ranked)+(selection.t!==null?"（对照第 "+ref+" 帧）":""):
         selection.windowStart&&selection.t===null?" · 从第 "+selection.windowStart+" 帧起逐帧统计":selection.t!==null?" · 第 "+ref+" 帧入组 "+selection.members+" 个编号":
         field.frames.length>1?" · 当前分析段入选 "+selection.selectedIdCount+" 个编号":"");
     const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;

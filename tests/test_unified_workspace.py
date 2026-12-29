@@ -86,6 +86,44 @@ class SharedAnalysis(unittest.TestCase):
         self.panel.render_job = self.panel.after(20000, self.fail)
         self.panel.elapsed_job = self.panel.after(20000, self.fail)
 
+    def test_count_percent_score_picker_shared_trial_and_review(self):
+        p = self.panel
+        p.limit_enabled.set(True)
+        self.root.update_idletasks()
+        p.limit_value.set("12")
+        select(p.rank_input.choice, 1)
+        p.limit_value.set("15.5")
+        first = p.run_settings(validate=True)
+        self.assertEqual(first.top_n, {"mode": "percent", "value": 15.5})
+        select(p.rank_input.choice, 2)
+        p.limit_value.set("0")
+        self.assertEqual(p.quality_limit(), {"mode": "score", "value": 0})
+        select(p.rank_input.choice, 0)
+        self.assertEqual(p.quality_limit(), 12)
+        select(p.rank_input.choice, 1)
+        self.assertEqual(p.quality_limit(), first.top_n)
+        editor = self.open()
+        picker = at(editor, 3, 2)
+        self.assertEqual(picker.get(), first.top_n)
+        select(picker.choice, 2)
+        typein(picker.entry, "845")
+        button(editor, "仅保存设置").invoke()
+        self.warning.assert_not_called()
+        after = p.run_settings(validate=True)
+        self.assertEqual(after.top_n, {"mode": "score", "value": 845})
+        self.assertEqual(after.update_action(first)[0], "仅更新筛选")
+        self.assertEqual(after.with_web_draft({"topN": first.top_n}).top_n, first.top_n)
+        self.assertEqual(after.query({"key": "01_00", "spatialUnit": "px"}, 1, 4)["topN"],
+                         '{"mode":"score","value":845}')
+        p.restore_analysis(first)
+        self.assertEqual(p.rank_input.mode, "percent")
+        self.assertEqual(p.quality_limit(), first.top_n)
+        p.limit_value.set("100.1")
+        with self.assertRaises(ValueError):
+            p.quality_limit()
+        p.limit_enabled.set(False)
+        self.assertIsNone(p.quality_limit())
+
     def test_shared_round_trip(self):
         p = self.panel
         p.limit_enabled.set(True)
@@ -94,7 +132,7 @@ class SharedAnalysis(unittest.TestCase):
         self.app.desk.worker_box.set("16")
         editor = self.open()
         self.assertEqual(at(editor, 2, 6).get(), "7")
-        self.assertEqual(at(editor, 3, 2).get(), "17")
+        self.assertEqual(at(editor, 3, 2).entry.get(), "17")
         self.assertEqual(tuple(at(editor, 0, 0)["values"]), tuple(p.scope_box["values"]))
         select(at(editor, 0, 0), tuple(p.scope_modes).index("reference"))
         typein(at(editor, 0, 1), "2")
@@ -223,7 +261,7 @@ class SharedAnalysis(unittest.TestCase):
         select(at(editor, 0, 0), tuple(self.panel.scope_modes).index("anchor"))
         typein(at(editor, 0, 1), "4")
         at(editor, 3, 2).master.grid_slaves(row=2, column=0)[0].invoke()
-        typein(at(editor, 3, 2), "6")
+        typein(at(editor, 3, 2).entry, "6")
         with patch.object(self.app, "spawn") as start:
             button(editor, "运行全段并复核").invoke()
         self.assertEqual(start.call_args.args[0], "simple_full")
