@@ -54,6 +54,9 @@ CHUNKS = [
             "inner_phase.atp",
             "inner_phase.scaffolds",
             "inner_phase.protein",
+            "inner_phase.proteins",
+            "inner_phase.mix_components",
+            "inner_phase.mix_tubes",
             "inner_phase.water_volume_ul",
             "inner_phase.mix_note",
             "inner_phase.taken_ul",
@@ -110,6 +113,9 @@ def convert_pdf(pdf_path, model=None, text=None, timeout=40, verify=False, max_t
     selected = [section for title, sections in CHUNKS if not only or any(n in title for n in only)
                 for section in sections]
     reconcile(document, local, selected)
+    if "inner_phase.mix_note" in selected:
+        from .workflow import hydrate
+        hydrate(document, local)
     if verify:
         document = verify_document(document, local, path, model=model, timeout=timeout)
     return document
@@ -396,5 +402,6 @@ def save(document, out_path):
         shutil.copy2(path, backup)
     from guvstudio.records.submission import atomic, encode
 
-    atomic(path, encode(document))
+    from guvstudio.records.workflow import pack
+    atomic(path, encode(pack(document)))
     return path, backup

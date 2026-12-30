@@ -108,12 +108,55 @@ class ProtocolTests(unittest.TestCase):
         with patch.object(app, "protocol_dialog") as open_form:
             app.simple.start(True)
             open_form.assert_called_once()
-        dlg = app.protocol_dialog(self.file)
+        from guvstudio.records import native
+        dlg = app.protocol_dialog()
+        self.assertTrue(dlg.upload.winfo_manager())
+        fresh = native.blank(self.doc["origin"])
+        with patch("guvstudio.records.intake.read_pdf", return_value="text"), patch(
+                "guvstudio.records.intake.extract", side_effect=lambda *_: native.blank(fresh["origin"])) as extract:
+            import time
+            for _ in range(2):
+                dlg.load(self.file, auto=True)
+                limit = time.monotonic() + 4
+                while dlg.running and time.monotonic() < limit:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertFalse(dlg.running)
+                self.assertFalse(dlg.upload.winfo_manager())
+                self.assertIsNone(dlg.doc["meta"]["title"])
+                dlg.fields["meta.title"][0].set("previous")
+                dlg.save()
+            self.assertEqual(extract.call_count, 2)
         self.assertIsNotNone(dlg)
+        self.doc["not_applicable"].pop("inner_phase.scaffolds")
+        self.doc["record"]["inner_phase"].update(scaffolds=[{"name": "D"}],
+                                                mix_components=[{"name": "M", "volume_ul": 4}])
         dlg.doc = self.doc
         dlg.render()
-        dlg.only_required.set(False)
-        dlg.refresh()
+        self.assertFalse(dlg.editor.targets)
+        self.assertEqual(dlg.doc["schema_version"], 2)
+        self.assertIn("mix.inputs[0].n", dlg.fields)
+        var = dlg.fields["lipid_preparation.inputs[0].n"][0]
+        var.set("")
+        self.assertEqual(len(dlg.editor.targets), 1)
+        dlg.gap_button.invoke()
+        self.assertIs(dlg.editor.last, dlg.editor.targets[0])
+        var.set("abc")
+        self.assertEqual(len(dlg.editor.targets), 1)
+        var.set("1")
+        self.assertFalse(dlg.editor.targets)
+        dlg.collect()
+        tube = dlg.doc["work_process"]["dispensing"]["tubes"][0]
+        tube["inputs"].extend(dict(ingredient=ref, n=0, unit="µL") for ref in dlg.doc["ingredients"])
+        dlg.render()
+        dlg.save()
+        self.assertEqual(json.loads(dlg.cache.read_bytes()), dlg.doc)
+        old = dlg.cache
+        dlg.load(self.file)
+        self.assertNotEqual(dlg.cache, old)
+        self.assertFalse(dlg.doc["ingredients"])
+        dlg.import_json(old)
+        self.assertEqual(dlg.doc["work_process"]["dispensing"]["tubes"][0], tube)
         root.update_idletasks()
         dlg.tabs.select(1)
         dlg.change_tab()

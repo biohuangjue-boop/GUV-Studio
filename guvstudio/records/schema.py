@@ -117,12 +117,12 @@ SPEC = {
                         "length_bp": ("length", "长度"),
                     },
                 },
-                "label": "DNA 支架/酶组合",
+                "label": "DNA 支架",
                 "type": "list",
                 "required": True,
                 "item": {
                     "fields": {
-                        "name": {"label": "简称", "type": "string", "required": True},
+                        "name": {"label": "支架名称", "type": "string", "required": True},
                         "construct": {
                             "label": "完整构建",
                             "type": "text",
@@ -149,8 +149,25 @@ SPEC = {
                     "tag": {"label": "荧光标签", "type": "string", "hint": "例如 mCherry，用于确认通道归属。"},
                 },
             },
+            "proteins": {
+                "label": "其他纯蛋白", "type": "list",
+                "item": {"fields": {
+                    "name": {"label":"蛋白名称", "type":"string", "required":True},
+                    "volume_ul": {"label":"使用量", "type":"number", "unit":"µL"},
+                    "stock_um": {"label":"母液浓度", "type":"number", "unit":"µM"},
+                    "final_um": {"label":"终浓度", "type":"number", "unit":"µM"},
+                }},
+            },
+            "mix_components": {
+                "label": "Mix 原料", "type": "list",
+                "item": {"fields": {
+                    "name": {"label":"原料名称", "type":"string", "required":True},
+                    "volume_ul": {"label":"本批加入量", "type":"number", "unit":"µL"},
+                }},
+            },
+            "mix_tubes": {"label":"本批管数", "type":"number", "hint":"批量记录的管数，不自行均分。"},
             "water_volume_ul": {"label": "补水体积", "unit": "µL", "type": "number"},
-            "mix_note": {"label": "配管顺序与混合方式", "type": "text"},
+            "mix_note": {"label": "Mix 配方原文", "type": "text"},
             "taken_ul": {
                 "label": "取作内相的体积",
                 "unit": "µL",
@@ -169,6 +186,7 @@ SPEC = {
             "agitation": {"label": "是否振荡", "type": "bool", "hint": "未确认留空，不等同于否。"},
             "dissolution_note": {"label": "溶解顺序与振荡记录", "type": "text"},
             "chip_or_tube": {"label": "载体", "type": "string"},
+            "emulsification": {"label":"乳化记录", "type":"text"},
             "centrifugation_rcf_g": {
                 "label": "离心力",
                 "unit": "g",
@@ -216,6 +234,8 @@ SPEC = {
                 "atp_ul": {"label": "ATP 用量", "unit": "µL", "type": "number"},
                 "scaffold_name": {"label": "所选支架", "type": "string"},
                 "scaffold_ul": {"label": "支架用量", "unit": "µL", "type": "number"},
+                "protein_name": {"label":"另加蛋白名称", "type":"string"},
+                "protein_ul": {"label":"另加蛋白用量", "type":"number", "unit":"µL"},
                 "no_enzyme": {"label": "是否为无酶对照", "type": "bool"},
                 "water_ul": {"label": "补水体积", "unit": "µL", "type": "number"},
                 "note": {"label": "备注", "type": "text"},

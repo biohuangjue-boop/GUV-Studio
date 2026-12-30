@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from guvstudio.records import client, convert, schema, submission
+from guvstudio.records import client, convert, schema, submission, workflow
 from guvstudio.records.schema import SPEC, leaf_index, spec_prompt
 
 RECORD_FILE = "实验记录.json"
@@ -89,7 +89,9 @@ def execute(argv=None):
         print(spec_prompt())
         return 0
     if options.action == "convert":
-        into = json.loads(options.into.read_text(encoding="utf-8-sig")) if options.into else None
+        into = workflow.unpack(json.loads(options.into.read_text(encoding="utf-8-sig"))) if options.into else None
+        if into and "record" not in into:
+            raise ValueError("新版记录请在桌面编辑器中修改，禁止使用旧版覆盖。")
         if options.sdk:
             from guvstudio.records.autonomous import extract
             if options.verify or options.only:
@@ -115,7 +117,31 @@ def execute(argv=None):
             if backup.exists():
                 print(f"上一版已备份为 {backup.name}")
         return 0
-    document = json.loads(options.record.read_text(encoding="utf-8-sig"))
+    document = workflow.unpack(json.loads(options.record.read_text(encoding="utf-8-sig")))
+    if "record" not in document and options.action != "submit":
+        from .native import check
+        if options.action == "show":
+            print(json.dumps(document, ensure_ascii=False, indent=2))
+            return 0
+        if options.action == "gaps":
+            try:
+                check(document, complete=True)
+                gaps = []
+            except ValueError as exc:
+                gaps = [str(exc)]
+            print(json.dumps(dict(ok=True, gaps=gaps), ensure_ascii=False) if options.json else "\n".join(gaps))
+            return 2 if gaps else 0
+        if options.action == "protocol" and options.sdk:
+            import asyncio
+            from .reverse import generate
+            endpoint = next(c for c in client.endpoints(options.model) if c["dialect"] == "anthropic")
+            md, _ = asyncio.run(generate(document, endpoint))
+            out = options.out or options.record.with_suffix(".protocol.md")
+            with out.open("x", encoding="utf-8") as stream:
+                stream.write(md)
+            print(out)
+            return 0
+        raise ValueError("新版记录请在桌面编辑器中补录，导出 Protocol 请用 --sdk。")
     if options.action == "protocol":
         from guvstudio.records import narrative
         out = options.out or options.record.with_suffix(".protocol.md")

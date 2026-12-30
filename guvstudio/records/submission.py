@@ -106,6 +106,9 @@ def check_shape(document):
 
 
 def validate(document):
+    if document.get("schema_version") == 2:
+        from .native import check
+        return check(document, complete=True)
     check_shape(document)
     record = document["record"]
     na = document.get("not_applicable", {})
@@ -158,7 +161,7 @@ def submit(document, pdf, sources, groups, *, confirmed=False):
         raise ValueError("旧记录必须与原 PDF 文件名一致。")
     if not sources or len(sources) != len(groups) or any(g not in names for g in groups):
         raise ValueError("请为每份图像选择记录中已有的分组。")
-    imaging = document["record"]["imaging"]
+    imaging = document.get("record", document)["imaging"]
     bindings = []
     for src, group in zip(sources, groups, strict=True):
         if imaging["size_unit"] != ("µm" if src.pixel_um else "px"):
@@ -172,9 +175,10 @@ def submit(document, pdf, sources, groups, *, confirmed=False):
         raise ValueError("输入图像重复，请核对分组。")
     result = copy.deepcopy(document)
     result.update(origin={**origin, "mode": prior.get("mode", "manual")}, gaps=[],
-                  unverified=unproven(result), bindings=bindings, status="submitted",
+                  unverified=unproven(result) if "record" in result else result.get("unverified", []), bindings=bindings, status="submitted",
                   confirmed_at=dt.datetime.now(dt.timezone.utc).isoformat())
-    data = encode(result)
+    from .workflow import pack
+    data = encode(pack(result) if "record" in result else result)
     record_id = digest(data)
     atomic(store(record_id), data)
     return record_id
@@ -185,7 +189,10 @@ def read(record_id):
         data = store(record_id).read_bytes()
         if digest(data) != record_id:
             raise ValueError
+        from .workflow import unpack
         doc = json.loads(data)
+        if "recorded_amounts" in doc:
+            doc = unpack(doc)
         names = validate(doc)
         if (doc["status"] != "submitted" or not doc["confirmed_at"] or not doc["bindings"]
                 or not doc["origin"]["sha256"] or any(b["group"] not in names for b in doc["bindings"])):

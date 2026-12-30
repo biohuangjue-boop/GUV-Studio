@@ -11,6 +11,7 @@ from .schema import field_index, spec_prompt
 INSTRUCTION = """你是实验记录审阅员。自主决定查阅哪些表格及顺序，提取原文有证据支持的所有字段。
 表格目录中的内容可用 read_tables 查询，传 all 可一次读取全部。以表头、单位和实体定位每一列，保留空格关联。
 逐个清点实体，保留组号或行名。不同层、不同条件下重复出现的同名实体分别成行，在 note 写明原文层名，脂质另填 layer。未写层名不分层。
+Mix 按批记录 mix_tubes、mix_note 和 mix_components，每行一个最小原料及整批体积。勿均分。第一种纯蛋白填 protein，其余填 proteins。组内另加的蛋白单独记录，不重复计算 Mix 里的蛋白。
 表格中只有部分属性可靠时仍保留名称。禁止推算、补全缺失数值或增补实验操作。非相关文档只标注标题和存疑。
 每个列表必须直接给路径和对象数组，例如 "groups":[{"name":"A"},{"name":"B"}]，禁止将数组放进 name。
 values 的其余键使用完整点分路径。证据可用原文短引，列表可给每行或整表的表号和原文。
@@ -134,4 +135,5 @@ def extract(path, *, pages=None, stats=None, into=None, on_chunk=None, model=Non
                 doc["ambiguities"].append(dict(path=f"{prefix}[{index}].name",
                                                reason="同名条目除备注外完全一致，请核对是否属于不同条件。"))
             seen.add(identity)
-    return convert.merge_into(into, doc) if into else doc
+    from .workflow import hydrate
+    return hydrate(convert.merge_into(into, doc) if into else doc, document.markdown(pages))
