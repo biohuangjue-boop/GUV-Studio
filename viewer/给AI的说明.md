@@ -1,4 +1,4 @@
-# GUV Studio 1.58.8 · 给 AI 的说明
+# GUV Studio 1.58.9 · 给 AI 的说明
 
 1.58.8 起，查询单个 GUV 的均值、SD 和有效帧数时，优先用 guv_track 的第一页（offset 为 0）读取 formal_summary。它按视野和编号汇总本次确认的全部入选且身份明确的帧，不受分页大小影响。每项的 n、mean、sd 各自判断。n 小于 2 时 sd 为 null。formal_summary 为 null 通常表示草稿、旧版项目或没有入选且身份明确的帧，不能填零。返回字段 diameter 与 area 为最终选定边界的尺寸，channels 按通道和区域分列，shape 来自可选的形状统计。通道编号从 1 起。区分原始值与扣背景值，明场强度只表示灰度。
 

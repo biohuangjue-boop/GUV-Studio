@@ -595,6 +595,23 @@
       const rect=event.currentTarget.getBoundingClientRect();
       go(Math.round((event.clientX-rect.left-7)/Math.max(1,rect.width-14)*(view.frames.length-1)));
     };
+    const notice=document.createElement("p");
+    notice.id="roster-warning";
+    notice.className="hint";
+    notice.setAttribute("role","status");
+    notice.hidden=true;
+    el("flow-message").parentElement.after(notice);
+    function showNotice(){
+      const issue=locked?"":model.rosterNotice(field);
+      notice.hidden=!issue;
+      const english=window.GUVLocale?.language==="en";
+      notice.textContent=!issue?"":issue==="invalid"?
+        (english?"Saved selection does not match this timeline. Check the original CSV.":
+          "确认记录与原图观测不匹配，请核对本版完整 CSV。"):
+        (english?"This field’s preview differs from its confirmed selection. CSV exports use the confirmed selection until you edit the filters or roster.":
+          "本视野的筛选预览与确认名单不同。CSV 按已确认名单导出，修改筛选或名单后改用当前预览。");
+    }
+    window.addEventListener("guv-language",showNotice);
     const custom=el("custom-export");
     if(custom&&window.GUVMetricExport){
       custom.hidden=false;
@@ -602,16 +619,22 @@
         if(locked||model.pending)return;
         stop();
         model.sync();
-        const saved=model.confirmed&&!model.filtersEdited&&!model.dirty;
-        window.GUVMetricExport.open(model.sheetForExport(saved),{
-          field:field.key,id:selected?.id,study:window.GUV_STUDY.study,saved,
+        const sheet=model.sheetForExport();
+        window.GUVMetricExport.open(sheet,{
+          field:field.key,id:selected?.id,study:window.GUV_STUDY.study,saved:sheet.savedOnly,
           blocked:()=>locked||model.pending,
         });
       };
     }
-    el("download").onclick=model.download;
-    el("primary").onclick=model.downloadGroup;
-    el("download-single").onclick=()=>{if(!locked&&selected)model.downloadSingle(field,selected.id);};
+    function exportCSV(save){
+      if(locked||model.pending)return;
+      model.sync();
+      try{save();}
+      catch(error){el("flow-message").textContent=error.message;}
+    }
+    el("download").onclick=()=>exportCSV(model.download);
+    el("primary").onclick=()=>exportCSV(model.downloadGroup);
+    el("download-single").onclick=()=>{if(selected)exportCSV(()=>model.downloadSingle(field,selected.id));};
     new ResizeObserver(()=>{
       if(view&&panel.clientWidth){renderMeasurements();drawCounts();}
     }).observe(panel);
@@ -650,6 +673,7 @@
       frameIndex=state.time;
       locked=saving||pending;
       view=pending?model.preview(field,pick):model.view(field);
+      showNotice();
       selected=view.byId.get(state.id);
       if(changedField){
         query="";

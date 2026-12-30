@@ -14,7 +14,7 @@ from guvstudio.project.registry import local_folder
 from guvstudio.project.study import read_study
 
 COLLECTIONS = ("notes", "bookmarks")
-TYPES = {"身份错配", "漏检", "重复检出", "轮廓偏差", "核心区偏移", "通过", "其他"}
+TYPES = {"身份错配", "漏检", "误检", "重复检出", "轮廓偏差", "核心区偏移", "通过", "其他"}
 MAX_BYTES = 10 * 1024 * 1024
 SNAPSHOT_NAME = "复核意见与关键帧.json"
 _thread_lock = threading.RLock()
@@ -77,8 +77,17 @@ def _record(raw, collection, fields):
             raise ValueError("复核建议数值无效")
         return v
 
+    geometry = {}
+    if "sketch" in raw:
+        points = raw["sketch"]
+        if (not isinstance(points, list) or not 6 <= len(points) <= 1024 or len(points) % 2
+                or any(type(v) not in (int, float) or not math.isfinite(v)
+                       or not 0 <= v <= (height if i % 2 else width) - 1 for i, v in enumerate(points))):
+            raise ValueError("试跑描边超出原图或点数无效")
+        geometry["sketch"] = points
     return dict(
         common,
+        **geometry,
         frame=frame,
         sourceFrame=frames[frame - 1],
         reviewer=_text(raw.get("reviewer"), 80, True),

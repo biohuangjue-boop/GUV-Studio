@@ -288,3 +288,27 @@ dialog.score-guide::backdrop { background:rgba(12,32,38,.45) }
 .chart-toolbar:has(#top-enabled:not(:checked)) :is(#score-help,#top-limit-label){display:none}
 #shape-single{width:100%;font-size:12px;line-height:1.45;padding:3px 6px;height:auto;min-height:26px;margin:4px 0;background:#e9f6f3;color:#076456}
 #shape-group{color:#075d57;border:1px solid #a9cfc5;background:#ebf6f2}
+/* Separate the inspection display from the selection controls. */
+.trial-grid [hidden]{display:none!important}
+#tc-view{display:grid;grid-template-columns:1fr 1fr;background:#dce9e9;border-radius:9px;padding:4px;margin-bottom:9px;gap:4px}
+#tc-view button,#tc-tools button{border:1px solid transparent;background:transparent;border-radius:6px;font-size:14px}
+#tc-view button[aria-pressed=true]{background:#fff;color:#07585e;font-weight:650;box-shadow:0 1px 3px #002a3220}
+#tc-panel{display:block;padding:12px 14px;margin:9px 0;font-size:13px}
+.tc-row,.tc-heading{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tc-heading{justify-content:space-between}
+#tc-num{font-variant-numeric:tabular-nums;background:#e2f2ef;border-radius:12px;padding:0 9px}
+#tc-tools{margin:8px 0;gap:3px}
+#tc-tools button{flex:1 0 auto;background:#eff4f5}
+#tc-tools button[aria-pressed=true],#tc-hide[aria-pressed=true]{background:#096b6c;color:white}
+#tc-panel small,#tc-how,#tc-caption{color:#49686c;display:block;margin-top:8px;line-height:1.46;font-size:12px}
+#tc-how{margin:7px 0 9px;min-height:18px}
+#tc-alert:not(:empty){margin-top:7px;color:#844016}
+#tc-list{min-width:76px;flex:1;width:100%;max-width:100%;font-size:13px}
+#tc-bar{margin:8px 0;gap:8px 13px;font-size:13px}
+#tc-bar button,#tc-bar select{border:1px solid #bdd3d5;border-radius:6px;background:#f6fafb}
+#tc-count{font-size:14px;font-weight:600;color:#075d59;margin-right:auto}
+.check-detection .trial-grid :is(.tuning,#region-settings,#top-panel,.legend,#details,#track,article>section,.timeline label:has(input[type=checkbox])){display:none!important}
+.trial-grid canvas.magnified,.trial-grid canvas.sketch{touch-action:none}
+.trial-grid canvas.magnified:not(.sketch){cursor:grab}
+.trial-grid #method-controls label.method-edited{color:#8a4d04}
+@media(max-width:860px){.trial-workspace:has(#tc-view:not([hidden])) .trial-grid article{grid-row:1}.trial-grid .timeline label:first-child{width:auto}}

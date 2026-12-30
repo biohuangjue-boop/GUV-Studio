@@ -9,7 +9,11 @@
   const profiles={legacy:"传统匹配",conservative:"严格匹配",adaptive:"允许更大位移与尺寸变化"};
   const flow=window.GUVReviewFlow(study),params=new URLSearchParams(location.search);
   const output=params.get("shapeOutput");
-  const carryOutput=q=>{if(["off","basic","cluster"].includes(output))q.set("shapeOutput",output);};
+  function carryOutput(q){
+    if(["off","basic","cluster"].includes(output))q.set("shapeOutput",output);
+    for(const key of ["events","eventChange","eventGap","eventFrames","eventOverlap"])
+      if(params.has(key))q.set(key,params.get(key));
+  }
   const planner=GUVWorkspace.planner(get("apply-impact"));
   const bars=GUVWorkspace.diameterBars(["lo","hi"],["loBar","hiBar"]);
   const workers=get("trial-workers");
@@ -82,7 +86,7 @@
       timeline(t);
     }
   },draft);
-  for(const id of ["candidate_mode","segmentation_strategy"]){
+  for(const id of ["detection_policy","candidate_mode","segmentation_strategy"]){
     get("method-controls").append(get(id).closest("label"));
   }
   const showTarget=window.GUVTargetHelp(get,get("clear"),()=>{
@@ -135,24 +139,38 @@
     idFrames=replay.ids;relink.update(field,replay);
     certain=field.frames.map((fr,t)=>new Set(idFrames[t].filter((id,i)=>id>0&&(!get("clear").checked||shape(fr.objects[i]).keep))));
   }
+  const measurable=r=>GUVReliable.diameter(r.o,field.circleSize)>0&&GUVReliable.area(r.o,field.circleSize)>0;
+  const check=trial&&window.GUVTrialCheck?GUVTrialCheck({
+    study,canvas,ctx,stop,redraw:draw,hit:nearest,
+    snapshot:()=>({field,frame,index:get("frame").selectedIndex,ratio,rows,wanted,selected,
+      point,name,measured:measurable,image:frameImage,settings}),
+    jump(key,t){
+      if(field.key!==key){get("field").value=key;showField();}
+      wanted=null;get("subset").checked=false;timeline(t);
+    }
+  }):null;
   function draw(){
+    if(!frame)return;
+    check?.begin();
+    const inspect=check?.detection,z=check?.zoom||1;
     ctx.fillStyle="#101b19";ctx.fillRect(0,0,canvas.width,canvas.height);
     if(frameImage)ctx.drawImage(frameImage,0,0);
     else{ctx.fillStyle="white";ctx.fillText(window.GUVLocale?.translate("定位图正在读取，或此帧缺少图像")||"定位图正在读取，或此帧缺少图像",15,24);}
+    if(check?.plain){check.overlay();return;}
     for (const r of rows) {
-      if (r.reasons.length && !get("excluded").checked) continue;
+      if (!inspect && r.reasons.length && !get("excluded").checked) continue;
       const o=r.o,poly=o[21]||o[10],fit=circle(o);
-      ctx.strokeStyle=selected===r?"#69dafa":selection.pending?"#b2bdba":selection.held.has(o)?"#f5b65a":r.reasons.length?"#e88085":r.pending?"#ffce63":"#5ae3a2";
-      ctx.setLineDash(r.reasons.length?[3,2]:r.pending?[5,2]:field.circleSize&&!fit?[2,3]:[]);
-      ctx.lineWidth=selected===r?3:1.35;ctx.beginPath();
+      ctx.strokeStyle=selected===r?"#69dafa":inspect?(measurable(r)?"#5ae3a2":"#ffb14c"):selection.pending?"#b2bdba":selection.held.has(o)?"#f5b65a":r.reasons.length?"#e88085":r.pending?"#ffce63":"#5ae3a2";
+      ctx.setLineDash(inspect?(measurable(r)?[]:[4/z,3/z]):r.reasons.length?[3,2]:r.pending?[5,2]:field.circleSize&&!fit?[2,3]:[]);
+      ctx.lineWidth=(selected===r?3:1.35)/z;ctx.beginPath();
       if(fit){const [x,y]=point(o);ctx.arc(x,y,fit[2]*ratio,0,2*Math.PI);}
       else if(Array.isArray(poly)&&poly.length>=6){ctx.moveTo(poly[0],poly[1]);for(let j=2;j+1<poly.length;j+=2)ctx.lineTo(poly[j],poly[j+1]);ctx.closePath();}
       else {const [x,y]=point(o);ctx.arc(x,y,radius(o),0,2*Math.PI);}
       ctx.stroke();
-      if(r.changed&&!r.reasons.length){const [x,y]=point(o);ctx.fillStyle="#65bdff";ctx.fillRect(x-2,y-2,4,4);}
+      if(!inspect&&r.changed&&!r.reasons.length){const [x,y]=point(o);ctx.fillStyle="#65bdff";ctx.fillRect(x-2,y-2,4,4);}
     }
     ctx.setLineDash([]);
-    if(frame.contactRegions?.length){
+    if(!inspect&&frame.contactRegions?.length){
       ctx.strokeStyle=ctx.fillStyle="#daaeff";ctx.lineWidth=1.4;ctx.setLineDash([4,3]);
       for(const [x,y,w,h] of frame.contactRegions){
         ctx.strokeRect(x*ratio,y*ratio,(w-x)*ratio,(h-y)*ratio);
@@ -161,15 +179,33 @@
       ctx.setLineDash([]);
     }
     if(selected){
-      bands.draw(ctx,selected.o,ratio,study.preview);
+      if(!inspect)bands.draw(ctx,selected.o,ratio,study.preview);
       const [x,y]=point(selected.o),label=name(selected.id);
-      ctx.font="bold 14px sans-serif";const w=ctx.measureText(label).width+8,left=Math.max(0,Math.min(canvas.width-w,x)),top=Math.max(16,y-radius(selected.o));
-      ctx.fillStyle="#153e41";ctx.fillRect(left,top-16,w,19);ctx.fillStyle="white";ctx.fillText(label,left+4,top);
+      ctx.font="bold "+14/z+"px sans-serif";
+      const w=ctx.measureText(label).width+8/z,left=Math.max(0,Math.min(canvas.width-w,x)),top=Math.max(16/z,y-radius(selected.o));
+      ctx.fillStyle="#153e41";ctx.fillRect(left,top-16/z,w,19/z);ctx.fillStyle="white";ctx.fillText(label,left+4/z,top);
     }
+    check?.overlay();
+  }
+  function links(){
+    // Only a saved ID can safely be opened in the original project. A preview
+    // remapping may reuse the same number for a different object.
+    const q=new URLSearchParams({field:field.key,frame:frame.sourceFrame});
+    carryOutput(q);
+    if(workers.checkValidity())q.set("workers",workers.value);
+    if(get("n").checkValidity())q.set("trialFrames",get("n").value);
+    const current=settings();
+    if(!flow.same(current,flow.def))q.set("preview",JSON.stringify(current));
+    const canOpen=selected&&!selected.changed&&!replay?.pending&&actualFit()===field.trackingProfile.selected;
+    if(canOpen)q.set("guv",selected.o[0]);
+    if(!trial)get("return-review").textContent=q.has("preview")?"预览改动":"返回复核";
+    get("return-review").href="单球原图与轨迹.html?"+q;
+    get("track").hidden=!canOpen;
+    if(canOpen)get("track").href=get("return-review").href;
+    else get("track").removeAttribute("href");
   }
   function detail(r){
-    selected=r;const measured=actualFit()===field.trackingProfile.selected&&!(r?.changed||replay?.pending);
-    get("track").hidden=!r||!measured;
+    selected=r;links();
     advanced.current();
     if(!r){get("details").textContent=wanted!=null?name(wanted)+" · 这一帧缺测，可以继续向后查看。":"点击球看编号，翻帧可以跟随同一颗球。";return;}
     const o=r.o,d=(v,exponent=1)=>Number.isFinite(v)&&v>0?Number(v.toFixed(2))+" "+field.spatialUnit+(exponent===2?"²":""):"缺测";
@@ -178,7 +214,7 @@
     const size=d(GUVReliable.diameter(o,field.circleSize)),area=d(GUVReliable.area(o,field.circleSize),2);
     get("details").textContent=name(r.id)+" · "+status+(o[9]?.includes("弱边缘补检")?" · 弱边缘补检":"")+(rank?.rank?" · 可靠度第 "+rank.rank+" 名":"")+
       " · 实测等效直径 "+size+" · 实测面积 "+area+(field.circleSize?"（拟合圆）":"");
-    if(measured)get("track").href="单球原图与轨迹.html?"+new URLSearchParams({guv:o[0],frame:frame.sourceFrame});
+
   }
   function refresh(keepIndex=-1){
     const i=get("frame").selectedIndex;
@@ -204,21 +240,14 @@
     for(const r of selectedRows)r.stable=mode==="off"?r.id>0&&Boolean(previous?.has(r.id)||next?.has(r.id)):["stable","track_support"].includes(selection.stable.code(r.o));
     if(keepIndex>=0&&rows[keepIndex])wanted=rows[keepIndex].id;
     detail(wanted==null?null:rows.find(r=>Math.abs(r.id)===Math.abs(wanted)));
-    const q=new URLSearchParams({field:field.key,frame:frame.sourceFrame});
-    carryOutput(q);
-    if(workers.checkValidity())q.set("workers",workers.value);
-    if(get("n").checkValidity())q.set("trialFrames",get("n").value);
-    if(!flow.same(settings(),flow.def)){q.set("preview",JSON.stringify(settings()));}
-    if(selected)q.set("guv",name(selected.id));
-    if(!trial)get("return-review").textContent=q.has("preview")?"预览改动":"返回复核";
-    get("return-review").href="单球原图与轨迹.html?"+q;
     const unavailable=selection.pending;
     get("count").textContent=unavailable?"对照帧未载入 · 入选数待算":(replay.pending?"已保存接回参数 · ":"")+"本帧入选 "+selectedRows.length+" 颗 · 本帧未入选 "+(rows.length-selectedRows.length)+" 颗"+(mode!=="off"?"（其中稳定性不足 "+selection.sizes[i].waiting+" 颗）":"")+
       (ranked?" · "+GUVReliable.caption(ranked)+(selection.t!==null?"（对照第 "+ref+" 帧）":""):
         selection.windowStart&&selection.t===null?" · 从第 "+selection.windowStart+" 帧起逐帧统计":selection.t!==null?" · 第 "+ref+" 帧入组 "+selection.members+" 个编号":
         field.frames.length>1?" · 当前分析段入选 "+selection.selectedIdCount+" 个编号":"");
     const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
-    if(recovered)get("count").textContent+=" · 检出 "+frame.objects.length+" 颗，其中补检 "+recovered+" 颗";
+    if(trial&&!unavailable)get("count").textContent+=" · 本帧检出 "+rows.length+" · 入选且直径可测 "+selectedRows.filter(measurable).length;
+    if(recovered)get("count").textContent+=" · 补检 "+recovered+" 颗";
     get("count").title=frame.contactRegions?.length?"紫框中相邻边缘难以分开，单个有细腰的变形球也可能触发。框本身不计数。":"";
     if(frame.contactRegions?.length)get("count").textContent+=" · 疑似黏连区域 "+frame.contactRegions.length+" 处";
     const alternate=actualFit()!==field.trackingProfile.selected;
@@ -278,14 +307,19 @@
     if(bad){flow.incomplete("range",settings());return;}
     ranges[field.spatialUnit]=[low,high];refresh();
   }
-  canvas.addEventListener("click",e=>{
-    const bounds=canvas.getBoundingClientRect(),x=(e.clientX-bounds.left)*canvas.width/bounds.width,y=(e.clientY-bounds.top)*canvas.height/bounds.height;
-    const available=get("excluded").checked?rows:rows.filter(r=>!r.reasons.length);
-    const nearest=GUVWorkspace.hit(available,x,y,({o})=>{
+  function nearest(x,y,tolerance){
+    const bounds=canvas.getBoundingClientRect();
+    const available=check?.detection||get("excluded").checked?rows:rows.filter(r=>!r.reasons.length);
+    return GUVWorkspace.hit(available,x,y,({o})=>{
       const [cx,cy]=point(o);
       return {x:cx,y:cy,r:radius(o),poly:circle(o)?null:o[21]||o[10]};
-    },Math.max(4,5*canvas.width/bounds.width));
-    wanted=nearest?.id??null;detail(nearest);draw();
+    },tolerance??Math.max(1,5*canvas.width/Math.max(1,bounds.width)/(check?.zoom||1)));
+  }
+  canvas.addEventListener("click",e=>{
+    if(check?.inspect(e))return;
+    const b=canvas.getBoundingClientRect();
+    const r=nearest(...(check?check.coords(e):[(e.clientX-b.left)*canvas.width/b.width,(e.clientY-b.top)*canvas.height/b.height]));
+    wanted=r?.id??null;detail(r);draw();
   });
   get("fit").onchange=get("clear").onchange=get("clear-strictness").onchange=()=>{get("clear-strictness").disabled=!get("clear").checked;const k=selected?rows.indexOf(selected):-1;identities();advanced.keyList();advanced.pending();refresh(k);};
   get("lo").oninput=get("hi").oninput=boundsChanged;
@@ -310,12 +344,13 @@
       strategy:advanced.strategy(),cohort:advanced.cohort(),relink:relink.settings(),topN:top.get(),quality:top.quality()};
   }
   function draftChanged(){
+    if(frame)links();
     const s=settings(),valid=bands.valid()&&get("lo").checkValidity()&&get("hi").checkValidity()&&
       relink.valid()&&advanced.validate(false)&&(!get("top-enabled").checked||get("top-limit").checkValidity());
     if(valid)flow.storeDraft(s);else flow.incomplete("tuning");
     const modified=!flow.same(flow.def,s);
     showTarget(s);
-    for(const id of ["candidate_mode","segmentation_strategy"]){
+    for(const id of ["detection_policy","candidate_mode","segmentation_strategy"]){
       get(id).closest("label").classList.toggle("method-edited",s.strategy[id]!==flow.def.strategy[id]);
     }
     get("trial-method-change").hidden=flow.same(s.strategy,flow.def.strategy);
@@ -336,6 +371,8 @@
   }
   async function apply(action){
     bars.flush();
+    if(check?.pending){get("status").textContent="正在保存标记，请稍后再试。";return;}
+    if(!bands.valid()||!top.valid()||!get("hi").checkValidity()||!get("lo").checkValidity())check?.view(false);
     if(!bands.valid()){bands.focus();return;}
     if(busy || !workers.reportValidity()|| !get("hi").reportValidity() || !get("lo").reportValidity() || !advanced.validate()||!relink.valid(true)||!top.valid())return;
     const n=Number(get("n").value);if(action==="trial"&&(!Number.isInteger(n)||n<3||n>10)){get("n").reportValidity();return;}
@@ -347,7 +384,8 @@
       carryOutput(target.searchParams);
       target.searchParams.set("workers",workers.value);
       target.searchParams.set("field",field.key);
-      if(action==="full")target.searchParams.set("frame",frame.sourceFrame);
+      target.searchParams.set("frame",frame.sourceFrame);
+      if(action==="trial")check?.carry(target);
       flow.move(target.href,action);location.assign(target.href);
     } catch(e){get("status").textContent=e.message;block(false);}
   }

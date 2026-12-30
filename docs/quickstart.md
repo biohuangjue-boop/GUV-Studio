@@ -1,5 +1,7 @@
 # 用 GUV Studio 跑通第一次分析
 
+内测版 1.58.9 增加了「检查识别」和「筛选与追踪」两个试跑视图。[查看两个版本的流程、差别和问题排查](使用流程与反馈.md)
+
 语言按钮在主窗口和复核页面右上角。按 F1 查看当前语言的使用指南。复核页按问号键找功能，输入「70」「丢球」「曝光」或「导出」，回车后核对高亮控件。鼠标悬停查看用途和测量定义。[English guide](../viewer/Guide.html)
 
 适用 Windows 1.57.5。[下载安装](https://github.com/biohuangjue-boop/GUV-Studio-Releases#下载安装) · [参数与按钮速查](controls.md) · [完整说明](../viewer/阅读说明.md) · [测量方法](../viewer/分析方法.md)

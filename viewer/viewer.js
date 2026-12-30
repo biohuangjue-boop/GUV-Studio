@@ -14,10 +14,24 @@ function start(study) {
   const size = study.preview;
   const flow=study.simpleAnalysis?window.GUVReviewFlow(study):null;
   const model=flow&&flow.stage!=="trial"&&window.self===window.top?GUVSelectionModel(study,flow):null;
-  const draftOutput=new URLSearchParams(location.search).get("shapeOutput");
+  const outputParams=new URLSearchParams(location.search);
+  const draftOutput=outputParams.get("shapeOutput");
   const priorShapeChoice=flow?.online&&["off","basic","cluster"].includes(draftOutput)?draftOutput:null;
-  function carryShapeChoice(url){
-    const target=new URL(url,location.href);
+  function syncShapeChoice(){
+    if(!flow?.online||!model)return;
+    const target=new URL(location.href),output=$("shape-mode").value;
+    if(output===(study.simpleAnalysis.shapeMode||"basic"))target.searchParams.delete("shapeOutput");
+    else target.searchParams.set("shapeOutput",output);
+    if(target.href!==location.href)history.replaceState(history.state,"",target.href);
+  }
+  // Both trial and full runs defer output settings until final confirmation.
+  function carryOutput(url){
+    const target=new URL(eventReview?.projectURL(url)||url,location.href);
+    // The trial's detail view has no Event controls. Relay its incoming choices.
+    if(!eventReview&&flow?.stage==="trial"){
+      for(const key of ["events","eventChange","eventGap","eventFrames","eventOverlap"])
+        if(outputParams.has(key))target.searchParams.set(key,outputParams.get(key));
+    }
     const output=model?$("shape-mode").value:priorShapeChoice;
     if(output)target.searchParams.set("shapeOutput",output);
     return target;
@@ -1372,6 +1386,8 @@ function start(study) {
     const number = (v, lo, hi) => Number.isFinite(v) && v>=lo && v<=hi ? v : null;
     return {
       id: str(n.id,100), field: n.field, frame: n.frame, sourceFrame, object,
+      ...(Array.isArray(n.sketch)&&n.sketch.length>=6&&n.sketch.length<=1024&&!(n.sketch.length%2)&&
+        n.sketch.every((v,i)=>number(v,0,(i%2?field.height:field.width)-1)!==null)?{sketch:n.sketch}:{}),
       reviewer: str(n.reviewer,80), type: n.type, replacement: str(n.replacement,50),
       x: number(n.x,0,field.width-1), y: number(n.y,0,field.height-1),
       diameter: number(n.diameter,.1,maxDiameter(field)), text: str(n.text,2000),
@@ -1648,7 +1664,7 @@ function start(study) {
       $("shape-mode").value=priorShapeChoice||study.simpleAnalysis.shapeMode||"basic";
       $("shape-option").hidden=!flow.online||flow.stage==="trial";
       $("shape-result").hidden=!flow.confirmed||study.simpleAnalysis.shapeMode!=="cluster";
-      $("shape-mode").onchange=()=>updateFlow();
+      $("shape-mode").onchange=()=>{syncShapeChoice();updateFlow();};
       eventReview=GUVEventReview(study,model,state,{
         jump(start,end,id){
           stopPlayback();
@@ -1801,6 +1817,8 @@ function start(study) {
         }
       });
     }
+    const trialResult=$("expert-result");
+    let trialURL;
     function redraw(force=false){
       if(saving)return;
       model?.sync();
@@ -1839,6 +1857,12 @@ function start(study) {
       }
       if((force===true||changed||pendingChanged)&&$("field").options.length){refresh();if(state.page==="figures")renderTrend();}
       expert.sync(visible,pending?.issue==="expert");windowPreview?.update();
+      // Only analysis edits invalidate a trial. Rebuild its link from the clean
+      // result URL so later output edits (including switching Event off) survive.
+      if(trialURL&&!trialResult.hidden){
+        if(eventReview&&!eventReview.valid())trialResult.removeAttribute("href");
+        else trialResult.href=carryOutput(trialURL).href;
+      }
       apply.hidden=!!live||!flow.online||!!shift||(!pending&&flow.stage!=="trial");
       apply.disabled=false;
       const issue=pending?.incomplete?(pending.issue||"tuning"):null;
@@ -1907,7 +1931,7 @@ function start(study) {
     }
     $("flow-use-saved").onclick=()=>{
       if(!current())return;
-      if(model)$("shape-mode").value=study.simpleAnalysis.shapeMode||"basic";
+      if(model){$("shape-mode").value=study.simpleAnalysis.shapeMode||"basic";syncShapeChoice();}
       flow.clear();expert.sync(flow.def,false,true);unfinishedRange=null;topControls.set(flow.def.topN,flow.def.quality);
       redraw(true);
     };
@@ -1938,9 +1962,7 @@ function start(study) {
       message.textContent=searchMissing?"正在核对原图并另存完整复核…":"正在应用参数并生成完整复核…";
       try{
         const url=await flow.run({...settings,...(measureRegions?{measureRegions:true}:{}),...(calibrated?{regionProfileToken:regionEvidence.token}:{}),action:"full",trialFrames:null,workers:$("expert-workers").valueAsNumber},s=>{message.textContent=s;});
-        // Shape reports are computed only on confirmation. Preserve the pending
-        // output choice when moving to the next review after a new segmentation.
-        const target=carryShapeChoice(eventReview?.projectURL(url)||url);
+        const target=carryOutput(url);
         if(roster){
           const focus=roster.focusParams();
           for(const [k,v] of Object.entries(focus))target.searchParams.set(k,v);
@@ -1981,11 +2003,11 @@ function start(study) {
       if(p?.incomplete){if(p.issue==="expert")expert.focus();else apply.click();return;}
       if(!frames.reportValidity()||!workers.reportValidity())return;
       const settings=p?.draft||flow.def;
-      $("expert-result").hidden=true;
+      trialResult.hidden=true;
       begin();message.textContent="正在按当前设置试跑…";
       try{
         const url=await flow.run({...settings,action:"trial",trialFrames:frames.valueAsNumber,workers:workers.valueAsNumber},s=>{message.textContent=s;});
-        $("expert-result").href=carryShapeChoice(url).href;$("expert-result").hidden=false;
+        trialURL=url;trialResult.hidden=false;
         saving=false;roster?.lock(false);eventReview?.lock(false);redraw();
         message.textContent="试跑完成，可打开试跑结果。完整项目保留当前设置。";
       }catch(e){saving=false;roster?.lock(false);eventReview?.lock(false);redraw();message.textContent=e.message;}

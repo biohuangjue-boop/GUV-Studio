@@ -5,17 +5,31 @@
   <script defer src="review_words.js"></script>
   <script defer src="ui_locale.js"></script>
 <script src="review_workspace.js" defer></script>
-<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
+<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="trial_check.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
 </head>
 <body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a> <a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a><button type="button" id="ui-language" translate="no" lang="en">English</button></nav></header>
 <p id="tuning-version" class="hint"></p><p id="guide"></p>
 <div class="trial-grid"><aside>
+<div id="tc-view" hidden><button type="button" id="tc-detection" aria-pressed="true">检查识别</button><button type="button" id="tc-selection" aria-pressed="false" data-tip="按当前条件预览入选名单。切换视图不会修改参数。">筛选与追踪</button></div>
 <div class="controls trial-methods">
   <div id="method-controls" aria-label="试跑找球与描边"></div>
   <div id="target-hint" hidden><span id="target-text" role="status"></span>
     <button class="soft" type="button" id="target-fix" hidden></button>
   </div>
   <div class="hint" id="trial-method-change" hidden>主图保留上次的轮廓，点「重新试跑」才会更新边界。</div>
+</div>
+<div id="tc-panel" class="controls" hidden>
+  <div class="tc-heading"><strong>标记问题</strong><span id="tc-num"></span></div>
+  <div id="tc-tools" class="tc-row">
+    <button type="button" id="tc-pick" aria-pressed="true">查看</button>
+    <button type="button" id="tc-miss" data-tip="在未检出的目标中心点一下，记录漏检位置。">漏检</button>
+    <button type="button" id="tc-extra" data-tip="点击误检的轮廓。记录意见，保留原检测结果。">误检</button>
+    <button type="button" id="tc-sketch" data-tip="按住沿边界画一圈，松开自动闭合。用于对照，不改变测量面积。">描边</button>
+  </div>
+  <div id="tc-how" class="hint"></div>
+  <div class="tc-row"><select id="tc-list" aria-label="定位试跑标记"></select><button type="button" id="tc-remove" disabled>撤销标记</button><button type="button" id="tc-export" disabled>导出标记</button></div>
+  <div id="tc-alert" role="status"></div>
+  <small>标记仅供核对，不改变编号、参数或正式统计。</small>
 </div>
 <div class="controls tuning">
 <h2>入选条件 <button type="button" class="help" data-tip-source="stability-guide" aria-label="参数如何生效">?</button></h2>
@@ -52,8 +66,15 @@
 <label>视野 <select id="field"></select></label><button id="prev" type="button">上一帧</button><label>原始帧 <select id="frame"></select></label>
 <button id="next" type="button">下一帧</button><button id="play" type="button">播放</button>
 <label title="显示选中球的橙色膜区取样范围"><input id="show-membrane" type="checkbox"> 膜区</label> <label title="显示选中球的青色内部取样范围"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="excluded" type="checkbox" checked> 显示未入选</label></div>
+<div id="tc-bar" class="tc-row" hidden>
+  <span id="tc-count"></span>
+  <label><select id="tc-zoom" aria-label="检查图放大倍数"><option value="1">全图</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+  <label data-tip="放大后按当前编号居中，缺测时停在最后位置。"><input type="checkbox" id="tc-follow" checked> 跟随选中</label>
+  <button id="tc-hide" type="button" aria-pressed="false" data-tip="隐藏自动轮廓和标记，保留当前放大倍数。">看原图</button>
+</div>
 <section aria-live="polite"><strong id="count"></strong><button type="button" class="help" data-tip-source="settings" aria-label="查看追踪详情">?</button><span id="settings" hidden></span></section>
 <div class="image"><canvas id="canvas" aria-label="原始定位图及入选、排除轮廓"></canvas></div>
+<div id="tc-caption" hidden role="status"></div>
 <div class="legend"><span><i class="kept"></i>入选</span><span><i class="uncertain"></i>身份待定</span><span id="waiting-key" hidden><i class="waiting"></i>稳定性不足</span><span><i class="rejected"></i>未入选</span><span id="changedKey" hidden>◆ 蓝点 · 编号或待定状态改变</span></div>
 <p id="details">点击轮廓可查看编号、大小和入选依据。</p><a id="track" hidden>查看单球数据</a>
 </article>

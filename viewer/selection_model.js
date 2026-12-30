@@ -332,8 +332,9 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   function download(){
     const {write,save}=csvFile("入选明细_所有视野逐球逐帧各通道.csv");
     write(["视野编号","视野","原始帧","时间(min)","GUV编号","编号状态","实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor(fields)),...shapeHeaders,"轮廓来源"]);
+    const source=sheetForExport();
     for(const field of fields){
-      for(const [t,frame] of view(field).frames.entries()){
+      for(const {frame,index:t} of source.selectedFrames(field)){
         for(const o of frame.objects){
           for(const channel of field.channels){
             const v=o.signals[channel.id];
@@ -349,13 +350,19 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(pending())return;
     const track=view(field).byId.get(id);
     if(!track)return;
+    // Keep all original observations. Only the membership column and note
+    // depend on the selection, including frames outside the published window.
+    const published=hasRoster&&confirmedExport()?validatedRoster(field):null;
     const {write,save}=csvFile(id+"_逐帧实测.csv");
     write(["视野编号","视野","原始帧","时间(min)","GUV编号","本帧入选","说明","编号状态","检测直径",
       "实测等效直径","截面积","长度单位","通道编号","通道名",...signalHeaders.map(columns.labelFor([field])),...shapeHeaders,"轮廓来源"]);
     field.frames.forEach((fr,t)=>{
-      const o=track.all.get(t),kept=o&&!track.candidate&&!track.removed&&track.rows.has(t);
-      const note=!o?"本帧缺测":track.removed?"已移除":kept?(track.added?"手动加入":"入选"):
-        flow.selection(field).reason(o.raw)||"未入选";
+      const o=track.all.get(t);
+      const kept=o&&(published?published[t]?.[3].some(i=>fr.objects[i]===o.raw):
+        !track.candidate&&!track.removed&&track.rows.has(t));
+      const note=!o?"本帧缺测":published&&published[t]===null?"确认时统计范围外":
+        kept?(track.added?"手动加入":"入选"):track.removed?"已移除":
+        published?"确认时未入选":flow.selection(field).reason(o.raw)||"未入选";
       for(const channel of field.channels){
         const v=o?.signals[channel.id];
         write([field.key,field.label,fr.sourceFrame,fr.minute,id,kept?"是":"否",note,
@@ -378,13 +385,12 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     }
     return [n,n?mean:null,n>1?Math.sqrt(Math.max(0,m2)/(n-1)):null];
   }
+  const hasRoster=study.simpleAnalysis?.stage==="confirmed"&&study.confirmedRoster!=null;
   const frozenViews=new WeakMap();
-  function frozenView(field){
-    if(frozenViews.has(field))return frozenViews.get(field);
+  function validatedRoster(field){
     const roster=study.confirmedRoster,rows=roster?.fields?.[field.key];
     const invalid=()=>{throw Error("确认记录与原图观测不匹配，请核对本版完整 CSV。")};
     if(roster?.version!==1||!Array.isArray(rows)||rows.length!==field.frames.length)invalid();
-    const ids=GUVReliable.idsFrom(field),list=[];
     for(let i=0;i<rows.length;i++){
       const saved=rows[i];
       if(saved===null)continue;
@@ -393,17 +399,25 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
       const [n,detected,clear,selected]=saved;
       if(n!==fr.sourceFrame||detected!==fr.objects.length||!Number.isInteger(clear)||clear<0||
          clear>detected||!Array.isArray(selected)||new Set(selected).size!==selected.length)invalid();
-      const objects=selected.map(pos=>{
-        if(!Number.isInteger(pos)||pos<0||pos>=detected)invalid();
-        return observation(field,fr.objects[pos],ids[i][pos]<=0);
-      });
+      for(const pos of selected)if(!Number.isInteger(pos)||pos<0||pos>=detected)invalid();
+    }
+    return rows;
+  }
+  function frozenView(field){
+    if(frozenViews.has(field))return frozenViews.get(field);
+    const rows=validatedRoster(field);
+    const ids=GUVReliable.idsFrom(field),list=[];
+    for(let i=0;i<rows.length;i++){
+      if(rows[i]===null)continue;
+      const [n,detected,clear,selected]=rows[i],fr=field.frames[i];
+      const objects=selected.map(pos=>observation(field,fr.objects[pos],ids[i][pos]<=0));
       list.push({frame:{n,minute:fr.minute,count:objects.length,objects},index:i,clear,detected});
     }
     frozenViews.set(field,list);
     return list;
   }
   function* selectedFrames(field){
-    if(savedOnly&&study.simpleAnalysis?.stage==="confirmed"&&study.confirmedRoster!=null){
+    if(savedOnly&&hasRoster){
       yield* frozenView(field);return;
     }
     const data=base(field),frames=view(field).frames;
@@ -424,8 +438,9 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(hasRegions)headers.push(...widthHeaders);
     if(adaptive)headers.splice(-1,1,"基础内部间隔(px)","最小实际间隔(px)","缩短间隔球数");
     write(headers.map(columns.labelFor(fields)));
+    const source=sheetForExport();
     for(const field of fields){
-      for(const {frame:{n,minute,objects},index} of selectedFrames(field)){
+      for(const {frame:{n,minute,objects},index} of source.selectedFrames(field)){
         const d=groupValues(objects,o=>o.d),area=groupValues(objects,o=>o.area);
         const base=widths(field),extraWidths=[];
         if(adaptive){
@@ -467,12 +482,39 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   const sheet={fields,view,selectedFrames,groupValues,csvFile,sync,hasRegions,savedOnly,get pending(){return pending();}};
   if(savedOnly)return Object.freeze(sheet);
   let frozenSheet;
-  function sheetForExport(confirmed){
+  function confirmedExport(){
+    return flow.confirmed&&!flow.read()&&flow.same(current,saved);
+  }
+  // The editable preview can use newer ranking rules than an old published
+  // roster. Compare indices, not counts, without materializing a second view.
+  const notices=new WeakMap();
+  function rosterNotice(field){
+    if(!hasRoster||!confirmedExport())return "";
+    const live=view(field);
+    if(!notices.has(live)){
+      let changed;
+      try{
+        changed=validatedRoster(field).some((row,i)=>{
+          const frame=live.frames[i];
+          if(row===null)return frame.count!==null;
+          if(frame.count!==row[3].length)return true;
+          const raw=new Set(frame.objects.map(o=>o.raw));
+          return row[3].some(pos=>!raw.has(field.frames[i].objects[pos]));
+        });
+      }catch{
+        notices.set(live,"invalid");
+        return "invalid";
+      }
+      notices.set(live,changed?"changed":"");
+    }
+    return notices.get(live);
+  }
+  function sheetForExport(confirmed=confirmedExport()){
     if(!confirmed)return sheet;
     frozenSheet??=GUVSelectionModel(study,flow,{savedOnly:true});
     return frozenSheet;
   }
-  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
+  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,rosterNotice,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
     hasGroup:study.simpleAnalysis?.groupSummaryVersion>=1,
     hasTrackSummary:study.simpleAnalysis?.trackSummaryVersion>=1,groupValues,
     needsPaired:hasRegions&&!(study.simpleAnalysis?.groupSummaryVersion>=2),

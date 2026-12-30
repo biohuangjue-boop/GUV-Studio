@@ -757,7 +757,7 @@ test("a confirmed sheet never incorporates draft masks, selection settings or ed
   assert.match(unsaved.$("mx-confirmed").textContent,/请从完整复核/);
 });
 
-test("frozen exports follow the exact published indices and reject a mismatched timeline",t=>{
+test("frozen exports follow the exact published indices and reject a mismatched timeline",async t=>{
   const data=fixture({stage:"confirmed"});
   data.confirmedRoster={version:1,fields:{"01_00":[null,[2,3,2,[0,2]],[3,3,2,[]]]}};
   const {w,$,click,event}=mount(t,{data,page:"数据简表.html"});
@@ -772,6 +772,34 @@ test("frozen exports follow the exact published indices and reject a mismatched 
   const broken=structuredClone(data);broken.confirmedRoster.fields["01_00"][1][0]=3;
   const bad=mount(t,{data:broken,page:"数据简表.html"});
   assert.ok(bad.$("mx-save").disabled);assert.match(bad.$("mx-summary").textContent,/不匹配/);
+
+  const review=mount(t,{data});
+  const rowsFor=async button=>{
+    review.click(button);
+    const csv=await review.downloads.at(-1).file.text();
+    return csv.trim().split("\r\n").slice(1).map(line=>line.slice(1,-1).split('","'));
+  };
+  const counts=async()=> (await rowsFor("primary")).map(r=>[r[2],r[6]]);
+  assert.match(review.$("roster-warning").textContent,/确认名单不同/);
+  assert.deepEqual(await counts(),[["2","2"],["3","0"]]);
+  assert.deepEqual((await rowsFor("download")).map(r=>[r[2],r[4]]),[["2","01_00_G01"],["2","01_00_G03"]]);
+  assert.deepEqual((await rowsFor("download-single")).map(r=>r[5]),["否","是","否"]);
+  review.click("custom-export");
+  assert.deepEqual([...review.$("mx-table").rows].slice(1).map(r=>[r.cells[1].textContent,r.cells[2].textContent]),await counts());
+  review.click("mx-close");
+  review.click("mask-frame");
+  assert.ok(review.$("roster-warning").hidden);
+  assert.deepEqual(await counts(),[["1","1"],["2","3"],["3","3"]]);
+  review.click("undo");
+  assert.deepEqual(await counts(),[["2","2"],["3","0"]]);
+  review.event("flow-low","input","29");
+  assert.deepEqual(await counts(),[["1","1"],["2","1"],["3","1"]]);
+  review.click("flow-use-saved");
+  assert.deepEqual(await counts(),[["2","2"],["3","0"]]);
+  const invalid=mount(t,{data:broken});
+  for(const button of ["primary","download","download-single"])invalid.click(button);
+  assert.equal(invalid.downloads.length,0);
+  assert.match(invalid.$("flow-message").textContent,/不匹配/);
 });
 
 test("mixed units, missing channels, empty measurements and anchor windows remain explicit",async t=>{
@@ -1617,4 +1645,182 @@ test("a legacy confirmed result can add cross-frame statistics without redetecti
   const saved=requests.find(r=>r.url==="review-api/apply").body;
   assert.equal(saved.action,"confirm");
   assert.equal(saved.selection,undefined);
+});
+test("trial inspection follows the clicked saved ID, forgets cleared IDs and keeps both links identical",async t=>{
+  const data=fixture({stage:"trial"}),{w,$,event,click}=mount(t,{page:"GUV预览.html",data,
+    query:"?frame=1&guv=01_00_G02&shapeOutput=cluster&workers=8&trialFrames=8"});
+  const url=()=>new URL($("return-review").href);
+  assert.equal($("tc-detection").getAttribute("aria-pressed"),"true");
+  assert.equal(url().searchParams.get("guv"),"01_00_G02");
+  const c=$("canvas");c.getBoundingClientRect=()=>({left:0,top:0,width:976,height:960});
+  const at=(x,y)=>c.dispatchEvent(new w.MouseEvent("click",{clientX:x,clientY:y,bubbles:true}));
+  at(50,50);
+  assert.match($("tc-caption").textContent,/G01/);
+  assert.equal(url().searchParams.get("guv"),"01_00_G01");
+  assert.equal($("return-review").href,$("track").href);
+  for(const [key,value] of [["workers","8"],["shapeOutput","cluster"],["trialFrames","8"]])
+    assert.equal(url().searchParams.get(key),value);
+  event("trial-workers","input","6");
+  assert.equal(url().searchParams.get("workers"),"6");
+  event("tc-zoom","change","4");click("next");
+  assert.equal(url().searchParams.get("guv"),"01_00_G01");
+  assert.equal(url().searchParams.get("frame"),"2");
+  click("tc-selection");assert.equal($("tc-panel").hidden,true);
+  click("tc-detection");event("tc-zoom","change","1");
+  at(400,400);assert.equal(url().searchParams.has("guv"),false);
+  assert.equal($("track").hasAttribute("href"),false);
+  await sleep(10);
+});
+
+test("trial annotations use native pixels and remain separate from measured objects and manual membership",async t=>{
+  const data=fixture({stage:"trial"}),f=data.fields[0];
+  f.native=f.width=1952;f.height=1920;
+  const original=JSON.stringify(f.frames.map(r=>r.objects));
+  const {w,d,$,click,requests,downloads}=mount(t,{page:"GUV预览.html",data,online:false});
+  await sleep(10);
+  const c=$("canvas");
+  c.getBoundingClientRect=()=>({left:0,top:0,width:976,height:960});
+  click("tc-miss");
+  c.dispatchEvent(new w.MouseEvent("click",{clientX:212,clientY:313,bubbles:true}));
+  // jsdom does not load a preview image. A blank canvas cannot accept a mark.
+  assert.equal($("tc-num").textContent,"0");assert.match($("tc-alert").textContent,/未载入/);
+  w.Image=class{set src(v){this.onload()}};
+  click("next");click("tc-miss");
+  c.dispatchEvent(new w.MouseEvent("click",{clientX:212,clientY:313,bubbles:true}));
+  await sleep(10);
+  assert.equal($("tc-num").textContent,"1");
+  click("tc-export");const json=JSON.parse(await downloads.at(-1).file.text());
+  assert.equal(json.notes[0].x,424.5);assert.equal(json.notes[0].y,626.5);
+  assert.equal(json.notes[0].sourceFrame,2);assert.equal(json.notes[0].object,"");
+  assert.equal(json.notes[0].type,"漏检");
+  assert.deepEqual(JSON.parse(JSON.stringify(w.GUVManual.current.includedIds)),{});
+  click("tc-remove");assert.equal($("tc-num").textContent,"0");
+  assert.equal(JSON.stringify(f.frames.map(r=>r.objects)),original);
+  assert.equal(requests.length,0);
+  click("tc-selection");click("tc-detection");
+  assert.equal(d.body.classList.contains("check-detection"),true);
+});
+
+test("review passes unconfirmed event and shape settings through a trial to full review",async t=>{
+  const expected={events:"1",eventChange:"25",eventGap:"10",eventFrames:"3",eventOverlap:"45",shapeOutput:"cluster"};
+  const verify=url=>{
+    for(const [key,value] of Object.entries(expected))assert.equal(url.searchParams.get(key),value,key);
+  };
+  const jobs=[];
+  function complete(ui,path){
+    const original=ui.w.fetch;
+    ui.w.fetch=async(url,opts)=>{
+      if(url!=="review-api/apply")return original(url,opts);
+      jobs.push(JSON.parse(opts.body));
+      return {ok:true,json:async()=>({status:"done",job:81,url:path})};
+    };
+  }
+  const data=fixture();data.simpleAnalysis.shapeMode="off";
+  const review=mount(t,{data});complete(review,"/new/trial.html?workers=4");
+  review.click("event-enabled");
+  for(const [id,value] of [["change","25"],["gap","10"],["frames","3"],["overlap","45"]])
+    review.event("event-"+id,"input",value);
+  review.event("shape-mode","change","cluster");
+  review.click("flow-tune");review.click("expert-trial");await sleep(30);
+  assert.equal(review.$("expert-result").hidden,false,review.$("flow-message").textContent);
+  const result=new URL(review.$("expert-result").href);verify(result);
+  const trial=mount(t,{page:"GUV预览.html",data:fixture({stage:"trial"}),query:result.search});
+  verify(new URL(trial.$("return-review").href));
+  complete(trial,"/new/review.html?source=trial");
+  // Let jsdom stay in-document when flow.move stores the navigation target.
+  const write=trial.w.GUVDrafts.write;
+  trial.w.GUVDrafts.write=(type,key,value)=>{
+    write(type,key,value);
+    if(type==="draft"&&value?.next)trial.w.history.replaceState(null,"",value.next);
+  };
+  trial.click("applyFull");await sleep(30);
+  const target=new URL(trial.w.location.href);
+  assert.equal(target.pathname,"/new/review.html",trial.$("status").textContent);
+  assert.equal(target.searchParams.get("source"),"trial");verify(target);
+  assert.deepEqual(jobs.map(job=>job.action),["trial","full"]);
+  for(const job of jobs)for(const key of [...Object.keys(expected),"eventDetection","shapeMode"])
+    assert.equal(Object.hasOwn(job,key),false,key);
+  const full=mount(t,{data:fixture(),query:target.search});
+  assert.equal(full.$("shape-mode").value,"cluster");
+  assert.equal(full.$("event-enabled").checked,true);
+  assert.equal(full.$("event-change").value,"25");
+  assert.equal(full.$("event-overlap").value,"45");
+  assert.ok(!full.requests.some(r=>r.url==="review-api/apply"));
+  full.click("flow-confirm");await sleep(20);
+  const payload=full.requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(payload.action,"confirm");
+  assert.equal(payload.shapeMode,"cluster");
+  assert.deepEqual(payload.eventDetection,{change:25,gap:10,minFrames:3,overlap:45});
+});
+
+test("trial preview and detail views preserve explicitly disabled events and shape options",async t=>{
+  const data=fixture({stage:"trial"});
+  const trial=mount(t,{page:"GUV预览.html",data,query:"?events=0&shapeOutput=off"});
+  const detail=mount(t,{data,query:new URL(trial.$("return-review").href).search});
+  const original=detail.w.fetch;
+  detail.w.fetch=async(url,opts)=>url==="review-api/apply"?
+    {ok:true,json:async()=>({status:"done",job:82,url:"/new/trial.html"})}:original(url,opts);
+  detail.click("flow-tune");detail.click("expert-trial");await sleep(30);
+  assert.equal(detail.$("expert-result").hidden,false,detail.$("flow-message").textContent);
+  const target=new URL(detail.$("expert-result").href);
+  assert.equal(target.searchParams.get("events"),"0");
+  assert.equal(target.searchParams.get("shapeOutput"),"off");
+  const saved=fixture();
+  saved.simpleAnalysis.eventDetection={change:10,gap:15,minFrames:2,overlap:25};
+  const review=mount(t,{data:saved,query:target.search});
+  assert.equal(review.$("event-enabled").checked,false);
+  assert.equal(review.$("shape-mode").value,"off");
+});
+
+test("resetting a linked shape choice survives refresh and keeps other URL state",t=>{
+  const data=fixture();data.simpleAnalysis.shapeMode="off";
+  const {w,$,click,event}=mount(t,{data,query:"?shapeOutput=cluster&workers=6&frame=2#review-expert"});
+  assert.equal($("shape-mode").value,"cluster");
+  event("shape-mode","change","basic");
+  assert.equal(new URL(w.location.href).searchParams.get("shapeOutput"),"basic");
+  click("flow-use-saved");
+  const reset=new URL(w.location.href);
+  assert.equal($("shape-mode").value,"off");
+  assert.equal(reset.searchParams.has("shapeOutput"),false);
+  assert.equal(reset.searchParams.get("workers"),"6");
+  assert.equal(reset.searchParams.get("frame"),"2");
+  assert.equal(reset.hash,"#review-expert");
+  assert.equal(mount(t,{data,query:reset.search+reset.hash}).$("shape-mode").value,"off");
+});
+
+test("an existing trial link follows output edits without rerunning analysis",async t=>{
+  const {w,$,event,click}=mount(t);
+  const original=w.fetch,jobs=[];
+  w.fetch=async(url,opts)=>{
+    if(url!=="review-api/apply")return original(url,opts);
+    jobs.push(JSON.parse(opts.body).action);
+    return {ok:true,json:async()=>({status:"done",job:83,url:"/new/trial.html?workers=4#check"})};
+  };
+  click("event-enabled");event("event-change","input","25");
+  click("flow-tune");click("expert-trial");await sleep(30);
+  const link=$("expert-result"),params=()=>new URL(link.href).searchParams;
+  assert.equal(link.hidden,false,$("flow-message").textContent);
+  assert.equal(params().get("eventChange"),"25");
+  assert.equal(params().get("shapeOutput"),"basic");
+  event("event-change","input","43");
+  assert.equal(params().get("eventChange"),"43");
+  event("shape-mode","change","cluster");
+  assert.equal(link.hidden,false);
+  assert.equal(params().get("shapeOutput"),"cluster");
+  assert.equal(params().get("workers"),"4");
+  assert.equal(new URL(link.href).hash,"#check");
+  click("flow-use-saved");
+  assert.equal(params().get("shapeOutput"),"basic");
+  assert.equal(params().get("eventChange"),"43");
+  event("event-change","input","");
+  assert.equal(link.hasAttribute("href"),false);
+  event("event-change","input","13");
+  assert.equal(params().get("eventChange"),"13");
+  click("event-enabled");
+  assert.equal(params().get("events"),"0");
+  assert.equal(params().has("eventChange"),false);
+  assert.deepEqual(jobs,["trial"]);
+  event("expert-frames","input","7");
+  assert.equal(link.hidden,true);
+  click("event-enabled");assert.equal(link.hidden,true);
 });

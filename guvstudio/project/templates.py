@@ -22,6 +22,7 @@ TEMPLATES = {
         "Guide.html",
         "simple.css",
         "simple_tools.js",
+        "trial_check.js",
         "simple_preview.js",
         "viewer.js",
         "shape.js",

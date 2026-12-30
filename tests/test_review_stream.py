@@ -90,6 +90,30 @@ class TestStudyStream(unittest.TestCase):
             self.assertEqual([r[0] for r in responses], [200, 200])
             self.assertEqual(read.call_count, 1)
 
+    def test_trial_marks_persist_native_sketch_and_validate_image_bounds(self):
+        from guvstudio.project.marks import access
+
+        sample = dict(study="sample", fields=[dict(key="01_00", width=30, height=20,
+            frames=[dict(sourceFrame=4, objects=[["01_00_G01"]])])])
+        write_study(self.study, sample, lambda: None)
+        initial = self.study.read_bytes()
+        mark = dict(id="trial-check-x", field="01_00", frame=1, sourceFrame=4, object="01_00_G01",
+                    reviewer="test", type="轮廓偏差", x=8, y=6, sketch=[1, 4, 7, 10, 9, 6])
+        def save(note):
+            return access(self.root, dict(study="sample", collection="notes", put=[note], remove=[]))
+
+        with patch("guvstudio.project.marks.local_folder", return_value=self.root / "marks"):
+            save(mark)
+            self.assertEqual(access(self.root)["notes"][0]["sketch"], mark["sketch"])
+            for invalid in ([1, 2], [0, 0, 2, 3, 7, 20], [30, 0, 2, 4, 3, 5], [1, 1, 2, 2, 3, float("nan")]):
+                with self.assertRaises(ValueError):
+                    save(dict(mark, sketch=invalid))
+            self.assertEqual(access(self.root)["notes"][0]["sketch"], mark["sketch"])
+            extra = dict(mark, type="误检", id="trial-check-false")
+            del extra["sketch"]
+            self.assertEqual(save(extra)["notes"][1]["type"], "误检")
+        self.assertEqual(self.study.read_bytes(), initial)
+
     def test_legacy_wrapping_and_interrupted_copy(self):
         self.study.write_text('  window.GUV_STUDY = {"study":"旧版"} \n', encoding="utf-8-sig")
         self.assertEqual(json.loads(self.request("review-api/study")[2]), dict(study="旧版"))

@@ -19,6 +19,12 @@ window.GUVLocale = (() => {
   // Translate whole structured messages, then their individual editable labels.
   // Captured names and values (file names, measured quantities, channel names) stay intact.
   const rules=[
+    [/^本帧检出 (\d+)$/,"Detected $1"],
+    [/^直径可测 (\d+)$/,"Diameter available $1"],
+    [/^入选且直径可测 (\d+)$/,"Selected with diameter $1"],
+    [/^补检 (\d+) 颗$/,"Recovered $1"],
+    [/^本帧入选 (\d+) 颗$/,"Selected this frame $1"],
+    [/^本帧未入选 (\d+) 颗（其中稳定性不足 (\d+) 颗）$/,"Unselected $1 (including $2 below stability requirement)"],
     [/^漂移追踪 · 额外接回 (\d+) 段$/,"Drift links · $1 additional"],
     [/^疑似分裂 · (\d+) 条候选$/,"Possible splits · $1"],
     [/^第 (\d+) 帧起连续两帧出现双峰间谷$/,"Dip between peaks in two successive frames starting at frame $1"],
