@@ -6,10 +6,11 @@ import argparse
 def create_root():
     import sys
 
-    if sys.platform == "darwin":
+    from tkinter import Tk, TkVersion
+
+    # tkinterdnd2 0.4.3 ships a macOS Tk 8 binary. Tk 9 still supports file dialogs.
+    if sys.platform == "darwin" and TkVersion < 9:
         from tkinterdnd2 import Tk
-    else:
-        from tkinter import Tk
     return Tk()
 
 

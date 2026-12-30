@@ -157,7 +157,18 @@ class ProjectBrowser(tk.Toplevel):
 
         def scan():
             try:
-                result = discover(folder, token.is_set)
+                from dataclasses import replace
+                from guvstudio.records.submission import project_id
+
+                result = []
+                for entry in discover(folder, token.is_set):
+                    if token.is_set():
+                        break
+                    try:
+                        project_id(entry.root)
+                    except ValueError:
+                        entry = replace(entry, frames=None, observations=None, fields=0)
+                    result.append(entry)
             except OSError as exc:
                 messages.put((token, [], str(exc)))
             else:
@@ -282,7 +293,12 @@ class ProjectBrowser(tk.Toplevel):
         entry = self.active()
         if entry:
             try:
+                from guvstudio.records.submission import project_id
+
+                project_id(entry.root)
                 open_local(entry.root)
+            except ValueError:
+                self._open(entry.root)
             except OSError as exc:
                 messagebox.showerror("无法打开文件夹", str(exc), parent=self)
 

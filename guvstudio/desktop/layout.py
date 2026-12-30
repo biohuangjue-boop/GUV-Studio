@@ -56,23 +56,36 @@ def logo(parent):
 class ScrollCard(ttk.Frame):
     """Keep the preview in place when expanding or scrolling a long settings pane."""
 
-    def __init__(self, parent, *, padding=14):
+    def __init__(self, parent, *, padding=14, hide_scrollbar=False):
         super().__init__(parent, style="Card.TFrame")
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
         self.view = tk.Canvas(self, width=1, height=1, highlightthickness=0, bg="white", yscrollincrement=16)
         self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.view.yview)
         self.view.grid(row=0, column=0, sticky="nsew")
-        self.scroll.grid(row=0, column=1, sticky="ns")
-        self.view.configure(yscrollcommand=self._scroll)
+        self._pixel_scroll = hide_scrollbar
+        if hide_scrollbar:
+            self.view.configure(yscrollincrement=1)
+            self._system = self.tk.call("tk", "windowingsystem")
+            self._remainder = 0.0
+            self.bind("<MouseWheel>", self._pixel_wheel)
+            if self.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
+                self.bind("<TouchpadScroll>", self._touchpad)
+        else:
+            self.scroll.grid(row=0, column=1, sticky="ns")
+            self.view.configure(yscrollcommand=self._scroll)
         self.body = ttk.Frame(self.view, style="Card.TFrame", padding=padding)
         self.window = self.view.create_window(0, 0, anchor="nw", window=self.body)
         self._layout_job = None
         self._reveal_target = None
         self.view.bind("<Configure>", self._layout)
         self.body.bind("<Configure>", self._layout)
-        self._bindings = [(key, self.winfo_toplevel().bind(key, callback, add="+"))
-                          for key, callback in (("<MouseWheel>", self._wheel), ("<FocusIn>", self._focus))]
+        top = self.winfo_toplevel()
+        self._bindings = [("<FocusIn>", top.bind("<FocusIn>", self._focus, add="+"))]
+        if not hide_scrollbar:
+            self._bindings.append(("<MouseWheel>", top.bind("<MouseWheel>", self._wheel, add="+")))
+        else:
+            self.protect_values(self)
 
     def schedule_layout(self, *, reveal=None):
         """Coalesce a burst of settings writes into one idle callback."""
@@ -110,6 +123,23 @@ class ScrollCard(ttk.Frame):
         self.view.itemconfigure(self.window, width=width, height=height)
         self.view.configure(scrollregion=(0, 0, width, height))
 
+    def _pixel_wheel(self, event):
+        # Windows reports 120 per detent; precision wheels may send smaller deltas.
+        scale = 12 if self._system == "aqua" else 48 / 120
+        amount = self._remainder - event.delta * scale
+        pixels = int(amount)
+        self._remainder = amount - pixels
+        if pixels:
+            self.view.yview_scroll(pixels, "units")
+        return "break"
+
+    def _touchpad(self, event):
+        # Tk 9 packs horizontal and vertical pixel deltas into %D.
+        _, dy = self.tk.splitlist(self.tk.call("::tk::PreciseScrollDeltas", event.delta))
+        if int(dy):
+            self.view.yview_scroll(-int(dy), "units")
+        return "break"
+
     def _wheel(self, event):
         if not str(event.widget).startswith(str(self.view)):
             return
@@ -126,7 +156,12 @@ class ScrollCard(ttk.Frame):
     def protect_values(self, container=None):
         """Rolling down the settings form must not change the active experiment."""
         for child in (container or self.body).winfo_children():
-            if isinstance(child, (ttk.Combobox, ttk.Spinbox, tk.Scale)):
+            if self._pixel_scroll:
+                # Route wheel events before Tk's class bindings can change a selection.
+                if str(self) not in child.bindtags():
+                    child.bindtags((str(self), *child.bindtags()))
+                self.protect_values(child)
+            elif isinstance(child, (ttk.Combobox, ttk.Spinbox, tk.Scale)):
                 child.bind("<MouseWheel>", self._scroll_form, add="+")
             else:
                 self.protect_values(child)
@@ -142,4 +177,4 @@ class ScrollCard(ttk.Frame):
         bottom = top + widget.winfo_height()
         if top < 0 or bottom > self.view.winfo_height():
             distance = top - 12 if top < 0 else bottom - self.view.winfo_height() + 12
-            self.view.yview_scroll(round(distance / 16), "units")
+            self.view.yview_scroll(distance if self._pixel_scroll else round(distance / 16), "units")

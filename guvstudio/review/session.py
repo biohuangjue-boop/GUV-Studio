@@ -142,6 +142,15 @@ class _Handler(BaseHTTPRequestHandler):
         if project is None or not names:
             self._json(404, dict(message="项目未在当前桌面会话中打开"))
             return None
+        from guvstudio.records.submission import project_id
+
+        try:
+            project_id(project.root)
+            if "实验记录" in names[-1] or names[-1].lower() in ("key.txt", "link.txt"):
+                raise ValueError
+        except ValueError:
+            self._json(403, dict(message="请核对实验记录。"))
+            return None
         return session, project, names
 
     def do_HEAD(self):
@@ -445,6 +454,9 @@ class DesktopReviewServer:
         root = Path(root).resolve(strict=True)
         if not root.is_dir() or not (root / "data/study.js").is_file():
             raise ValueError("请选择有效的 GUV 项目")
+        from guvstudio.records.submission import project_id
+
+        project_id(root)
         parts = _safe_parts(str(page).split("/"))
         current = _uses_simple_viewer(root)
         use_template = current and len(parts) == 1 and parts[0] in TEMPLATES

@@ -145,6 +145,7 @@ def definitions(scope):
         )
         options = dict(
             source=source,
+            record_id=string(pattern="^[0-9a-f]{64}$", description="Local submitted protocol revision ID"),
             mode=string("trial", "full", default="trial"),
             trial_frames=number(3, 10),
             primary_channel=number(1, 65536),
@@ -190,7 +191,7 @@ def definitions(scope):
                     "guv_analyze",
                     "Start a 3–10 frame trial (default 3) or full local analysis after user approval. Saves a new project for human review. Does not confirm statistics.",
                     options,
-                    ("source", "request_id"),
+                    ("source", "request_id", "record_id"),
                     True,
                 ),
                 Tool(

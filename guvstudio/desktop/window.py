@@ -232,6 +232,7 @@ class App:
         self.manual_button = ttk.Button(heading, text="使用说明", command=self.show_manual, width=0)
         self.manual_button.pack(side="left", padx=(6, 0))
         control_hint(self.manual_button, "打开离线使用说明和 AI 接入指南（F1）。")
+        ttk.Button(heading, text="实验记录", command=self.protocol_dialog).pack(side="left", padx=5)
         project_actions = tk.Frame(hero, bg=INK)
         hero.columnconfigure(1, weight=1)
         project_actions.grid(row=0, column=1, sticky="e")
@@ -627,6 +628,41 @@ class App:
             self.simple.pack_forget()
             self.advanced.pack(fill="both", expand=True)
 
+    def protocol_dialog(self, file=None, project=None):
+        if self.busy:
+            return
+        from guvstudio.desktop.protocol import ProtocolDialog
+
+        try:
+            self.save_source()
+            return ProtocolDialog(self, file, project)
+        except ValueError as exc:
+            messagebox.showwarning("请核对图像", str(exc), parent=self.root)
+
+    def ready(self):
+        from guvstudio.records.submission import require_sources
+
+        if not self.sources:
+            return True
+        try:
+            require_sources(list(self.sources.values()))
+            return True
+        except (ValueError, OSError) as exc:
+            self.status.set(str(exc))
+            self.protocol_dialog()
+            return False
+
+    def can_open(self, project):
+        from guvstudio.records.submission import project_id
+
+        try:
+            project_id(project)
+            return True
+        except ValueError:
+            if messagebox.askyesno("需要实验记录", "没有可用的已提交版本。旧项目需先载入对应原图并补录 PDF。现在补录？", parent=self.root):
+                self.protocol_dialog(project=project)
+            return False
+
     def open_simple_page(self, project, review=False, query=None, page=None, *, expert=False):
         from guvstudio.review.session import DesktopReviewServer
 
@@ -679,7 +715,7 @@ class App:
             target = self.desk.for_result(project)
             if target is not self:
                 return target.browse_simple_project(folder, routed=True)
-        if self.busy:
+        if self.busy or not self.can_open(project):
             return
         if (project / "data/study.js").is_file() and (project / "GUV预览.html").is_file():
             from guvstudio.project.manifest import saved_simple_config
@@ -764,6 +800,8 @@ class App:
         """Desktop input callbacks never enumerate an acquisition on the Tk thread."""
         if self.busy or not files:
             return
+        if len(files) == 1 and Path(files[0]).suffix.lower() == ".pdf":
+            return self.protocol_dialog(files[0])
         project = dropped_project(files)
         if project:
             return self.browse_simple_project(project)
@@ -1326,6 +1364,8 @@ class App:
             return
         try:
             self.save_source()
+            if not self.ready():
+                return
             source = self.sources.get(getattr(self, "current", None))
             if not source:
                 raise ValueError("请先选中输入数据")
@@ -1441,6 +1481,8 @@ class App:
             return
         try:
             self.save_source()
+            if not self.ready():
+                return
             source = self.sources.get(getattr(self, "current", None))
             if not source:
                 raise ValueError("请先选中输入数据")
@@ -1462,6 +1504,8 @@ class App:
             return
         try:
             self.save_source()
+            if not self.ready():
+                return
             source = self.sources.get(getattr(self, "current", None))
             if not source or not self.directory.get().strip():
                 raise ValueError("请选中输入数据并设置输出目录")
@@ -1499,6 +1543,8 @@ class App:
             return
         try:
             self.save_source()
+            if not self.ready():
+                return
             key = getattr(self, "current", None)
             if key not in self.sources:
                 raise ValueError("请先选中输入数据")
@@ -1597,6 +1643,8 @@ class App:
             return
         try:
             self.save_source()
+            if not self.ready():
+                return
             options = self.options(full=full)
             sources = list(self.sources.values())
             if not sources or not self.directory.get().strip():
@@ -1626,6 +1674,8 @@ class App:
                 return
         try:
             self.save_source()
+            if not self.ready():
+                return
             workers = self.worker_count()
             if not self.directory.get().strip():
                 raise ValueError("请先设置结果输出位置")
@@ -1998,7 +2048,7 @@ class App:
         self.set_busy()
 
     def open_result(self):
-        if self.output:
+        if self.output and self.can_open(self.output):
             if (self.output / "GUV预览.html").is_file():
                 from guvstudio.project.manifest import saved_simple_config
 
@@ -2015,7 +2065,7 @@ class App:
                     return
 
     def open_folder(self):
-        if self.output:
+        if self.output and self.can_open(self.output):
             open_local(self.output)
 
     def pack(self):

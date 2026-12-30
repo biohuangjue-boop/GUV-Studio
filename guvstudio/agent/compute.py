@@ -115,7 +115,7 @@ def execute(scope, task, params, progress, stop):
     require(primary in info.channels and (locator is None or locator in info.channels), "指定通道不存在。")
     require(z in info.z, "指定 Z 层不存在。")
     src = replace(
-        src, egfp=primary, locator_channel=locator, z=z, pixel_um=params.get("pixel_um", src.pixel_um),
+        src, record_id=params["record_id"], egfp=primary, locator_channel=locator, z=z, pixel_um=params.get("pixel_um", src.pixel_um),
         brightfield=bf, membrane=None if src.membrane == bf else src.membrane,
     )
     low, high = params.get("min_diameter", 0), params.get("max_diameter", 0)

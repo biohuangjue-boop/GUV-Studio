@@ -183,7 +183,18 @@ def save_project(path, data):
     (path / "data").mkdir(parents=True, exist_ok=True)
     (path / "results").mkdir(exist_ok=True)
     write_study(path / "data/study.js", data, no_op)
+    from protocol_fixture import submitted
+    from guvstudio.core.models import Source
+    from guvstudio.records.submission import signature
+
+    image = path.parent / "synthetic.tif"
+    if not image.exists():
+        image.touch()
+    src = Source(str(image), 0, None, 0, None)
     metadata = dict(
+        record_id=submitted(path.parent, src),
+        protocol_inputs=[signature(src)],
+        inputs=[dict(path=image.name)],
         parameters={},
         simple_analysis=data["simpleAnalysis"],
         smart_analysis=data["smartAnalysis"],
@@ -716,6 +727,7 @@ class ApplyIntegrationTests(TemporaryProject):
             )
 
     def test_reject_stale_edits_conflicts_or_invalid_retracking_without_side_effects(self):
+        before = set(self.base.iterdir())
         for request in (
             settings(includedIds={KEY: [A]}, excludedIds={KEY: [A]}),
             settings(excludedObservations={KEY: ["2:foreign-candidate"]}),
@@ -728,7 +740,7 @@ class ApplyIntegrationTests(TemporaryProject):
             with self.assertRaisesRegex(ValueError, "原图"):
                 simple_review_apply.apply(self.root, settings(searchMissing=True))
         self.assertEqual(self.source.read_bytes(), self.original)
-        self.assertEqual(list(self.base.iterdir()), [self.root])
+        self.assertEqual(set(self.base.iterdir()), before)
 
     def test_cancellation_during_publication_cleans_stage_and_permits_retry(self):
         stop = Event()

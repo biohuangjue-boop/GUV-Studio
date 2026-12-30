@@ -87,6 +87,7 @@ def project(scope, project, offset=0, limit=50):
     selection.update({key: smart.get(key) for key in ("clearOnly", "clearStrictness", "ranges")})
     return dict(
         **describe_entry(entry),
+        record_id=meta.get("record_id"),
         version=meta.get("project_info", {}).get("appVersion"),
         parameters=selection,
         channel_numbering="one-based",

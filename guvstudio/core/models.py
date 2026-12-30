@@ -24,6 +24,7 @@ class Source:
     locator_override: int | None = None
     locator_channel: int | None = None
     brightfield: int | None = None
+    record_id: str | None = None
 
 
 @dataclass(frozen=True)

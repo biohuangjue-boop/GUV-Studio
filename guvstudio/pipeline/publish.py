@@ -211,7 +211,11 @@ def write_payload(job: Execution, schema: TableSchema):
 def write_provenance(job: Execution, payload):
     req, options, stage = job.request, job.options, job.stage
     project, sources = job.fields, job.sources
+    from guvstudio.records.submission import require_sources, signature
+
     provenance = {
+        "record_id": require_sources(sources),
+        "protocol_inputs": [signature(src) for src in sources],
         "parameters": asdict(options),
         "inputs": [
             {
