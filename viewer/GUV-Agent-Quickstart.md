@@ -1,6 +1,6 @@
 # 用 AI 调用 GUV Studio
 
-Windows 版，程序版本 1.58.9，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
+Windows 版，程序版本 1.59.0，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
 
 检查膜区时，先读项目参数 regionPolicy 和视野 region_sampling，再读单球观测的 sampling_px。请分别汇报多球、单球和备用依据，标出内部间隔缩短的帧。Agent 读取已保存的版本。修改分界请从桌面复核操作。
 

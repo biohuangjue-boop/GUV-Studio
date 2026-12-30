@@ -132,9 +132,21 @@ def experiment(scope, project, view="full"):
     checked(entry.root, FILENAME, optional=True)
     record = load(entry.root)
     data = record["data"] if record else {}
+    extra = {}
     if record and view == "template":
         # Provide a small projection for agents that only need structured conditions.
         record = {**record, "data": {k: data[k] for k in ("date", "template") if k in data}}
+    elif view == "notebook":
+        from guvstudio.agent.notebook import field_links
+
+        if record:
+            keys = (
+                "project", "experiment", "date", "purpose", "sample", "batch", "replicate",
+                "condition", "conditions", "instrument", "template", "groups", "findings",
+                "outcomes", "conclusion", "pending", "sources",
+            )
+            record = {**record, "data": {k: data[k] for k in keys if k in data}}
+        extra["field_links"] = field_links(entry.root, data)
     return dict(
         project=entry.root.name,
         stage=entry.stage,
@@ -143,6 +155,7 @@ def experiment(scope, project, view="full"):
         available=record is not None,
         template_available=data.get("template") is not None,
         record=record,
+        **extra,
     )
 
 

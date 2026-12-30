@@ -65,3 +65,57 @@
   .gex .gex-row label:nth-of-type(n+2) { grid-column:1/-1 }
   .gex .gex-row .gex-remove { grid-column:2 }
 }
+/* Shared notebook controls in the library and the analysis review. */
+.gex [hidden],.gex[hidden]{display:none!important}
+.gex-jumps{display:flex;flex-wrap:wrap;gap:5px;padding:4px;margin:12px 0;background:#dfedec;border-radius:10px}
+.gex-jumps button,#experiment .gex-jumps button{flex:1 1 auto;color:#185b59;padding:6px 10px;font:inherit;font-size:14px;font-weight:550;background:transparent;border:1px solid transparent;border-radius:7px;cursor:pointer}
+.gex-jumps button:hover,.gex-jumps button:focus-visible,#experiment .gex-jumps button:hover,#experiment .gex-jumps button:focus-visible{background:#fff;border-color:#c8dddc}
+.gex-destination{scroll-margin-top:112px}
+.gex-destination:focus{outline:2px solid #66afa7;outline-offset:2px}
+.gex-links .gex-linked-entry{display:grid;grid-template-columns:1fr 1fr repeat(3,1.4fr) auto;align-items:start;gap:8px 10px;margin-top:12px;padding:12px;background:#f5f9f9;border-radius:9px;border:1px solid #e1eceb}
+.gex-links .gex-sources{grid-template-columns:1fr 1fr 1.4fr auto}
+.gex-links .gex-remove,#experiment .gex-links .gex-remove{margin-top:24px;line-height:1;padding:0;font-size:19px}
+.gex-links .gex-choices{grid-column:1/-1}
+.gex-links .gex-choices select{max-width:340px;margin:0;font-size:13px;color:#136257;height:auto;background:#fff}
+.gex-import{margin:0 0 14px}
+.gex-import>.gex-head{justify-content:flex-start;gap:12px}
+.gex-import>.gex-head button{background:#fff}
+.gex-import>.gex-head button:before{content:"↓";padding-right:6px}
+.gex-import .gex-intake{margin-top:10px;padding:15px;background:#fff;border:1px solid #c5dcda;border-radius:12px}
+.gex-import .gex-drop{display:grid;gap:8px;margin:8px 0}
+.gex-import .gex-drop textarea{height:auto;min-height:78px}
+.gex-import details summary{font-size:13px;color:#145f59;cursor:pointer}
+.gex-import details p{font-size:13px;margin:4px 0}
+.gex-import .gex-tools{margin-top:10px}
+.gex-import [data-extract],.gex-import [data-import-apply],#experiment .gex-import [data-extract],#experiment .gex-import [data-import-apply]{color:white;background:#07675e;border-color:#07675e}
+.gex-import [data-extract]:hover:not(:disabled),.gex-import [data-import-apply]:hover:not(:disabled){background:#09574f}
+.gex-preview:not(:empty){margin:14px 0;border-top:1px solid #d6e6e4;border-bottom:1px solid #d6e6e4;max-height:44vh;overflow:auto}
+.gex-preview .gex-suggestion{display:flex;align-items:start;gap:10px;cursor:pointer;padding:10px;background:#f5fbfa}
+.gex-preview .gex-suggestion+.gex-suggestion{border-top:1px solid #e4eeed}
+.gex-preview .gex-suggestion:has(:disabled){background:#f1f4f5;cursor:default}
+.gex-preview .gex-suggestion input{width:16px;height:16px;accent-color:#086c61;flex:none;margin:4px 0 0}
+.gex-preview .gex-source{flex:1;display:grid;grid-template-columns:minmax(92px,.35fr) minmax(0,1fr);gap:3px 10px;white-space:pre-wrap;color:#1a4549;font-size:14px}
+.gex-preview .gex-source small{grid-column:2;font-size:12px;color:#89530d}
+.gex-preview .gex-source small.gex-proof{color:#546d77}
+.gex-preview small.gex-warning{color:#805113;background:#fff6e5;padding:6px 10px}
+#library-form .today{font-size:12px;padding:0 4px;margin-left:5px}
+.ex-form .gex-jumps{margin-top:0}
+@container experiment (max-width:830px){
+  .gex-links .gex-groups{grid-template-columns:1fr 1fr auto}
+  .gex-links .gex-groups .gex-remove{grid-column:3;grid-row:1}
+  .gex-links .gex-groups :is(.gex-note,.gex-choices){grid-column:1/-1}
+  .gex-links .gex-groups .gex-condition{grid-column:1}
+}
+@container experiment (max-width:550px){
+  .gex-links .gex-linked-entry{grid-template-columns:minmax(0,1fr) auto}
+  .gex-links .gex-remove{grid-column:2;grid-row:1}
+  .gex-links .gex-linked-entry label:nth-of-type(n+2){grid-column:1/-1}
+  .gex-preview .gex-source{grid-template-columns:1fr}
+  .gex-preview .gex-source small{grid-column:auto}
+}
+@media(min-height:640px) and (min-width:760px){
+ #library-form .gex-jumps{position:sticky;top:4px;z-index:2;box-shadow:0 3px 8px #1534330d}
+}
+.gex-import [data-import-apply]:not([hidden]){font-weight:650}
+.gex-import .gex-tools:has([data-import-apply]:not([hidden])) [data-extract],
+#experiment .gex-import .gex-tools:has([data-import-apply]:not([hidden])) [data-extract]{background:white;color:#165754;border-color:#bad7ce}

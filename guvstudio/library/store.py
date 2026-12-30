@@ -35,6 +35,13 @@ _FIELDS = {
     "conclusion": 100000,
 }
 _DETAIL = {"category": 500, "name": 500, "value": 10000, "unit": 200, "note": 10000}
+# Optional sections are absent in pre-notebook snapshots. Include them only
+# when supplied so historical revisions remain byte-for-byte verifiable.
+_NARRATIVE = {"purpose": 100000, "pending": 100000}
+_LINKS = {
+    "groups": (dict(name=500, sample=2000, condition=10000, fields=10000, note=10000), "sample"),
+    "sources": (dict(name=500, location=10000, note=10000), "location"),
+}
 _KEYS = {"version", "recordId", "parent", "savedAt", "data", "result"}
 TEMPLATE_SCHEMA = "guv.experiment.v1"
 _TIME = dict(start=8, timezone=6, zero=2000, interval=100, unit=3, duration=100, durationUnit=3, note=10000)
@@ -115,7 +122,7 @@ def normalize_template(raw):
 
 
 def _normalize(data):
-    if not isinstance(data, dict) or data.keys() - _FIELDS.keys() - {
+    if not isinstance(data, dict) or data.keys() - _FIELDS.keys() - _NARRATIVE.keys() - _LINKS.keys() - {
         "members",
         "conditions",
         "outcomes",
@@ -123,6 +130,23 @@ def _normalize(data):
     }:
         raise ValueError("实验记录包含无法识别的字段。")
     clean = {k: _text(data.get(k, ""), k, limit, k in _REQUIRED) for k, limit in _FIELDS.items()}
+    for key, limit in _NARRATIVE.items():
+        if key in data:
+            clean[key] = _text(data[key], key, limit)
+    for section, (limits, alternate) in _LINKS.items():
+        if section not in data:
+            continue
+        rows = data[section]
+        if not isinstance(rows, list) or len(rows) > 500:
+            raise ValueError("分组和来源请分别提供不超过 500 行的列表。")
+        clean[section] = []
+        for i, row in enumerate(rows, 1):
+            item = _strings(row, limits)
+            if not (item["name"].strip() or item[alternate].strip()):
+                if section == "groups":
+                    raise ValueError(f"分组第 {i} 行需填写组名或样本。")
+                raise ValueError(f"来源第 {i} 行需填写名称或位置。")
+            clean[section].append(item)
     # A missing template identifies an older record. Never materialize defaults
     # in it during reads, comparison or integrity verification.
     if "template" in data:

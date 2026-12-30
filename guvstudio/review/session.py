@@ -246,6 +246,31 @@ class _Handler(BaseHTTPRequestHandler):
         except (OSError, RuntimeError):
             self._json(503, dict(message="暂时读不到项目数据，请确认结果目录仍可访问。"))
 
+    def _experiment_import(self):
+        """Return suggestions, without passing either a project path or a write handle."""
+        from guvstudio.library.record_import import REQUEST_LIMIT, import_draft
+
+        if self.headers.get_content_type() != "application/json":
+            self._json(415, dict(message="请选择 JSON 格式"))
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if self.headers.get_all("Transfer-Encoding") or len(lengths) != 1:
+            self._json(411, dict(message="缺少请求长度"))
+            return
+        try:
+            length = int(lengths[0])
+            if not 0 < length <= REQUEST_LIMIT:
+                self._json(413, dict(message="请选不超过 12 MiB 的 PDF 或粘贴不超过 25 万字的文本。"))
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("记录未完整发送。")
+            data = import_draft(json.loads(raw.decode("utf-8")))
+        except (ValueError, TypeError, RecursionError, OSError) as exc:
+            self._json(422, dict(message=str(exc) or "无法读取记录，请核对文件。"))
+            return
+        self._json(200, data)
+
     def _experiment(self, project, body=None):
         from guvstudio.library import experiment
 
@@ -332,6 +357,9 @@ class _Handler(BaseHTTPRequestHandler):
         if route is None:
             return
         session, project, parts = route
+        if parts == ["experiment-import"]:
+            self._experiment_import()
+            return
         draft = parts == ["review-api", "draft"]
         experiment_request = parts == ["review-api", "experiment"]
         marks = parts == ["review-api", "marks"]

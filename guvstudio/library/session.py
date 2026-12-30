@@ -218,6 +218,9 @@ class LibraryHandler(_Handler):
         if route is None:
             return
         _, space, parts = route
+        if parts == ["experiment-import"]:
+            self._experiment_import()
+            return
         if parts != ["library-api"]:
             self._json(404, dict(message="无此操作"))
             return

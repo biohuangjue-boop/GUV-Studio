@@ -320,6 +320,8 @@ def measurement_rows(frames, tracks, plan, options, cancel, reference, *, pool=N
             area = round(o["area"], 5) if size_ok else None
             provisional = round(o["d"], 5) if o and not size_ok else None
             method = o["source"] if o else "追踪缺测"
+            if o and o.get("boundaryRetry"):
+                method += " · 外缘复测"
             if o and o.get("weakBoundary"):
                 method += " · 弱边缘补检"
             if o and o.get("contactSplit"):

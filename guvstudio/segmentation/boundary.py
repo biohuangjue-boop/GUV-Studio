@@ -190,6 +190,12 @@ def refine_objects(raw, objects, native_size, unit_per_pixel, membrane, preview_
             else _refine(raw, obj, native_size / preview_size, unit_per_pixel, membrane, "auto")
             for obj in objects
         ]
+    if strategy == "disk" and any("freeOutline" in obj for obj in objects):
+        # An explicit outer boundary on a closed shape follows local surface
+        # normals. A radial search from a single center can cut across a rod.
+        from guvstudio.segmentation.outer_edge import measure_closed
+
+        return measure_closed(raw, objects, native_size / preview_size, unit_per_pixel, membrane)
     if strategy == "edge_circle":
         return [refine_edge(raw, obj, native_size / preview_size, unit_per_pixel) for obj in objects]
     if strategy == "inner_rim":

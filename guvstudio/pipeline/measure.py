@@ -101,6 +101,16 @@ def track_and_refine(job: Execution, item, label, pool, field_options, detected)
     if field_options.area_boundary not in ("follow", field_options.segmentation_strategy):
         progress(job.done, job.total, f"按所选边界测量面积 · {label}")
         apply_area_boundary(pool, tracks, item, cancel, field_options.area_boundary)
+    landmark = field_options.area_boundary
+    if landmark == "follow":
+        landmark = field_options.segmentation_strategy
+    if (landmark == "disk" and field_options.candidate_mode != "free_outline"
+            and "localRecovery" in item and len(detected) >= 3
+            and item.get("relinkSettings", {}).get("enabled")):
+        from guvstudio.segmentation.boundary_retry import retry_missing
+
+        progress(job.done, job.total, f"复查缺失的外缘尺寸 · {label}")
+        retry_missing(pool, tracks, item, cancel, max(1, workers * 2))
     if field_options.auto_review:
         from guvstudio.tracking.auto_review import review
 

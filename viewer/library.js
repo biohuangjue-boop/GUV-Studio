@@ -1,7 +1,7 @@
 "use strict";
 
-// This browser only exchanges project metadata and job IDs with the desktop.
-// Picking local directories and reading the actual result archive stay in the app.
+// Only explicitly selected source material goes to the desktop draft reader.
+// Picking local directories and reading the result archive stay in the app.
 (()=>{
   const $=id=>document.getElementById(id);
   const main=$("workspace"),newButton=$("new-experiment"),member=$("member");
@@ -15,13 +15,13 @@
   const labels={project:"项目名称",experiment:"实验标题",author:"本次记录人",date:"实验日期",
     members:"实验成员",sample:"样本 / 编号",condition:"条件组 / 对照组",batch:"批次",replicate:"独立重复",
     instrument:"仪器 / 成像方式",protocol:"操作步骤与采集设置",notes:"特殊备注与异常",
-    findings:"观察结果",conclusion:"结论与后续问题"};
+    purpose:"实验目的",findings:"观察现象",conclusion:"解释与结论",pending:"待核对与下一步"};
   const limits={project:500,experiment:500,author:160,sample:2000,batch:500,replicate:500,instrument:2000,
-    condition:10000,protocol:100000,notes:100000,findings:100000,conclusion:100000};
+    condition:10000,protocol:100000,notes:100000,purpose:100000,findings:100000,conclusion:100000,pending:100000};
   const columns={category:"分类",name:"名称",value:"数值 / 文字",unit:"单位",note:"备注 / 来源"};
   const lengths={category:500,name:500,value:10000,unit:200,note:10000};
   const tableNames={conditions:"实验条件",outcomes:"结果指标"};
-  const parts=Object.keys(tableNames);
+  const parts=Object.keys(tableNames),related=Object.entries(experiment.related);
   function experimentDate(d){
     const t=d.template?.timing;
     return [d.date,t?.start,t?.timezone?"UTC"+t.timezone:""].filter(Boolean).join(" ")||"未填实验日期";
@@ -185,6 +185,7 @@
       if(!searchCache.has(r.version)){
         const d=r.data;
         const text=[r.recordId,r.version,...contributors.get(r.version),...Object.keys(labels).map(k=>d[k]),
+          ...related.flatMap(([k])=>(d[k]||[]).flatMap(row=>Object.values(row))),
           ...[...experiment.rows(d.template),...parts.flatMap(k=>d[k])]
             .map(row=>[...Object.values(row),row.value+row.unit].join(" ")),
           r.result?.study,...(r.result?.sources||[]),...(r.result?.channels||[]),
@@ -322,8 +323,15 @@
   function compare(left,right){
     const changes=[];
     for(const key of Object.keys(labels)){
-      const values=[left,right].map(r=>key==="members"?r.data.members.join("、"):r.data[key]);
+      const values=[left,right].map(r=>key==="members"?r.data.members.join("、"):(r.data[key]||""));
       if(values[0]!==values[1])changes.push([labels[key],...values]);
+    }
+    for(const [key,spec] of related){
+      const pair=[left,right].map(r=>r.data[key]||[]);
+      for(let i=0;i<Math.max(...pair.map(rows=>rows.length));i++){
+        const cells=pair.map(rows=>Object.keys(spec.labels).map(k=>rows[i]?.[k]||"").join(" / "));
+        if(cells[0]!==cells[1])changes.push([spec.title+" · "+(i+1),...cells]);
+      }
     }
     const templateRows=[left,right].map(r=>experiment.rows(r.data.template));
     const group=row=>row.category==="实验时间"?row.category+" · "+row.name:row.category;
@@ -388,9 +396,12 @@
       const prose=k=>panel(title(2,labels[k]),div("prose",d[k]?literal(d[k]):"尚未填写"));
       if(key==="data"){
         visible.append(fields("实验信息",["author","members","date","sample","batch","replicate","instrument","condition"]),
+          ...(d.purpose?[prose("purpose")]:[]),
+          ...related.filter(([k])=>d[k]?.length).map(([k,spec])=>panel(title(2,spec.title),
+            table(Object.values(spec.labels),d[k].map(row=>Object.keys(spec.labels).map(c=>literal(row[c]))),"complex"))),
           panel(title(2,"标准实验模板"),experiment.summary(d.template)),
           section("conditions"),prose("protocol"),prose("notes"));
-      }else if(key==="results")visible.append(resultDetail(r),section("outcomes"),prose("findings"),prose("conclusion"));
+      }else if(key==="results")visible.append(resultDetail(r),section("outcomes"),prose("findings"),prose("conclusion"),prose("pending"));
       else if(key==="history")visible.append(history(r));
       else visible.append(panel(title(2,"导出当前版本"),small(versionName(r)),
         el("p",{class:"prose"},"CSV 按模板、条件、手填指标和视野摘要逐行保存。JSON 保留完整字段和版本信息，适合交给 AI 读取。"),
@@ -406,13 +417,13 @@
     editor=true;dirty=false;lock(false);
     const revision=r&&!copy,prior=r?.data,pending=library.pending;
     const values=revision?{...prior,author:library.author||""}:
-      {project,author:library.author||"",date:today(),members:[],conditions:[],outcomes:[]};
-    if(copy)for(const k of ["project","members","sample","condition","instrument","conditions","protocol"])values[k]=prior[k];
+      {project,author:library.author||"",date:"",members:[],conditions:[],outcomes:[]};
+    if(copy)for(const k of ["project","members","sample","condition","instrument","conditions","protocol","purpose"])values[k]=prior[k];
     if(copy)values.template=experiment.copy(prior.template);
     if(fromReview&&library.pendingRecord)Object.assign(values,library.pendingRecord.data);
     const zone=el("div",{id:"form-status",role:"status"},"* 为必填项。共享范围由文件夹权限决定。");
     const form=el("form",{id:"library-form",autocomplete:"off"});
-    const fields=el("fieldset");
+    const fields=el("fieldset"),controls={},otherTables={};
     function changed(){dirty=true;}
     form.addEventListener("input",changed);
     form.addEventListener("change",changed);
@@ -431,7 +442,7 @@
       const input=el(rows?"textarea":"input",{type:rows?null:k==="date"?"date":"text",rows:rows||null,
         id:"f-"+k,list:suggestionsFor[k],required:must,maxlength:limits[k],placeholder});
       input.value=k==="members"?values.members.join("、"):values[k]||"";
-      input.oninput=()=>input.setCustomValidity("");
+      controls[k]=input;input.oninput=()=>input.setCustomValidity("");
       return el("label",{class:cls},el("span",{},labels[k],must&&el("b",{class:"required"}," *")),input);
     }
     const members=field("members","多个姓名用顿号或逗号分隔","span2");
@@ -465,6 +476,7 @@
         body.append(row);
         if(focus)row.querySelector('[data-col="name"]').focus();
       }
+      otherTables[kind]={list:body,insert:add};
       for(const row of values[kind])add(row);
       return panel(heading(isCondition?"其他实验条件":tableNames[kind],button(isCondition?"＋ 添加条件":"＋ 添加指标",()=>add({},true),"add-"+kind)),
         small(isCondition?"补充标准模板以外的条件。旧记录中已有的自定义条件也保留在这里。":"按指标记录数值或文字。备注中可注明统计范围、时间点和来源。"),body);
@@ -491,29 +503,42 @@
     }
     const save=el("button",{id:"save",type:"submit",class:"primary"},revision?"保存新版本":"保存实验");
     const cancel=button("取消",leave,"cancel-edit");
-    const dateField=field("date");
+    const dateField=field("date");dateField.htmlFor="f-date";
+    dateField.querySelector("span").append(button("今天",()=>{
+      controls.date.value=today();controls.date.dispatchEvent(new Event("input",{bubbles:true}));
+    },null,"link today"));
     const template=experiment.reusable(values.template,{
       channels:distinct([...(pending?.channels||[]),...(r?.result?.channels||[])]),
       dateInput:dateField.querySelector("input")
     });
-    fields.append(panel(title(2,"基本信息"),
+    const info=panel(title(2,"基本信息"),
       div("grid",field("project","选已有项目或输入新名称"),field("experiment","为这次实验起一个可检索的名称","span2"),
-        field("author","输入或选择姓名"),members,dateField,field("sample"),field("condition","如对照组"),
-        field("batch"),field("replicate","如 R1"),field("instrument"))),
-      panel(title(2,"标准实验模板"),template.element),
-      rowEditor("conditions"),
-      panel(el("details",{open:!!(values.protocol||values.notes)},el("summary",{},"操作步骤、采集设置与备注"),
+        field("author","输入或选择姓名"),dateField,field("instrument"),members,field("sample"),
+        field("purpose","希望比较什么？需要回答哪个问题？","wide",2),
+        field("condition","如对照组","",2),field("batch"),field("replicate","如 R1")));
+    const links=experiment.links(values,()=>{
+      const selected=choices.querySelector('input[name="attach"]:checked').value;
+      return (selected==="pending"?pending:selected==="inherit"?r?.result:null)?.summary||[];
+    });
+    choices.addEventListener("change",links.update);
+    const groups=panel(links.sections.groups),sources=panel(links.sections.sources);
+    const methods=panel(title(2,"标准实验模板"),template.element);
+    const protocols=panel(el("details",{open:!!(values.protocol||values.notes)},el("summary",{},"操作步骤、采集设置与备注"),
         div("grid",field("protocol","可粘贴操作流程、时间线、参数和原始数据位置","wide",5),
-          field("notes","偏差、异常、排除原因及补充信息","wide",3)))),
-      panel(title(2,"分析结果"),choices,small(pending?"归档包含分析文件和预览图。显微原图请另行保存。":
-        "如需归档新结果，请在桌面程序选择分析项目后打开项目库。")),
-      rowEditor("outcomes"),
-      panel(title(2,"观察与结论"),div("grid",field("findings","记录各组、各时间点的实际观察","wide",4),
-        field("conclusion","写下解释、不确定性和下一步","wide",3))));
+          field("notes","偏差、异常、排除原因及补充信息","wide",3))));
+    const results=panel(title(2,"观察与结论"),div("grid",field("findings","记录各组、各时间点的实际观察","wide",3),
+      field("conclusion","注明哪些是推测，哪些有数据支持。","wide",3),
+      field("pending","还需核对的编号、条件或问题","wide",2)));
+    const bindPanel=panel(title(2,"关联分析"),choices,small(pending?"归档包含分析文件和预览图。显微原图请另行保存。":
+      "如需归档新结果，请在桌面程序选择分析项目后打开项目库。"));
+    const conditions=rowEditor("conditions"),outcomes=rowEditor("outcomes");
+    const intake=experiment.intake({online:true,labels,fields:controls,template,otherTables:{...otherTables,...links.tables}});
+    fields.append(experiment.jumpLinks([["概况",info],["分组与视野",groups],["实验条件",methods],["观察与结论",results],["记录来源",sources]]),
+      intake,info,bindPanel,groups,methods,conditions,protocols,results,outcomes,sources);
     form.append(fields,lists,div("savebar bar",zone,div("actions",cancel,save)));
     main.replaceChildren(trail("取消并返回",leave),title(1,revision?"修订实验":copy?"复制条件新建实验":"新建实验"));
     if(r)main.append(notice(revision?"基于 "+versionName(r)+" 修订。原版本会保留。":
-      "已复制项目、成员、样本、组别、仪器、条件和步骤。开始时间、时区、时间备注及结果已清空，请核对实验日期。"));
+      "已复制目的、成员和实验条件。请核对新日期和样本。视野分组、来源和结果未带入。"));
     main.append(form);scrollTop();
     function collect(){
       const data={};
@@ -522,7 +547,7 @@
         if(input.required&&!v){input.setCustomValidity("请填写"+labels[key]);input.reportValidity();return null;}
         data[key]=key==="members"?nameList(v):v;
       }
-      try{data.template=template.read();}
+      try{data.template=template.read();Object.assign(data,links.read())}
       catch(error){zone.replaceChildren(el("span",{class:"error",role:"alert"},error.message));return null;}
       for(const kind of parts){
         data[kind]=[];
@@ -587,17 +612,23 @@
     return '"'+text.replaceAll('"','""')+'"';
   }
   function csv(records){
-    const prose=["protocol","notes","findings","conclusion"];
+    const prose=["purpose","protocol","notes","findings","conclusion","pending"];
     const keys=Object.keys(labels).filter(k=>!prose.includes(k)),fields=Object.keys(columns);
     const lines=[["实验编号","版本","来源版本","保存时间",...keys.map(k=>labels[k]),"分析项目","阶段","归档编号",
       "类型",...Object.values(columns),"视野","视野帧数","球帧观测","入选观测","平均等效直径","直径单位","有效直径数","直径统计口径",
-      ...Object.values(fieldSettings)]];
+      ...Object.values(fieldSettings),"组名","样本编号","组内条件","关联视野","文件或记录名","页码或位置"]];
     for(const r of records){
       const d=r.data,a=r.result;
       const meta=[r.recordId,r.version,r.parent,r.savedAt,...keys.map(k=>k==="members"?d.members.join("、"):d[k]),
         a?.study,resultStage(a),a?.archiveId];
       const n=lines.length;
       for(const k of prose)if(d[k])lines.push([...meta,"实验记录","",labels[k],d[k]]);
+      for(const [k,spec] of related)for(const row of d[k]||[]){
+        const line=[...meta,spec.title,"","","","",row.note];
+        const offset=lines[0].length-(k==="groups"?6:2);
+        Object.keys(spec.labels).filter(key=>key!=="note").forEach((key,i)=>line[offset+i]=row[key]);
+        lines.push(line);
+      }
       for(const row of experiment.rows(d.template))lines.push([...meta,"标准实验模板",...fields.map(f=>row[f])]);
       for(const k of parts)for(const row of d[k])lines.push([...meta,tableNames[k],...fields.map(f=>row[f])]);
       for(const row of a?.summary||[])lines.push([...meta,"视野摘要",...fields.map(()=>""),row.field,row.frames,

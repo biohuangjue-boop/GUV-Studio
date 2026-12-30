@@ -6,10 +6,11 @@ window.GUVExperimentReview = function(study,flow) {
   const standard=window.GUVExperiment;
   const labels={project:"项目名称",experiment:"实验标题",author:"记录人",date:"实验日期",members:"实验成员",
     sample:"样本编号",batch:"批次",replicate:"独立重复",condition:"条件组 / 对照组",instrument:"仪器或成像方式",
-    protocol:"操作步骤与采集设置",notes:"特殊备注、异常与排除原因",findings:"观察结果",conclusion:"结论与后续问题"};
+    protocol:"操作步骤与采集设置",notes:"特殊备注、异常与排除原因",purpose:"实验目的",findings:"观察现象",conclusion:"解释与结论",pending:"待核对与下一步"};
   const hints={project:"填写项目库中的项目名",experiment:"本次实验或数据组",author:"署名",members:"多人用顿号分开",
     sample:"例如 A01",replicate:"例如 R1",notes:"如时间偏移、渗透条件变化或缺测原因",
-    findings:"写下实测现象，注明时间点和统计范围",conclusion:"解释与假设请和观察结果分开"};
+    purpose:"希望比较什么？需要回答哪个问题？",findings:"写下实测现象，注明时间点和统计范围",
+    conclusion:"注明哪些是推测，哪些有数据支持。",pending:"还需核对的编号、条件或问题"};
   const columns={category:"分类",name:"名称",value:"数值 / 文字",unit:"单位",note:"备注 / 来源"};
   const channels=[...new Set(study.fields.flatMap(f=>(f.channels||[]).map(c=>c.name)
     .concat([f.membraneLabel,f.egfpLabel])).filter(Boolean))];
@@ -42,7 +43,7 @@ window.GUVExperimentReview = function(study,flow) {
     return data;
   }
   let record=null,canArchive=false,loaded=false,busy=false,dirty=false,status,form,save,archive,reset,info,version,component;
-  const fields={},lists={};
+  const fields={},lists={},otherTables={};let links;
   function notice(text,error=false){
     status.textContent=text;status.classList.toggle("ex-error",error);
   }
@@ -59,17 +60,17 @@ window.GUVExperimentReview = function(study,flow) {
     if(!dirty){dirty=true;notice("有未保存的修改。切换页签会保留输入。");state()}
   }
   function input(key,value){
-    const lines=["notes","protocol","findings","conclusion"].includes(key);
+    const lines=["condition","purpose","notes","protocol","findings","conclusion","pending"].includes(key);
     const field=el(lines?"textarea":"input");
     field.id="ex-"+key;
     if(key==="date")field.type="date";
-    if(lines)field.rows=3;
+    if(lines)field.rows=key==="condition"?1:3;
     field.required=["project","author","experiment"].includes(key);
-    field.maxLength=lines?100000:({author:160,sample:2000,condition:10000,instrument:2000,members:40500}[key]||500);
+    field.maxLength=key==="condition"?10000:lines?100000:({author:160,sample:2000,condition:10000,instrument:2000,members:40500}[key]||500);
     field.placeholder=hints[key]||"";
     field.value=key==="members"?(value||[]).join("、"):value??"";
     fields[key]=field;
-    return el("label",lines?"ex-wide":"",el("span","",labels[key]+(field.required?" *":"")),field);
+    return el("label",lines&&key!=="condition"?"ex-wide":"",el("span","",labels[key]+(field.required?" *":"")),field);
   }
   function rows(key,existing){
     const list=div("ex-list");lists[key]=list;
@@ -86,13 +87,14 @@ window.GUVExperimentReview = function(study,flow) {
       row.append(remove);list.append(row);
       if(focus){mark();row.querySelector('[data-col="name"]').focus()}
     }
+    otherTables[key]={list,insert:add};
     for(const item of existing||[])add(item);
     return div("ex-extra",list,button("ex-add-"+key,key==="conditions"?"+ 其他条件":"+ 结果指标",()=>add({},true)));
   }
   function collect(){
     const data=Object.fromEntries(Object.keys(labels).map(k=>[k,fields[k].value.trim()]));
     data.members=[...new Set(data.members.split(/[,，、;；\n]/).map(s=>s.trim()).filter(Boolean))];
-    data.template=component.read();
+    data.template=component.read();Object.assign(data,links.read());
     for(const key of Object.keys(lists)){
       data[key]=Array.from(lists[key].children,row=>{
         const obj=Object.fromEntries(Array.from(row.querySelectorAll("[data-col]"),n=>[n.dataset.col,n.value.trim()]));
@@ -143,13 +145,18 @@ window.GUVExperimentReview = function(study,flow) {
   function render(){
     const d=record?.data||{};
     const group=keys=>div("ex-grid",keys.map(k=>input(k,d[k])));
-    const primary=group(["project","experiment","author","date","members","sample","condition","batch","replicate","instrument"]);
+    const primary=group(["project","experiment","author","date","members","instrument","purpose","sample","condition","batch","replicate"]);
     component=standard.reusable(d.template,{channels,dateInput:fields.date});
-    form=el("form","ex-form",
-      section("实验信息",primary),
-      section("标准条件",component.element,rows("conditions",d.conditions)),
-      section("操作与备注",group(["protocol","notes"])),
-      section("结果与解释",small("下方是人工记录。软件计算的数值请查看图表与逐球实测。"),rows("outcomes",d.outcomes),group(["findings","conclusion"])));
+    links=standard.links(d,()=>study.fields);
+    const infoPanel=section("实验信息",primary),groupPanel=el("section","ex-card",links.sections.groups),
+      standardPanel=section("标准条件",component.element,rows("conditions",d.conditions)),
+      methods=section("操作与备注",group(["protocol","notes"])),
+      results=section("观察与结论",small("下方是人工记录。软件计算的数值请查看图表与逐球实测。"),
+        group(["findings","conclusion","pending"]),rows("outcomes",d.outcomes)),
+      sources=el("section","ex-card",links.sections.sources);
+    const intake=standard.intake({online:flow.online,labels,fields,template:component,otherTables:{...otherTables,...links.tables}});
+    form=el("form","ex-form",standard.jumpLinks([["概况",infoPanel],["分组与视野",groupPanel],["实验条件",standardPanel],
+      ["观察与结论",results],["记录来源",sources]]),intake,infoPanel,groupPanel,standardPanel,methods,results,sources);
     form.addEventListener("input",mark);form.addEventListener("change",mark);
     form.onsubmit=e=>{e.preventDefault();submit()};
     status=div("ex-status");status.id="ex-status";status.setAttribute("role","status");

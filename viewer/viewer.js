@@ -493,9 +493,9 @@ function start(study) {
     const openField=state.field.cohortMode==="all_frames";
     prepareTails(state.field);
     bracketRows=[];
-    if(state.field.bracketRecovery?.added||state.field.localRecovery?.ringGap?.added){
+    if(state.field.bracketRecovery?.added||state.field.localRecovery?.ringGap?.added||state.field.localRecovery?.boundaryRetry?.measured){
       state.field.frames.forEach((fr,t)=>fr.objects.forEach(o=>{
-        if(o[9]?.includes("双端实测"))bracketRows.push({t,o});
+        if(o[9]?.includes("双端实测")||o[9]?.includes("外缘复测"))bracketRows.push({t,o});
       }));
     }
     $("inspect-bracket").hidden=!bracketRows.length;

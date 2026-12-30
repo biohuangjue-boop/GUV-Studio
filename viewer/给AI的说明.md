@@ -1,4 +1,8 @@
-# GUV Studio 1.58.9 · 给 AI 的说明
+# GUV Studio 1.59.0 · 给 AI 的说明
+
+读取实验时调用 guv_experiment，view 选 notebook。先检查 available 与 field_links，核对分组是否有重复或未知视野。purpose 为目的，findings 为观察，conclusion 为解释，pending 为待核查，sources 为出处。未记录的条件标为未知，不根据图像猜测配方。默认只读。只在明确授权单项目 --edit-experiment 后使用 guv_update_experiment。先读版本，按 project、base、changes 和 apply=false 预检。授权保存后再置 apply=true，冲突时重新读取并核对。数组字段按整列替换，写入前保留未修改的行。写实验记录不会确认统计。
+
+检出、直径可测、入选为不同条件。跨视野比较前核对实际测量边界和长度单位。外缘复测取本帧原图，保留有编号但没有有效直径的缺失值。
 
 1.58.8 起，查询单个 GUV 的均值、SD 和有效帧数时，优先用 guv_track 的第一页（offset 为 0）读取 formal_summary。它按视野和编号汇总本次确认的全部入选且身份明确的帧，不受分页大小影响。每项的 n、mean、sd 各自判断。n 小于 2 时 sd 为 null。formal_summary 为 null 通常表示草稿、旧版项目或没有入选且身份明确的帧，不能填零。返回字段 diameter 与 area 为最终选定边界的尺寸，channels 按通道和区域分列，shape 来自可选的形状统计。通道编号从 1 起。区分原始值与扣背景值，明场强度只表示灰度。
 

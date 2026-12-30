@@ -13,6 +13,7 @@ cb694dcf76bb2c8d7fa573fc1a99339e8b6640194d7778381e74cc3445369e45  opencv_contrib
 fd13b8ac126b35361175edacd41a0d97080b75dd5f4b594ecefefff969509dd3  pyinstaller_hooks_contrib-2026.6-py3-none-any.whl
 7fae06c494ce0ebfe6bd3055c0e409def884f63af2e3705d06bd431ad9237fc7  pyinstaller-6.21.0-py3-none-win_amd64.whl
 850ba148bd908d7e2411587e247a1e4f0327839c40e2e5e6d05a007ecc69911d  pyparsing-3.3.2-py3-none-any.whl
+33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c  pypdf-6.21.4-py3-none-any.whl
 a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427  python_dateutil-2.9.0.post0-py2.py3-none-any.whl
 8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8  pywin32_ctypes-0.2.3-py3-none-any.whl
 37425bc9175607b0268f493d79a292c39f9d001a357bebb6b88fdfaff13f6448  scipy-1.17.1-cp313-cp313-win_amd64.whl

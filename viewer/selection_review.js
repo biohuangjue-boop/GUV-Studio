@@ -168,6 +168,7 @@
       }
       if (o.source?.includes("补找")) notes.push(o.source.includes("双端") ? "前后帧核对补测" : o.source.includes("全段位置")?"按已知位置补找":"原图局部补找");
       if(o.source?.includes("弱边缘补检"))notes.push("弱边缘补检");
+      if(o.source?.includes("外缘复测"))notes.push("外缘复测");
       return notes.join(" · ");
     }
 

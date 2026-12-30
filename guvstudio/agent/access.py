@@ -65,6 +65,7 @@ class Scope:
     allow_run: bool = False
     max_workers: int = 4
     only_projects: tuple[str, ...] = ()
+    edit_experiment: str | None = None
 
     def __post_init__(self):
         for k in ("projects", "inputs"):
@@ -75,6 +76,13 @@ class Scope:
                     p.is_dir() or (k == "projects" and not p.exists()), "配置的根目录不存在或格式不正确。"
                 )
                 object.__setattr__(self, k, p)
+        if self.edit_experiment is not None:
+            require(
+                isinstance(self.edit_experiment, str) and self.edit_experiment.strip()
+                and not self.only_projects and self.inputs is None and not self.allow_run,
+                "--edit-experiment 只能单独授权一个项目，不能同时指定读取名单、原图或计算权限。",
+            )
+            object.__setattr__(self, "only_projects", (self.edit_experiment,))
         if self.only_projects:
             object.__setattr__(self, "only_projects", tuple(dict.fromkeys(self.only_projects)))
             require(self.inputs is None and not self.allow_run, "指定 --only-project 时仅允许读取所选项目。")

@@ -39,6 +39,11 @@ def main(argv=None):
         metavar="NAME",
         help="Read only this project under --projects. Repeat for multiple projects. Disables jobs and inputs.",
     )
+    parser.add_argument(
+        "--edit-experiment",
+        metavar="NAME",
+        help="Allow record edits for this one project only. No analysis jobs, inputs or other projects.",
+    )
     actions = parser.add_subparsers(dest="action", required=True, metavar="{guide,tools,call,mcp}")
     actions.add_parser("guide", help="Show scope-aware examples and measurement conventions as JSON")
     actions.add_parser("tools", help="Print available tools and their JSON schemas")
@@ -58,6 +63,7 @@ def main(argv=None):
             options.allow_run,
             options.max_workers,
             tuple(options.only_project),
+            options.edit_experiment,
         )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))

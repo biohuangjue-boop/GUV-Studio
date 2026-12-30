@@ -28,8 +28,8 @@ window.GUVMountExpertControls=function(host,inline=false){
 <p class="hint" id="actualParams"></p><div class="strategyGrid">
 <label data-tip="用这些原始帧比较找球策略。留空自动选择。">校准关键帧 <input id="keyframes" type="text" placeholder="自动，可输入 1,3,5" autocomplete="off"></label>
 <label data-tip="调整查找候选的偏好。这里不会替你修改已保存的清晰单球筛选。">检测侧重 <select id="detection_policy"></select></label><label data-tip="决定去找哪些目标。圆球为主时逐视野自动选方法，含杆状或异形时沿原图找闭合轮廓。改动需要重找，编号可能变化。">目标形状 <select id="candidate_mode"></select></label>
-<label data-tip="决定目标边界画在哪里。膜亮环可选膜峰，内部亮可选外侧梯度。杆状目标建议跟随实际轮廓。这里不改变膜区取样宽度。">轮廓提取 <select id="segmentation_strategy"></select></label>
-<label data-tip="默认从已画的轮廓计算面积和等效直径。只有希望定位边界与面积边界不同时才需另选。">面积用哪条边 <select id="area_boundary"></select></label>
+<label data-tip="在已检出的候选上描边。下方指定测量边界时，面积和直径按指定边界重新测量。">初始描边 <select id="segmentation_strategy"></select></label>
+<label data-tip="决定面积、等效直径和对应的荧光取样轮廓。跨视野比较前请统一边界。此项不改变找球策略，也不调整膜宽。">尺寸测量边界 <select id="area_boundary"></select></label>
 <label>检测灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
 <label>圆心定位 <select id="center_method"></select></label>
 <label data-tip="用球半径的一定比例确定荧光取样区域。">荧光核心半径比例 <input id="core" type="number" min="0.15" max="0.8" step="any" placeholder="默认（0.15–0.80）"></label>
@@ -106,7 +106,7 @@ window.GUVAdvanced=function(study,api,draft){
     });
   }
   for(const [key,options] of Object.entries(choices)){
-    const defaults={detection_policy:"均衡",candidate_mode:"圆球为主（自动）",area_boundary:"跟随描边（默认）"};
+    const defaults={detection_policy:"均衡",candidate_mode:"圆球为主（自动）",area_boundary:"按描边结果（各视野可不同）"};
     const box=el(key);
     box.replaceChildren(new Option(defaults[key]||"自动（默认）",""));
     const groups=key==="candidate_mode"?[
@@ -389,7 +389,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       "定位 "+(ch||"未记录"),"找球 "+short("candidate_mode",method).replace(/找球$/,""),
       "灵敏度 "+(Number.isFinite(pick.sensitivity)?String(pick.sensitivity):"未记录"),
       "描边 "+short("segmentation_strategy",outline),
-      "面积 "+(f.circleSize?"拟合圆":edge==="follow"?"随分割":f.areaBoundaryLabel||short("area_boundary",edge)),
+      "面积 "+(f.circleSize?"拟合圆":f.areaBoundaryLabel||(edge==="follow"?short("segmentation_strategy",outline):short("area_boundary",edge))),
       "追踪 "+(profile.selected==="legacy"?"基线匹配":short("fit",profile.selected))
     ];
     byId("method-used").textContent=summary.join("　·　");
@@ -405,6 +405,11 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     line("定位通道",f.smartLocator?.fixed?"已手动指定":f.smartLocator?.reason);
     line("找球与分割",t.reason);
     line("校准复用",t.reuse?.reason);
+    const measured=new Set(study.fields.map(field=>field.circleSize?"拟合圆":field.areaBoundaryLabel||field.outlineMethod).filter(Boolean));
+    if(measured.size>1)line("边界不同","此项目各视野使用了不同的测量边界。比较尺寸前请核对。");
+    const retry=f.localRecovery?.boundaryRetry,ring=f.localRecovery?.ringGap;
+    if(retry?.measured)line("补回尺寸",String(retry.measured)+" · 原编号保留，重新测量缺失的外缘。");
+    if(ring?.peripheralRecovered)line("补回轮廓",String(ring.peripheralRecovered)+" · 邻近小球，已核对前后帧边缘。");
     line("追踪",profile.reason);
     line("圆心",f.centerLabel);
     const specified=Object.keys(manual).map(k=>({detection_policy:"找球策略",candidate_mode:"找球方法",
@@ -469,7 +474,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     input.addEventListener(input.tagName==="SELECT"||input.type==="checkbox"?"change":"input",edit);
   }
   // Move after binding listeners so full and trial views follow the same path.
-  for(const id of ["candidate_mode","segmentation_strategy","fit"]){
+  for(const id of ["candidate_mode","segmentation_strategy","area_boundary","fit"]){
     const label=el(id).closest("label"),row=label.parentElement;
     quick.append(label);
     if(!row.childElementCount)row.remove();
@@ -493,7 +498,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       if(force||!GUVRelink.equal(links.settings(),s.relink))links.set(s.relink);
       el("fit").value=s.trackingFit;
     }
-    for(const id of ["candidate_mode","segmentation_strategy","fit","drift_tracking","split_detection"]){
+    for(const id of ["candidate_mode","segmentation_strategy","area_boundary","fit","drift_tracking","split_detection"]){
       const key=id==="fit"?s.trackingFit:s.strategy?.[id],base=id==="fit"?flow.def.trackingFit:flow.def.strategy?.[id];
       el(id).closest("label").classList.toggle("method-edited",key!==base);
     }

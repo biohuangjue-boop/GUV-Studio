@@ -22,7 +22,7 @@ from guvstudio.tracking.bracket_recovery import (
 from guvstudio.tracking.open_recovery import _exclude_background, _Index
 from guvstudio.tracking.scale_tracking import _observed_edge, _xy
 
-VERSION = 2
+VERSION = 3
 # Gap length, maximum endpoint shift (radii), maximum fractional endpoint
 # size change, and maximum residual local displacement (radii).
 _SEARCH_BOUNDS = (
@@ -49,7 +49,7 @@ def enabled(plan, options):
     )
 
 
-def _blocked(index, point, r, skip=None):
+def _blocked(index, point, r, skip=None, *, peripheral=False):
     # Do not mistake a small, fully enclosed bright punctum for the outer rim.
     # A large inner ring, any comparable neighbor or a crossing core still vetoes.
     for i in index.tree.query_ball_point(point, 0.85 * (r + index.maximum) + 1):
@@ -58,6 +58,10 @@ def _blocked(index, point, r, skip=None):
         d = np.linalg.norm(point - index.xy[i])
         other = index.r[i]
         if other < 0.30 * r and d + other < 0.90 * r:
+            continue
+        # An external small contact can clip a small arc of a real rim.
+        # This exception is used only for an independently confirmed single gap.
+        if peripheral and other < 0.65 * r and d >= max(1.07 * r, 0.78 * (r + other)):
             continue
         if d < 0.85 * (r + other) + 1:
             return True
@@ -161,7 +165,7 @@ class _Search:
         self.raw, self.index = raw, index
         self.reference, self.panel = reference, panel
 
-    def measure(self, t, a, b, left, right, polarity):
+    def measure(self, t, a, b, left, right, polarity, *, peripheral=False):
         scale, unit = self.scale, self.unit
         # A predicted center and size are search hints only, never measurements.
         fraction = (t - a) / (b - a)
@@ -169,7 +173,14 @@ class _Search:
         q = (_xy(right) + 0.5) * scale - 0.5
         seed = p + (q - p) * fraction
         radius = (left["r"] * (1 - fraction) + right["r"] * fraction) * scale
-        if _blocked(self.index(t), (seed + 0.5) / scale - 0.5, radius / scale):
+        point = (seed + 0.5) / scale - 0.5
+        if _blocked(self.index(t), point, radius / scale):
+            peripheral = True
+        if peripheral and (
+            b - a != 2 or np.linalg.norm(p - q) > 0.26 * radius
+            or abs(left["r"] - right["r"]) > 0.12 * radius / scale
+            or _blocked(self.index(t), point, radius / scale, peripheral=True)
+        ):
             return None
         image = self.raw(t)
         if image is None:
@@ -189,7 +200,9 @@ class _Search:
         center, r, poly, sign, support, signature = target
         pos = (center + 0.5) / scale - 0.5
         if _blocked(self.index(t), pos, r / scale):
-            return None
+            if b - a != 2 or _blocked(self.index(t), pos, r / scale, peripheral=True):
+                return None
+            peripheral = True
         similarities, supports = [], []
         expected = np.zeros(2)
         expected_size = 0
@@ -208,6 +221,13 @@ class _Search:
         residual = np.linalg.norm(center - expected)
         if abs(r / expected_size - 1) > 0.11 or residual > max(2.0, self.allowance * expected_size):
             return None
+        if peripheral and (
+            shifted or min(similarities) < 0.89 or min(support, *supports) < 0.86
+            or abs(r / expected_size - 1) > 0.07 or residual > max(1.5, 0.10 * expected_size)
+            or np.linalg.norm(p - q) > 0.26 * radius
+            or abs(left["r"] - right["r"]) > 0.12 * radius / scale
+        ):
+            return None
         return dict(
             x=float(pos[0]),
             y=float(pos[1]),
@@ -220,6 +240,7 @@ class _Search:
             recovery_evidence=dict(
                 method="bracketed_native_edges",
                 ringGapVersion=VERSION,
+                peripheralContact=peripheral,
                 templateRefined=shifted,
                 centerResidualPx=float(residual),
                 radiusResidual=float(abs(r / expected_size - 1)),
@@ -256,6 +277,7 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
         completeGaps=0,
         relinkAnchors=0,
         templateRefined=0,
+        peripheralRecovered=0,
     )
     plan["localRecovery"]["ringGap"] = audit
     if not limit or len(times) < 3:
@@ -298,14 +320,18 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
     competing = defaultdict(list)
     for a, b in sorted(requests):
         cancel()
-        group = [
-            (tr, left, right)
-            for tr, left, right in requests[a, b]
-            if not any(
-                _blocked(search.index(t), _xy(o), o["r"], o["_review_index"])
-                for t, o in ((a, left), (b, right))
+        group = []
+        for tr, left, right in requests[a, b]:
+            endpoints = ((a, left), (b, right))
+            contact = any(
+                _blocked(search.index(t), _xy(o), o["r"], o["_review_index"]) for t, o in endpoints
             )
-        ]
+            if contact and (b - a != 2 or any(
+                _blocked(search.index(t), _xy(o), o["r"], o["_review_index"], peripheral=True)
+                for t, o in endpoints
+            )):
+                continue
+            group.append((tr, left, right, contact))
         signs = {}
         for t in range(a + 1, b):
             cancel()
@@ -313,12 +339,12 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
                 continue
             if progress:
                 progress(times[t] + 1)
-            for tr, left, right in group:
+            for tr, left, right, contact in group:
                 cancel()
                 if t in tr.hits:
                     continue
                 audit["considered"] += 1
-                obj = search.measure(t, a, b, left, right, signs.get(tr.number))
+                obj = search.measure(t, a, b, left, right, signs.get(tr.number), peripheral=contact)
                 if obj is not None:
                     signs[tr.number] = obj["recovery_evidence"]["gradientPolarity"]
                     competing[t].append((tr, a, b, obj))
@@ -344,6 +370,7 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
             _attach(t, j, obj, tr, plan, channel)
             audit["added"] += 1
             audit["templateRefined"] += int(obj["recovery_evidence"]["templateRefined"])
+            audit["peripheralRecovered"] += int(obj["recovery_evidence"]["peripheralContact"])
             if any("original_open_number" in tr.hits[end] for end in (a, b)):
                 audit["relinkAnchors"] += 1
             changed[tr.number, b] = tr

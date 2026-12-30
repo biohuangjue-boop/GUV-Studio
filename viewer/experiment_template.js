@@ -80,7 +80,7 @@
   }
   function editor(template,{channels=[],dateInput}={}){
     const element=div("gex gex-editor"),prefix="gex-"+(++serial)+"-";
-    const lists=div("gex-lists"),refs={},sectionsUI={};
+    const lists=div("gex-lists"),refs={},sectionsUI={},tables={};
     function opts(key,values){
       const id=prefix+key;
       lists.append(node("datalist",{id},[...new Set(values.filter(Boolean))].map(value=>node("option",{value}))));
@@ -183,6 +183,7 @@
         row.append(del);list.append(row);rowList.push(inputs);
         if(focus){counts();changed();inputs[spec.columns[0][0]].focus();}
       }
+      tables[key]={list,insert:r=>{insert(r);counts()}};
       for(const r of template?.[key]||[])insert(r);
       counts();
       add.onclick=()=>insert({},true);
@@ -215,7 +216,7 @@
       }
       return output;
     }
-    return {element,read};
+    return {element,read,tables,refs};
   }
   // A reusable file contains standard conditions only. Never import attribution, absolute
   // timestamps, results or the identity of another project into an analysis.
@@ -262,7 +263,236 @@
         feedback.textContent="模板已带入。请核对本次通道、单位和批次，保存后生效。";
       }catch(e){feedback.textContent=e instanceof SyntaxError?"文件不是有效的 JSON。":e.message}
     };
-    return {element,read:()=>active.read()};
+    return {element,read:()=>active.read(),table:key=>active.tables[key],timing:key=>active.refs[key]};
   }
-  window.GUVExperiment=Object.freeze({editor,summary,rows,copy,reusable});
+
+  // Experiment-wide associations are separate from the reusable formulation.
+  const related={
+    groups:{title:"分组与视野",add:"添加分组",hint:"每组可关联多个视野。用逗号分隔编号，保留每组的处理条件和样本信息。",
+      labels:{name:"组名",sample:"样本编号",condition:"组内条件",fields:"视野编号",note:"备注"}},
+    sources:{title:"记录来源",add:"添加来源",hint:"记录原始文件、页码或实验记录编号。仅保存文字，原文件不会附在记录里。",
+      labels:{name:"文件或记录名",location:"页码或位置",note:"说明"}}
+  };
+  const cleanIDs=s=>[...new Set(s.split(/[,，、;；\n]/).map(v=>v.trim()).filter(Boolean))];
+  function links(data,getFields){
+    const tables={},sections={};
+    for(const [key,spec] of Object.entries(related)){
+      const list=div("gex-linked-list");
+      const add=node("button",{type:"button","data-add":key},spec.add);
+      const box=div("gex gex-links",div("gex-head",node("h3",{},spec.title),add),small(spec.hint),list);
+      box.dataset.section=key;
+      sections[key]=box;
+      function insert(row={},focus=false){
+        if(list.childElementCount>=500)return;
+        const controls={},line=div("gex-linked-entry gex-"+key);
+        const del=node("button",{type:"button",class:"gex-remove",title:"移除此行","aria-label":"移除此行"},"×");
+        for(const [k,title] of Object.entries(spec.labels)){
+          const input=node(k==="name"||k==="sample"?"input":"textarea",{
+            maxlength:k==="name"?500:k==="sample"?2000:10000,"data-field":k,rows:2,
+            placeholder:k==="fields"?"01_00, 02_00":null
+          });
+          input.value=row[k]??"";controls[k]=input;
+          line.append(node("label",{"class":"gex-"+k},node("span",{},title),input));
+        }
+        const changed=()=>box.dispatchEvent(new Event("input",{bubbles:true}));
+        line.oninput=()=>controls.name.setCustomValidity("");
+        del.onclick=()=>{line.remove();add.disabled=false;changed();add.focus();};
+        line.append(del);
+        if(key==="groups"){
+          const choices=div("gex-choices"),picker=node("select",{"aria-label":"从分析中选择视野"});
+          choices.append(picker);line.append(choices);
+          function options(){
+            const fields=getFields().filter(f=>f?.key),selected=cleanIDs(controls.fields.value);
+            choices.hidden=!fields.length;
+            picker.replaceChildren(node("option",{value:""},"从分析中选择视野"),
+              ...fields.map(f=>node("option",{value:f.key,translate:"no",disabled:selected.includes(f.key)?"":null},
+                join([f.key,f.label||f.field]))));
+          }
+          picker.onchange=()=>{
+            if(!picker.value)return;
+            controls.fields.value=cleanIDs(controls.fields.value+","+picker.value).join(", ");
+            controls.fields.dispatchEvent(new Event("input",{bubbles:true}));
+            options();
+          };
+          controls.fields.onchange=options;line.updateFields=options;options();
+        }
+        list.append(line);add.disabled=list.childElementCount>=500;
+        if(focus){changed();controls.name.focus()}
+      }
+      for(const r of data[key]||[])insert(r);
+      add.onclick=()=>insert({},true);
+      tables[key]={list,insert};
+    }
+    function read(){
+      const output={};
+      for(const [k,table] of Object.entries(tables)){
+        output[k]=[];
+        for(const line of table.list.children){
+          const row=readRow(line);
+          if(!Object.values(row).some(Boolean))continue;
+          if(!row.name&&!(k==="groups"?row.sample:row.location)){
+            const message=k==="groups"?"请填写组名或样本编号。":"请填写文件名或来源位置。";
+            const input=line.querySelector('[data-field="name"]');
+            input.setCustomValidity(window.GUVLocale?.translate(message)||message);
+            input.focus();input.reportValidity();throw Error(message);
+          }
+          if(k==="groups")row.fields=cleanIDs(row.fields).join(",");
+          output[k].push(row);
+        }
+      }
+      return output;
+    }
+    function update(){for(const line of tables.groups.list.children)line.updateFields()}
+    return {sections,tables,read,update};
+  }
+  function readRow(line){
+    return Object.fromEntries(Array.from(line.querySelectorAll("[data-field],[data-col]"),i=>[i.dataset.field||i.dataset.col,i.value.trim()]));
+  }
+  // Keep the form in one document. Quick links scroll, so hidden fields cannot block validation.
+  function jumpLinks(items){
+    const wrap=div("gex-jumps");
+    for(const [label,target] of items){
+      const jump=node("button",{type:"button"},label);
+      target.classList.add("gex-destination");
+      jump.onclick=()=>{target.scrollIntoView?.({block:"start"});target.tabIndex=-1;target.focus({preventScroll:true})};
+      wrap.append(jump);
+    }
+    return wrap;
+  }
+
+  // Extraction is explicitly requested and produces suggestions only. Source documents
+  // stay out of the experiment and the library. Never overwrite an existing entry.
+  function intake({online,labels,fields,template,otherTables}){
+    const open=node("button",{type:"button","data-record-import":"","aria-expanded":"false"},"从 PDF 或文字提取");
+    const box=div("gex-intake"),wrap=div("gex gex-import");
+    if(!online){wrap.hidden=true;return wrap}
+    const file=node("input",{type:"file",accept:".pdf,application/pdf,.txt,text/plain","data-import-file":"","aria-label":"选择 PDF 或 TXT 文件"});
+    const text=node("textarea",{rows:4,maxlength:250000,"data-import-text":"","aria-label":"粘贴实验记录",
+      placeholder:"也可以粘贴文字，每行一项。例如「目的：比较两组图像」「观察：第 5 帧边缘变暗」。"});
+    const start=node("button",{type:"button","data-extract":""},"预览提取结果");
+    const close=node("button",{type:"button"},"取消");
+    const status=node("small",{role:"status"}),preview=div("gex-preview");
+    const apply=node("button",{type:"button","data-import-apply":""},"填入勾选项");
+    const hint=small("仅在本机读取。先核对来源，再填入空白项。已有内容保留，保存前可修改。");
+    const sample=node("details",{},node("summary",{},"查看可识别的写法"),
+      node("p",{},"每行使用「字段名：内容」。分组按组名、样本、条件、视野编号、备注排列，用竖线分隔。"),
+      node("p",{},"分组：对照 | A01 | 无处理 | 01_00, 02_00"));
+    const target=div("gex-drop",file,text);
+    const tools=div("gex-tools",start,apply,close);
+    box.append(hint,target,sample,tools,preview);
+    wrap.append(div("gex-head",open,status),box);
+    box.hidden=apply.hidden=true;
+    let generation=0;
+    const show=on=>{box.hidden=!on;open.setAttribute("aria-expanded",String(on));};
+    function reset(){
+      generation++;preview.replaceChildren();apply.onclick=null;apply.hidden=true;start.disabled=false;
+      file.disabled=text.disabled=false;status.textContent="";
+    }
+    function cancel(){reset();file.value=text.value="";show(false)}
+    open.onclick=()=>{if(!box.hidden)cancel();else{show(true);text.focus()}};
+    close.onclick=cancel;
+    // A suggested value is not an edit until the user applies it.
+    for(const kind of ["input","change"])wrap.addEventListener(kind,e=>e.stopPropagation());
+    text.oninput=()=>{if(text.value.trim())file.value="";reset()};
+    file.onchange=()=>{if(file.files?.length)text.value="";reset()};
+    function render({draft={},warnings=[],evidence={}}){
+      const actions=[];
+      preview.replaceChildren();
+      for(const warning of warnings)preview.append(node("small",{class:"gex-warning"},warning));
+      const entry=(label,path,value,insert)=>{
+        if(!value)return;
+        const reason=insert(false);
+        const choice=node("input",{type:"checkbox","data-suggestion":path});
+        choice.disabled=!!reason;choice.checked=!reason;
+        const info=div("gex-source",node("b",{},label),node("span",{translate:"no"},value));
+        if(reason)info.append(small(reason));
+        if(evidence[path])info.append(node("small",{translate:"no",class:"gex-proof"},evidence[path]));
+        preview.append(node("label",{class:"gex-suggestion"},choice,info));
+        actions.push({choice,insert});
+      };
+      const put=(refs,values)=>commit=>{
+        const inputs=refs();
+        if(inputs.some(i=>!i||i.value.trim()))return "已填写，保留原值";
+        if(inputs.some((i,n)=>i.maxLength>=0&&values[n].length>i.maxLength))return "超出长度，请手工核对";
+        if(commit)inputs.forEach((i,n)=>{
+          i.value=values[n];i.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+      };
+      for(const [k,title] of Object.entries(labels)){
+        const value=draft[k];
+        if(k==="members"&&Array.isArray(value))entry(title,k,value.join("、"),put(()=>[fields[k]],[value.join("、")]));
+        else if(typeof value==="string")entry(title,k,value,put(()=>[fields[k]],[value]));
+      }
+      const timing=draft.template?.timing||{};
+      for(const [k,title] of Object.entries(timingLabels)){
+        const value=timing[k],unit=durationUnits[k],keys=unit?[k,unit]:[k];
+        if(value)entry(title,"template.timing."+k,join([value,timing[unit]]),
+          put(()=>keys.map(key=>template.timing(key)),keys.map(key=>timing[key]||"")));
+      }
+      for(const k of [...sections,...Object.keys(otherTables)]){
+        const standard=sections.includes(k),items=(standard?draft.template:draft)?.[k];
+        if(!Array.isArray(items))continue;
+        const title=specs[k]?.title||related[k]?.title||(k==="conditions"?"其他实验条件":"结果指标");
+        const names={dyes:["name","channel"],osmotic:["side"],sources:["name","location"],
+          groups:["name","sample"],conditions:["category","name"],outcomes:["category","name"]}[k]||["name"];
+        items.forEach((row,index)=>{
+          const path=(standard?"template.":"")+k+"."+index;
+          const parts=standard?specs[k].columns.map(c=>c[0]):related[k]?Object.keys(related[k].labels):["category","name","value","unit","note"];
+          entry(title,path,join(parts.map(col=>row[col])),commit=>{
+            const table=standard?template.table(k):otherTables[k];
+            if(!table||table.list.childElementCount>=500)return "本表已达 500 行。";
+            const exists=Array.from(table.list.children).some(line=>{
+              const data=readRow(line);
+              return names.every(n=>(data[n]||"").toLowerCase()===(row[n]||"").trim().toLowerCase());
+            });
+            if(exists)return "有同名条目，保留原记录";
+            if(commit)table.insert(row);
+          });
+        });
+      }
+      const update=()=>{apply.disabled=!actions.some(a=>a.choice.checked)};
+      for(const a of actions)a.choice.onchange=update;
+      update();apply.hidden=apply.disabled;
+      status.textContent=actions.length?"核对勾选项和原文后再填入。":"未提取到字段，请检查文字格式或手工填写。";
+      apply.onclick=()=>{
+        // Re-evaluate at apply time. The form can change while the user reads the preview.
+        let added=0,skipped=0;
+        for(const a of actions)if(a.choice.checked){if(a.insert(true))skipped++;else added++}
+        if(added)wrap.parentElement.dispatchEvent(new Event("input",{bubbles:true}));
+        if(skipped){render({draft,warnings,evidence});status.textContent="已跳过重复项或已填项，请核对。"}
+        else{cancel();status.textContent="已填入草稿，核对后请保存实验记录。";open.focus();open.scrollIntoView?.({block:"center"})}
+      };
+    }
+    start.onclick=async()=>{
+      reset();
+      const selected=file.files?.[0],ticket=generation;
+      if(!selected&&!text.value.trim()){status.textContent="请选择文件或粘贴文字。";return}
+      start.disabled=file.disabled=text.disabled=true;status.textContent="正在本机提取…";
+      try{
+        let payload={text:text.value};
+        if(selected){
+          const pdf=/\.pdf$/i.test(selected.name);
+          if(!pdf&&!/\.txt$/i.test(selected.name))throw Error("请选择 PDF 或 TXT 文件。");
+          if(selected.size>(pdf?12:1)*1024*1024)throw Error("PDF 最多 12 MiB，文字最多 25 万字。");
+          const content=pdf?await new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(String(reader.result).split(",")[1]);
+            reader.onerror=()=>reject(Error("无法读取所选文件。"));
+            reader.readAsDataURL(selected);
+          }):await selected.text();
+          payload={name:selected.name,[pdf?"pdf":"text"]:content};
+        }
+        if(ticket!==generation)return;
+        if(payload.text?.length>250000)throw Error("PDF 最多 12 MiB，文字最多 25 万字。");
+        const reply=await fetch("experiment-import",{method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(payload),cache:"no-store"});
+        const result=await reply.json();if(ticket!==generation)return;
+        if(!reply.ok)throw Error(result.message||"无法读取所选文件。");
+        render(result);
+      }catch(error){if(ticket===generation)status.textContent=error.message}
+      finally{if(ticket===generation)start.disabled=file.disabled=text.disabled=false}
+    };
+    return wrap;
+  }
+  window.GUVExperiment=Object.freeze({editor,summary,rows,copy,reusable,links,related,jumpLinks,intake});
 })();

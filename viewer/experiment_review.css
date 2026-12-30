@@ -22,7 +22,9 @@ body.experiment-open main > :not(#experiment){display:none!important}
 .ex-counts>div{padding:8px 11px;background:#f2f8f7;border-radius:7px;flex:1}
 .ex-counts b{font-size:20px}
 .ex-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 15px}
-.ex-wide,.ex-grid label:nth-child(10){grid-column:1/-1}
+.ex-wide{grid-column:1/-1}
+.ex-grid label:has(#ex-condition){grid-column:span 2}
+@media(max-width:640px){.ex-grid label:has(#ex-condition){grid-column:auto}}
 #experiment :is(.ex-grid,.ex-row) label{display:grid;align-items:start;gap:4px;font-size:13px;color:#304f55}
 #experiment :is(.ex-grid,.ex-row) :is(input,textarea){width:100%;background:#fff;border:1px solid #c1d5d6;border-radius:6px;font:inherit;font-size:14px;color:#16343c;padding:8px;resize:vertical}
 #experiment .ex-grid input:required:invalid:not(:focus){border-color:#c1d5d6!important;background:white!important}

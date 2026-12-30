@@ -86,7 +86,7 @@
       timeline(t);
     }
   },draft);
-  for(const id of ["detection_policy","candidate_mode","segmentation_strategy"]){
+  for(const id of ["detection_policy","candidate_mode","segmentation_strategy","area_boundary"]){
     get("method-controls").append(get(id).closest("label"));
   }
   const showTarget=window.GUVTargetHelp(get,get("clear"),()=>{
@@ -350,7 +350,7 @@
     if(valid)flow.storeDraft(s);else flow.incomplete("tuning");
     const modified=!flow.same(flow.def,s);
     showTarget(s);
-    for(const id of ["detection_policy","candidate_mode","segmentation_strategy"]){
+    for(const id of ["detection_policy","candidate_mode","segmentation_strategy","area_boundary"]){
       get(id).closest("label").classList.toggle("method-edited",s.strategy[id]!==flow.def.strategy[id]);
     }
     get("trial-method-change").hidden=flow.same(s.strategy,flow.def.strategy);
