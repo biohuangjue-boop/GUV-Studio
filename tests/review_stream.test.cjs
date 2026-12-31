@@ -57,3 +57,20 @@ test("large multi-field structure can be consumed with bounded read chunks",asyn
   }))}))});
   assert.deepStrictEqual(await readStudy(response(s,1379),()=>{}),JSON.parse(s));
 });
+
+test("offline pieces reconstruct the same JSON across gzip, UTF-8 and frame boundaries", async () => {
+  const {gzipSync} = require("node:zlib");
+  const {readStudy,packedStudy}=await modulePromise;
+  const data={study:"实测↗",fields:[{frames:Array.from({length:88},(_,i)=>({objects:[i, i*1.11,null,"环边"]}))}]};
+  const plain=Buffer.from(JSON.stringify(data)),zip=gzipSync(plain);
+  const parts=[];
+  for(let n=0;n<zip.length;n+=31)parts.push(zip.subarray(n,n+31).toString("base64"));
+  let count=0;
+  const from=(list,size=plain.length)=>readStudy(packedStudy(size,list.length,i=>list[i]),n=>count=n);
+  assert.deepEqual(await from(parts),data);
+  assert.equal(count,plain.length);
+  await assert.rejects(from(parts.slice(0,-1)));
+  await assert.rejects(from(parts,plain.length+1));
+  await assert.rejects(from([parts[0],undefined]));
+  await assert.rejects(from([parts[1],...parts.slice(1)]));
+});

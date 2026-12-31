@@ -203,6 +203,8 @@ class ToolContracts(unittest.TestCase):
                 {"membrane_in_px": 0, "membrane_out_px": 0},
                 {"interior_gap_px": 20.5},
                 {"relink_level": 13},
+                {"same_id_gap": 8},
+                {"same_id_gap": 12, "relink_level": 0},
                 {"max_diameter": 1, "min_diameter": 5},
             ):
                 args = {"source": ".", "request_id": "sample", **extras}

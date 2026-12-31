@@ -217,10 +217,13 @@ def edit(panel, *, tracking_tab=False):
     def label(row, title):
         ui.Label(body, text=title).grid(row=row, column=0, sticky="w", padx=(0, 14), pady=3)
 
-    def entry(row, title, value):
+    def entry(row, title, value, tip=None):
         label(row, title)
         var = tk.StringVar(win, value=value)
-        ttk.Entry(body, textvariable=var).grid(row=row, column=1, sticky="ew", pady=3)
+        box = ttk.Entry(body, textvariable=var)
+        box.grid(row=row, column=1, sticky="ew", pady=3)
+        if tip:
+            hint(box, tip)
         return var
 
     def combo(row, title, labels, index=0):
@@ -286,7 +289,10 @@ def edit(panel, *, tracking_tab=False):
             values,
         )
     hint(menus["candidate_mode"][0], "决定哪些目标能被找到。杆状和异形选按实际轮廓，大小差异大可选多尺度。")
-    entries["sensitivity"] = entry(8, "检测灵敏度（0.65–1.50）", config.get("sensitivity", ""))
+    entries["sensitivity"] = entry(
+        8, "找球灵敏度（0.65–1.50）", config.get("sensitivity", ""),
+        "留空自动选择。调高可多找弱边缘，也易误圈杂点。",
+    )
     entries["core"] = entry(9, "荧光核心半径比例（0.15–0.80）", config.get("core", ""))
     bridge = combo(
         10,
@@ -330,10 +336,21 @@ def edit(panel, *, tracking_tab=False):
     level = relink_level(panel.relink)
     strength = combo(6, "接回力度", ["自定义", *map(str, range(11)), "11 · 加强", "12 · 长缺口"], 0 if level is None else level + 1)
     hint(strength, "改变力度会同步上面的接回阈值。手改阈值后显示「自定义」。")
+    extensions = (0, 6, 12, 90)
+    additional = combo(9, "同号补找", ["跟随接回力度", "最多 6 帧", "最多 12 帧", "最多 90 帧"],
+                       extensions.index(panel.relink.get("same_id_gap", 0)))
+    hint(additional, "前后同号时，逐帧查原图。只延长补找范围，不放宽异号匹配。超过 12 帧仅查近静止的荧光圆球。")
     motion = MotionOptions(body, config)
     motion.grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
     motion_note = ui.Label(body, wraplength=455, style="Hint.TLabel")
     motion_note.grid(row=8, columnspan=2, sticky="w", pady=(4, 0))
+
+    def refresh_extension(*_):
+        box, values = menus["candidate_mode"]
+        allowed = enabled.get() and values[box.current()] != "free_outline"
+        additional.configure(state="readonly" if allowed else "disabled")
+
+    enabled.trace_add("write", refresh_extension)
 
     def set_relink(settings):
         enabled.set(settings["enabled"])
@@ -362,6 +379,7 @@ def edit(panel, *, tracking_tab=False):
         show_policy()
 
     def show_policy():
+        refresh_extension()
         desc = strictness.box.get() if clear.get() else "关闭"
         current_methods = {k: vals[box.current()] for k, (box, vals) in menus.items()}
         note = target_note(current_methods, clear.get())
@@ -436,6 +454,7 @@ def edit(panel, *, tracking_tab=False):
             box.current(0)
         for var in entries.values():
             var.set("")
+        additional.current(0)
         set_relink(RELINK_DEFAULTS)
         motion.restore({})
         stable.current(stability_levels.index("balanced"))
@@ -473,6 +492,8 @@ def edit(panel, *, tracking_tab=False):
                 for key, (var, mult) in controls.items()
             },
         }
+        if additional.current() > 0:
+            relink["same_id_gap"] = extensions[additional.current()]
         relink = normalize_relink(relink)
         result["detection_policy"] = tuple(DETECTION_POLICIES)[policy.current()]
         strategy = normalize(result)

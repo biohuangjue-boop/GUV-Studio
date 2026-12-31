@@ -71,6 +71,11 @@ def _fields(meta):
             ),
             size_range=f.get("requested_size_range"),
             **(
+                {"gap_recovery": meta["gap_recovery_fields"][f["field"]]}
+                if f["field"] in meta.get("gap_recovery_fields", {})
+                else {}
+            ),
+            **(
                 {"region_sampling": _agent_region(meta["region_fields"][f["field"]])}
                 if f["field"] in meta.get("region_fields", {})
                 else {}

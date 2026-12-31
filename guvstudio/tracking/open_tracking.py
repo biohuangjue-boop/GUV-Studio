@@ -486,6 +486,7 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
             on_frame("核对断轨接回", 0, 0, None)
         from guvstudio.tracking.track_relink import reconcile
 
+        plan["candidateMode"] = getattr(options, "candidate_mode", None)
         tracks = reconcile(frames, plan, tracks, smart_drifts, channel, cancel)
     # Add new measurements after identity assignment. Recovered rows cannot feed
     # the assignment or become an endpoint that validates another measurement.
@@ -507,8 +508,10 @@ def open_tracks(frames, plan, options, cancel, *, primary_recovery=False, on_fra
                 def progress(frame):
                     on_frame("环边双端补测", 0, 0, frame)
 
-            add_ring_gaps(original_frames, plan, tracks, channel, cancel, progress)
+            add_ring_gaps(original_frames, plan, tracks, channel, cancel, progress, drifts=smart_drifts)
     if drift_tracking:
+        # A later drift join can renumber either endpoint of an earlier gap.
+        plan.pop("gapDiagnostics", None)
         from guvstudio.tracking.motion_join import reconnect
 
         if on_frame:

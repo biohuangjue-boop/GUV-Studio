@@ -11,6 +11,7 @@ from guvstudio.tracking import track_relink as prev
 
 LABELS = {
     **prev.BLOCKED,
+    "unresolved_feature": "两端都看不清独立的膜环，保留原编号或待定状态",
     "interleaved": "片段跨越同一原编号的多个观测区间",
     "outside_envelope": "位置、尺寸或原图相似度超出可调范围",
     "near_tie": "全局替代方案代价接近",
@@ -418,9 +419,15 @@ def reconcile(frames, plan, tracks, drifts, channel, check, *, sample=None):
 
         supplement(props, by_number, plan, drifts, index, check)
         _group_safety(props, by_number)
+    if plan.get("relinkVersion", 2) >= 5:
+        from guvstudio.tracking.weak_link import screen
+
+        screen(props, by_number, plan, check)
     audit = dict(
         version=2,
-        algorithm="gap_lap_local_rim_v3"
+        algorithm="gap_lap_resolved_v4"
+        if plan.get("relinkVersion", 2) >= 5
+        else "gap_lap_local_rim_v3"
         if plan.get("relinkVersion", 2) >= 4
         else "gap_lap_temporal_v2"
         if temporal

@@ -95,7 +95,7 @@ def remeasure(plan, field, index, track, points, *, core, widths, circle=False):
         ((i, row) for i, fr in enumerate(field["frames"]) if (row := _row(fr, track)) is not None),
         (index, None),
     )
-    if anchor is None:
+    if anchor is None and track not in field.get("manualTrackIds", ()):
         raise ValueError("请选择项目内已有的单球编号。")
     obj, centers, native_area, center = _geometry(points, plan, circle)
     primary = field["primary"]
@@ -107,7 +107,7 @@ def remeasure(plan, field, index, track, points, *, core, widths, circle=False):
         raise ValueError("标定后尺寸过小，无法保存有效读数。")
     # Keep the originally fixed aperture even for a repair to the anchor. A
     # smaller edited outline must fail the aperture check, never shrink the ROI.
-    radius = anchor[3]
+    radius = anchor[3] if anchor else None
     if not radius or radius <= 0:
         radius = round(max(0, core_limit(obj, plan)) * core * unit / ratio, 5)
     if radius <= 0 or core_limit(obj, plan) < radius * ratio / unit:
@@ -131,7 +131,11 @@ def remeasure(plan, field, index, track, points, *, core, widths, circle=False):
     if plane is None:
         raise ValueError("本帧缺少定位原图，不能只根据预览图定量。")
     quality = assess_frame(
-        plane, [obj], plan["size"], unit, neighbours=list(_neighbourhood(neighbours, outside, unit, ratio))
+        plane, [obj], plan["size"], unit, neighbours=list(_neighbourhood(neighbours, outside, unit, ratio)),
+        membrane_locator=getattr(plan.get("source"), "membrane", None) == locator,
+        inspect_crossings=(
+            getattr(plan.get("source"), "brightfield", None) != locator and field.get("candidateMode") != "free_outline"
+        ),
     )[0]
     stats, regions = {}, {}
     for c in plan["channels"]:
@@ -161,7 +165,7 @@ def remeasure(plan, field, index, track, points, *, core, widths, circle=False):
         signal[0],
         signal[3],
         signal[4],
-        (old or anchor)[8],
+        (old or anchor)[8] if anchor else "人工新增",
         provenance,
         poly,
         area,
@@ -204,6 +208,8 @@ def refresh_neighbours(plan, field, index, track, *, widths, previous=None):
     widths = region_signal.normalize(widths)
     frame = field["frames"][index]
     rows = frame["objects"]
+    if not rows or (len(rows) == 1 and rows[0][0] == track):
+        return set()
     contours = region_signal.PreviewContours(rows, frame.get("neighbourOutlines", ()), plan, SIDE)
     bounds = contours.bounds
     relevant = np.zeros(len(rows), dtype=bool)
@@ -322,7 +328,7 @@ def _write_frame(writer, field, changed, index, original, channels, columns, che
     check()
 
 
-def rewrite_tables(root, field, changed_ids, check):
+def rewrite_tables(root, field, changed_ids, check, *, fields=()):
     """Stream only staged raw tables. Insert missing observations in their own frame."""
     import csv
     from itertools import groupby
@@ -332,6 +338,7 @@ def rewrite_tables(root, field, changed_ids, check):
     from guvstudio.reporting.tables import CHANNEL_HEADERS, DETAIL_HEADERS
 
     changed = set(changed_ids)
+    order = {f["key"]: position for position, f in enumerate(fields)}
     directory = Path(root) / "results"
     for filename, channels, columns in (
         ("逐帧GUV实测明细.csv", False, len(DETAIL_HEADERS) + 1),
@@ -373,7 +380,9 @@ def rewrite_tables(root, field, changed_ids, check):
                 ):
                     check()
                     if key != field["key"]:
-                        if next_index:
+                        # A completely empty field had no rows to mark its place.
+                        # Insert its first manual observation before the next field.
+                        if next_index or (order and order[key] > order[field["key"]]):
                             emit(len(frames))
                         writer.writerows(rows)
                         continue

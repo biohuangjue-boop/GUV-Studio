@@ -4,25 +4,80 @@ import hashlib
 import json
 import math
 import os
+import re
 import tempfile
 import threading
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from guvstudio.project.reader import StudyReader
 from guvstudio.project.registry import local_folder
 from guvstudio.project.study import read_study
 
 COLLECTIONS = ("notes", "bookmarks")
 TYPES = {"身份错配", "漏检", "误检", "重复检出", "轮廓偏差", "核心区偏移", "通过", "其他"}
 MAX_BYTES = 10 * 1024 * 1024
+_STREAM_AT = 32 * 1024 * 1024
 SNAPSHOT_NAME = "复核意见与关键帧.json"
 _thread_lock = threading.RLock()
 
 
+# The two formats we write begin with {"version":...,"study":...} or
+# {"study":...}. An unfamiliar prefix must fall back to the validated index.
+_HEADER = re.compile(r'\s*\{\s*(?:"version"\s*:\s*\d+\s*,\s*)?"study"\s*:\s*')
+
+
+def _header_name(path, *, wrapped=False):
+    with path.open(encoding="utf-8-sig") as stream:
+        text = stream.read(1024)
+    if wrapped:
+        prefix = re.match(r"\s*window\.GUV_STUDY\s*=\s*", text)
+        if not prefix:
+            return None
+        text = text[prefix.end():]
+    match = _HEADER.match(text)
+    if match:
+        name, _ = json.JSONDecoder().raw_decode(text, match.end())
+        if isinstance(name, str) and name:
+            return name
+    return None
+
+
+def _empty_read(root, directory):
+    """Rule out a match without decoding the entire image history. Never authorize a write here."""
+    if (root / SNAPSHOT_NAME).is_file():
+        return None
+    try:
+        study = _header_name(root / "data/study.js", wrapped=True)
+        if not study:
+            return None
+        if directory.is_dir():
+            for path in directory.iterdir():
+                if path.suffix == ".json" and _header_name(path) in (None, study):
+                    return None
+    except (OSError, ValueError):
+        return None
+    return dict(schema=1, study=study, notes=[], bookmarks=[])
+
+
 @lru_cache(maxsize=8)
 def _index(root, size, mtime):
-    return _study_index(read_study(root / "data/study.js"))
+    path = root / "data/study.js"
+    if size < _STREAM_AT:
+        return _study_index(read_study(path))
+    # Only the frame numbers and distinct IDs are needed to validate annotations.
+    ids = {}
+
+    def frame(i, _ordinal, row):
+        ids.setdefault(i, set()).update(o[0] for o in row.get("objects", ()) if o and o[0])
+        return {"sourceFrame": row["sourceFrame"]}
+
+    with path.open(encoding="utf-8-sig") as stream:
+        data = StudyReader(stream).read(frame)
+    for i, field in enumerate(data["fields"]):
+        field["cohort"] = set(field.get("cohort") or ()).union(ids.get(i, ()))
+    return _study_index(data)
 
 
 def _study_index(data):
@@ -127,12 +182,16 @@ def _locked(path):
 
 def access(project_root, changes=None, *, loaded_study=None):
     root = Path(project_root)
+    directory = local_folder("复核记录")
+    if loaded_study is None and changes is None:
+        empty = _empty_read(root, directory)
+        if empty is not None:
+            return empty
     if loaded_study is None:
         stat = (root / "data/study.js").stat()
         study, fields, key = _index(root, stat.st_size, stat.st_mtime_ns)
     else:
         study, fields, key = _study_index(loaded_study)
-    directory = local_folder("复核记录")
     directory.mkdir(parents=True, exist_ok=True)
     file = directory / (key + ".json")
     with _locked(file.with_suffix(".lock")):

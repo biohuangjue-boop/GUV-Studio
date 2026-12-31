@@ -48,6 +48,10 @@ def write_study(path, study, check):
         output.write("window.GUV_STUDY=")
         write_mapping(study, "fields", lambda field: write_mapping(field, "frames", write_frame))
         output.write(";\n")
+    if path.name == "study.js" and path.parent.name == "data":
+        from guvstudio.project.offline import prepare_offline
+
+        prepare_offline(path.parent.parent, check)
     if study.get("simpleAnalysis") and path.name == "study.js":
         from guvstudio.review.plan import save_context
 

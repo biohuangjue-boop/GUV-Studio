@@ -50,19 +50,24 @@ def objects_for(layer, shape, scale, options, membrane):
     ]
 
 
+def _free_outlines(raw, source, options, cancel, minimum):
+    from guvstudio.segmentation.free_outline import detect as detect_outline
+
+    return detect_outline(
+        raw,
+        SIDE,
+        spatial_scale(source),
+        options.sensitivity,
+        options.detection_policy,
+        cancel,
+        minimum_diameter=minimum,
+        include_regions=False,
+    )[0]
+
+
 def detect_resolved(raw, source, options, cancel):
     if options.candidate_mode == "free_outline":
-        from guvstudio.segmentation.free_outline import detect as detect_outline
-
-        return detect_outline(
-            raw,
-            SIDE,
-            spatial_scale(source),
-            options.sensitivity,
-            options.detection_policy,
-            cancel,
-            minimum_diameter=options.diameter,
-        )[0]
+        return _free_outlines(raw, source, options, cancel, options.diameter)
     layer, shape, native = resize_plane(raw)
     base = (
         replace(options, candidate_mode=options.multiscale_base)
@@ -94,20 +99,11 @@ def candidate_pool(raw, source, options, cancel):
         options = replace(options, diameter=BASE_DIAMETER)
     report = {"candidate": None, "outline": None}
     if options.candidate_mode == "free_outline":
-        from guvstudio.segmentation.free_outline import detect as detect_outline
-
-        objects, regions = detect_outline(
-            raw,
-            SIDE,
-            spatial_scale(source),
-            options.sensitivity,
-            options.detection_policy,
-            cancel,
-            minimum_diameter=0.0 if options.size_filter else options.diameter,
-        )
+        minimum = 0.0 if options.size_filter else options.diameter
+        objects = _free_outlines(raw, source, options, cancel, minimum)
         if options.segmentation_strategy in ("auto", "auto_select"):
             options = replace(options, segmentation_strategy="free_outline")
-        return options, objects, {**report, "contactRegions": regions}
+        return options, objects, report
     pinned_multiscale = (
         (options.smart_analysis or options.pin_multiscale_base)
         and options.candidate_mode == "multiscale"
@@ -259,10 +255,9 @@ def extract_frame(
         ):
             from guvstudio.segmentation.contact_search import inspect
 
-            objects, regions = inspect(raw_locator, objects, SIDE, spatial_scale(source), chosen, cancel)
-            if regions:
-                frame_report = frame_report or {}
-                frame_report["contactRegions"] = regions
+            objects, _ = inspect(
+                raw_locator, objects, SIDE, spatial_scale(source), chosen, cancel, include_regions=False
+            )
     for channel, limit in bounds.items() if folder is not None else ():
         image = layer if channel == locator else resize_plane(data.plane(scene, source.z, time, channel))[0]
         ok, encoded = cv2.imencode(".webp", displayed(image, limit), [cv2.IMWRITE_WEBP_QUALITY, 76])

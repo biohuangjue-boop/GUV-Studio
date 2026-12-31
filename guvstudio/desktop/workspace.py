@@ -613,9 +613,9 @@ class SimplePanel(ttk.Frame):
         self.next_button.pack(side="left", padx=3)
         self.frame_label = ui.Label(bar, style="Hint.TLabel")
         self.frame_label.pack(side="left")
-        self.preview_review_button = ui.Button(bar, text="详细预览", width=0, command=self.open_preview)
+        self.preview_review_button = ui.Button(bar, text="试跑与对比", width=0, command=self.open_preview)
         self.preview_review_button.pack(side="right")
-        hint(self.preview_review_button, "打开交互预览，可在原图上调整参数并运行全段。")
+        hint(self.preview_review_button, "在同一批试跑帧并排对比找球效果。选择方案后，可直接运行全段。")
         legend = ttk.Frame(self.preview, style="Card.TFrame")
         legend.pack(fill="x", pady=(4, 3))
         for text, color in [("入选", "#008364"), ("待定", "#AC6811"), ("排除", "#B55744")]:
@@ -933,7 +933,10 @@ class SimplePanel(ttk.Frame):
         level = self.strength_value.get()
         if level == relink_level(self.relink):
             return
-        self.relink = relink_settings(level)
+        next_setting = relink_settings(level)
+        if "same_id_gap" in self.relink:
+            next_setting["same_id_gap"] = self.relink["same_id_gap"]
+        self.relink = next_setting
         self.update_advanced_hint()
         self.setting_changed()
 
@@ -1180,7 +1183,7 @@ class SimplePanel(ttk.Frame):
         elif previous:
             title, note = snapshot.update_action(self.saved_run[1])
         elif self.trial and self.finished is None:
-            note = "全段沿用当前参数 · 详细预览可继续调整"
+            note = "全段沿用当前参数 · 试跑与对比可继续调整"
         if app.sources and (preview or not resume) and not busy:
             note = self.motion.notice(self.scope_mode, self.trial_count.get() if preview else None) or note
         if snapshot is None and app.sources:
@@ -1344,7 +1347,7 @@ class SimplePanel(ttk.Frame):
         link = f"接回可空 {self.relink['max_gap']} 帧" if self.relink["enabled"] else "额外接回已关闭"
         bracket = ""
         if self.relink["enabled"] and self.strategy.get("candidate_mode") != "free_outline":
-            gap = min(2, self.relink["max_gap"])
+            gap = max(self.relink.get("same_id_gap", 0), self.relink["max_gap"])
             bracket = f" · 原图环边补测最多 {gap} 帧"
             if level in (10, 11, 12):
                 bracket += "，另查单帧缺口"
@@ -1638,7 +1641,7 @@ class SimplePanel(ttk.Frame):
                 orig.resize((nw, nh), Image.Resampling.BILINEAR), master=self.canvas
             )
             self.photo_key = photo_key
-        self.overlay.prepare((path, w, h), self.photo, x0, y0, scale, ratio, frame)
+        self.overlay.prepare((path, w, h), self.photo, x0, y0, scale)
 
         def empty_overlay():
             self.overlay.clear()
@@ -1833,9 +1836,6 @@ class SimplePanel(ttk.Frame):
             count += f" · 补检 {recovered}"
         if self.stability != "off" and not stable["assessable"]:
             count += " · 单帧无法判定跨帧稳定"
-        suspect = len(frame.get("contactRegions", ()))
-        if suspect:
-            count += f" · 疑似黏连 {suspect} 处"
         self.counts_label.configure(text=prefix + count)
 
     def project_relink(self, field, mapped, audit):

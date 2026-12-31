@@ -25,6 +25,7 @@ from guvstudio.project.study import write_study
 from guvstudio.reporting.shape_report import refresh_shapes
 from guvstudio.reporting.smart_report import write_track_summary
 from guvstudio.reporting.tables import write_open_tables
+from guvstudio.review import manual_track
 from guvstudio.review.confirmation import prepare_selection, write_official
 from guvstudio.review.contour_preview import (
     METHODS,
@@ -172,7 +173,7 @@ def _apply_frame(project, field, i, track, edit, plan, widths, anchor):
         track,
         number,
         anchor,
-        METHODS[kind],
+        "撤销补画" if new is None else METHODS[kind],
         *final_size(old, field.get("circleSize")),
         *final_size(new, field.get("circleSize")),
         field["spatialUnit"],
@@ -192,15 +193,20 @@ def _refresh_restored(plan, field, index, row, widths):
 
 def _refresh_identity(field, track):
     frames = field["frames"]
-    existing = [(i, find_row(fr, track)) for i, fr in enumerate(frames)]
-    hits = [(i, o) for i, o in existing if o is not None]
-    if not hits:
+    hits = [(i, row) for i, fr in enumerate(frames) if (row := find_row(fr, track)) is not None]
+    manual = track in field.get("manualTrackIds", ())
+    if not hits and not manual:
         raise ValueError("不能删除此编号的所有观测。")
-    start, last = hits[0][0], hits[-1][0]
-    record = next((r for r in field.get("openIdentity", ()) if r["id"] == track), None)
-    if record:
-        record.update(first=start, last=last, frames=len(hits))
     number = int(track.rsplit("_G", 1)[1])
+    identities = field.setdefault("openIdentity", [])
+    record = next((r for r in identities if r["id"] == track), None)
+    if manual and not record and hits:
+        record = dict(id=track, number=number, provisional=False, possibleNumbers=[], manual=True)
+        identities.append(record)
+    if record and hits:
+        record.update(first=hits[0][0], last=hits[-1][0], frames=len(hits))
+    elif record:
+        identities.remove(record)
     events = field.get("openEvents", [])
     events[:] = [e for e in events if not (e["number"] == number and e["event"] == "人工补画")]
     previous = -1
@@ -237,6 +243,7 @@ def _refresh_identity(field, track):
             backup[track] = tails.pop(track)
     elif track in backup:
         tails[track] = backup.pop(track)
+    return [i for i, _ in hits]
 
 
 def _write_audit(stage, rows, parent, current):
@@ -290,7 +297,7 @@ def save_contours(project, settings, progress, check, sources=None):
     resolved = _attach(project, sources)
     plan = verified_plan(project, field, set(edits) | {anchor}, check, resolved)
     widths = region_policy.widths_for(field, opts.get("regionWidths"))
-    selection, old_links, _, masks, _, removed, _, _, added = prepare_selection(
+    selection, old_links, _, masks, _, removed, cohort, _, added = prepare_selection(
         study,
         settings.get("selection"),
         settings.get("excludedIds"),
@@ -300,6 +307,12 @@ def save_contours(project, settings, progress, check, sources=None):
     )
     smart = study["smartAnalysis"]
     field = next(f for f in study["fields"] if f["key"] == batch["field"])
+    create = batch.get("create", False)
+    before = []
+    if track in field.get("manualTrackIds", ()):
+        before = [i for i, fr in enumerate(frames) if find_row(fr, track) is not None]
+    if create:
+        manual_track.register(field, track, cohort, edits.values())
     changed_ids, history = {track}, []
     for step, i in enumerate(sorted(edits), 1):
         check()
@@ -309,7 +322,8 @@ def save_contours(project, settings, progress, check, sources=None):
         neighbours, log = _apply_frame(project, field, i, track, edits[i], plan, widths, batch["frame"])
         history.append(log)
         changed_ids.update(neighbours)
-    _refresh_identity(field, track)
+    after = _refresh_identity(field, track)
+    manual_track.sync(field, track, before, after, cohort, added, removed, create=create)
     measure.refresh_track(field, track)
     study.pop("confirmedRoster", None)
     masks = observation_filter.normalize(masks, study["fields"], retain_only=True)
@@ -320,7 +334,8 @@ def save_contours(project, settings, progress, check, sources=None):
     opts.update(
         reusedFrom=previous_id,
         contourRevision=dict(
-            field=field["key"], id=track, frame=batch["frame"], frames=[row[2] for row in history]
+            field=field["key"], id=track, frame=batch["frame"], frames=[row[2] for row in history],
+            created=create, deleted=not after,
         ),
         includedIds=added,
         excludedIds=removed,
@@ -346,7 +361,7 @@ def save_contours(project, settings, progress, check, sources=None):
         (stage / "data" / region_signal.CACHE_FILE).unlink(missing_ok=True)
         _write_audit(stage, history, previous_id, name)
         progress(0, 1, "更新实测明细、固定区域参考表和邻球取样")
-        measure.rewrite_tables(stage, field, changed_ids, check)
+        measure.rewrite_tables(stage, field, changed_ids, check, fields=study["fields"])
         if opts.get("regionPolicy"):
             from guvstudio.reporting.region_audit import write as write_region_audit
 
@@ -378,6 +393,8 @@ def save_contours(project, settings, progress, check, sources=None):
         config["shape_mode"] = opts["shapeMode"]
         for item, f in zip(config.get("cohorts", ()), study["fields"]):
             item["requested_size_range"] = f["smartSizeRange"]
+            if f["key"] == field["key"] and (create or not after):
+                item["selected"] = f["cohort"]
         if "shape_quality" in config:
             config["shape_quality"].update(
                 strict_initial_export=smart["clearOnly"], clearStrictness=opts["clearStrictness"]

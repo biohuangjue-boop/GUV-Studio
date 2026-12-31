@@ -243,7 +243,6 @@ window.GUVWords = {
   "内部平均荧光": "Interior mean",
   "原始均值": "Raw mean",
   "扣背景均值": "Background corrected",
-  "疑似黏连": "Possible contact",
   "查看数据源": "Show inputs",
   "成像参数": "Acquisition settings",
   "实验与条件": "Experiment",

@@ -22,7 +22,7 @@
   }
   function show(event){
     const target=event.target.closest("[data-tip],[data-tip-source]");
-    if(!target){hide();return;}
+    if(!target||target.matches("details[open] > summary")){hide();return;}
     const message=target.dataset.tip || (target.dataset.tipSource||"").split(" ")
       .map(id=>el(id)).filter(Boolean).map(node=>[node.textContent,node.title].filter(Boolean).join(" ")).join(" ");
     if(!message.trim()){hide();return;}
@@ -76,6 +76,9 @@
   document.addEventListener("focusout",hide);
   document.addEventListener("pointerout",event=>{if(!(event.relatedTarget instanceof Node)||!owner?.contains(event.relatedTarget))dismiss();});
   document.addEventListener("pointerdown",dismiss);
+  document.addEventListener("toggle",e=>{
+    if(e.target.open&&owner?.matches("summary")&&owner.parentElement===e.target)dismiss();
+  },true);
   document.addEventListener("keydown",event=>{if(event.key==="Escape")dismiss();});
   document.addEventListener("scroll",()=>{
     // Focusing a card on a narrow screen may scroll it into view after focusin.

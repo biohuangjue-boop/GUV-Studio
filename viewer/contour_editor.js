@@ -2,9 +2,11 @@
 
 // Native pixel centres are integers. The square review preview can have padding,
 // so editing and fitting use the original frame and its own width and height.
-window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
+window.GUVContourEditor=({state,model,stop,block,snapshot,save,viewport})=>{
   const $=key=>document.getElementById("ce-"+key);
   const dialog=document.getElementById("contour-editor"),button=document.getElementById("edit-contour");
+  const add=document.getElementById("add-contour");
+  const guidance="只画未编号的球。已有编号请用「补画本帧」。";
   const canvas=$("canvas"),ctx=canvas.getContext("2d"),side=canvas.width;
   const modes=Array.from($("modes").querySelectorAll("button"));
   const labels={previous:"沿用上一帧",circle:"手动画圆",free:"自由勾画",snap:"智能贴边",restore:"恢复自动结果"};
@@ -30,6 +32,12 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
   const focus=s=>s.results.find(row=>row.frame===s.show)||s.draft;
   const valid=(s,p)=>p?.length>=3&&p.length<=1024&&p.every(([x,y])=>
     x>=0&&y>=0&&x<=s.field.width-1&&y<=s.field.height-1);
+  const area=points=>{
+    let sum=0;
+    for(let i=0,j=points.length-1;i<points.length;j=i++)
+      sum+=points[j][0]*points[i][1]-points[i][0]*points[j][1];
+    return Math.abs(sum)*.5;
+  };
   const note=(text,error=false)=>{
     $("progress").textContent=text;
     $("progress").toggleAttribute("data-error",error);
@@ -37,15 +45,20 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
   function refresh(){
     const {field,time,id}=state,fr=field.frames[time],source=document.getElementById("contour-source");
     const edit=fr?.manualContours?.[id];
-    const old=model.online&&id&&!(field.regionFluorescence?.version>=3);
-    source.hidden=!edit&&!old;
+    const old=model.online&&!(field.regionFluorescence?.version>=3);
+    source.hidden=!id||!edit&&!old;
     source.textContent=old?"此版缺少全轮廓测量，请先用新版完成全段分析。":
       edit?"轮廓来源 · "+GUVSignalColumns.outlineSource(fr,id)+(field.circleSize&&!edit.circle?" · 按人工轮廓面积计算等效直径":""):"";
     button.hidden=!model.online||!id;
     button.textContent=fr?.lookup.has(id)?"修正轮廓":"补画本帧";
-    const reason=old?source.textContent:block();
+    const reason=old?source.textContent:!(field.width>0&&field.height>0)?"原图尺寸缺失，无法勾画。":block();
     button.disabled=!!reason;
     button.title=reason||"从原图手绘、智能贴边或沿用上一帧。保存为新版本，保留原有编号和排除记录。";
+    if(add){
+      add.hidden=!model.online||!fr;
+      add.disabled=!!reason;
+      add.dataset.tip=reason||guidance;
+    }
   }
   async function request(s,action,extra={}){
     const response=await fetch("review-api/contour-preview",{
@@ -56,20 +69,40 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     if(!response.ok)throw Error(result.message||result.error||"读取轮廓失败。");
     return result;
   }
+  // Existing outlines are a read-only reference while drawing a new ID.
+  // Convert preview geometry once per frame, never during a pointer move.
+  function detectedOutlines(field,frame){
+    if(!frame?.objects.length||typeof Path2D==="undefined")return null;
+    const path=new Path2D(),ratio=field.native/window.GUV_STUDY.preview;
+    const nativePixel=x=>(x+.5)*ratio-.5;
+    for(const row of frame.objects){
+      const manual=frame.manualContours?.[row[0]]?.points;
+      const poly=row[19]!=null?(row[21]??row[10]):row[10];
+      if(manual?.length){
+        path.moveTo(...manual[0]);
+        for(let i=1;i<manual.length;i++)path.lineTo(...manual[i]);
+      }else if(field.circleSize&&row[18]?.[2]>0){
+        const [x,y,r]=row[18];
+        path.moveTo(x+r,y);path.arc(x,y,r,0,Math.PI*2);
+      }else if(poly?.length>=6&&ratio>0){
+        path.moveTo(nativePixel(poly[0]),nativePixel(poly[1]));
+        for(let i=2;i+1<poly.length;i+=2)path.lineTo(nativePixel(poly[i]),nativePixel(poly[i+1]));
+      }else continue;
+      path.closePath();
+    }
+    return path;
+  }
   function paint(s){
     const {image,x,y,scale}=s;
     const proposal=s.drag?.points||focus(s)?.points,box=$("size");
     box.hidden=!proposal||proposal.length<3;
     if(!box.hidden){
-      let sum=0;
-      for(let i=0,j=proposal.length-1;i<proposal.length;j=i++)
-        sum+=proposal[j][0]*proposal[i][1]-proposal[i][0]*proposal[j][1];
-      const f=s.field,unit=f.spatialUnit||"px",a=Math.abs(sum)*.5*(f.pixelScale||1)**2;
+      const f=s.field,unit=f.spatialUnit||"px",a=area(proposal)*(f.pixelScale||1)**2;
       const fr=f.frames.find(r=>r.sourceFrame===s.show),o=fr?.lookup.get(s.target.id);
       const old=o?.[f.circleSize?4:20],d=2*Math.sqrt(a/Math.PI);
       const delta=old>0?(d/old-1)*100:null;
       const suffix=delta==null?"原先无有效直径":("原值 "+old.toFixed(2)+" "+unit+"  ·  "+(delta>0?"+":"")+delta.toFixed(1)+"%");
-      box.textContent="预览直径 "+d.toFixed(2)+" "+unit+"  ·  面积 "+a.toFixed(2)+" "+unit+"²\n"+suffix;
+      box.textContent="预览直径 "+d.toFixed(2)+" "+unit+"  ·  面积 "+a.toFixed(2)+" "+unit+"²"+(s.target.create?"":"\n"+suffix);
     }
     ctx.fillStyle="#061017";ctx.fillRect(0,0,side,side);
     if(!image){
@@ -81,6 +114,9 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     ctx.imageSmoothingEnabled=scale<10;
     ctx.drawImage(image,-.5,-.5,s.field.width,s.field.height);
     if($("overlay").checked){
+      if(s.detected){
+        ctx.strokeStyle="#63c5ffbe";ctx.lineWidth=1.6/scale;ctx.stroke(s.detected);
+      }
       function outline(points,color,dashed){
         if(!points?.length)return;
         ctx.beginPath();ctx.moveTo(...points[0]);
@@ -102,6 +138,14 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     s.x=x;s.y=y;s.scale=side/Math.max(22,Math.min(s.fullSize,5.2*r));
     paint(s);
   }
+  function startView(s){
+    const view=s.target.create&&viewport?.();
+    if(!(view?.zoom>1&&view.center?.every(Number.isFinite)))return locate(s);
+    s.x=clamp(view.center[0],0,s.field.width-1);
+    s.y=clamp(view.center[1],0,s.field.height-1);
+    s.scale=side/s.fullSize*view.zoom;
+    paint(s);
+  }
   function zoom(s,factor,[px,py]=[0,0]){
     const scale=clamp(s.scale*factor,side/s.fullSize,side/8);
     s.x=clamp(s.x+px*(1/s.scale-1/scale),0,s.field.width-1);
@@ -112,6 +156,8 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     const anchor=s.show===s.target.frame,ready=s.loaded&&!!s.image&&!s.busy;
     const editing=anchor&&ready,canFit=editing&&!!s.draft?.points;
     const n=edits(s).length;
+    $("center").textContent=s.target.create&&!s.draft?"全图":"定位";
+    $("previous").hidden=!!s.target.create;
     $("previous").disabled=!editing||!s.previous;
     $("snap").disabled=!canFit;
     $("run").disabled=!canFit||!(+$("before").value||+$("after").value);
@@ -125,14 +171,15 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     $("before").disabled=$("after").disabled=!editing;
     $("frame").textContent="第 "+s.show+" 帧"+(!anchor?" · 预览":"");
     $("line").textContent=!s.loaded?"":!anchor?(s.keep.has(s.show)?"实线 · 已勾选":"实线 · 未勾选"):
-      !s.draft?.points?(s.draft?"将恢复自动结果":"本帧缺测"):s.draft===s.original?"实线 · 当前轮廓":"实线 · 拟保存";
-    $("old").hidden=!anchor||!s.original||s.original===s.draft;
+      !s.draft?.points?(s.draft?s.restoreLabel:s.target.create?"":"本帧缺测"):s.draft===s.original?"实线 · 当前轮廓":"实线 · 拟保存";
+    $("old").hidden=!$("overlay").checked||(s.target.create?!s.detected:!anchor||!s.original||s.original===s.draft);
     for(const el of modes){
       el.disabled=!ready||!anchor&&el.dataset.mode!=="pan"||el.dataset.mode==="adjust"&&!s.draft?.points;
       el.setAttribute("aria-pressed",String(el.dataset.mode===(anchor?s.mode:"pan")));
     }
     canvas.style.cursor=!anchor||s.mode==="pan"?"grab":s.mode==="adjust"?"move":"crosshair";
-    $("instruction").textContent=!anchor?"预览邻帧。点下方锚点帧返回编辑。":hints[s.mode];
+    $("instruction").textContent=!anchor?"预览邻帧。点下方锚点帧返回编辑。":
+      s.target.create&&s.mode==="circle"?"滚轮放大，拖动画圆。":hints[s.mode];
     for(const el of $("results").querySelectorAll("button,input")){
       el.disabled=!!s.busy;
       if(el.matches("button"))el.setAttribute("aria-current",String(+el.dataset.frame===s.show));
@@ -140,7 +187,7 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
   }
   async function showImage(s,frame){
     const key=++s.sequence;
-    s.show=frame;s.failed=false;s.image=null;s.drag=null;
+    s.show=frame;s.failed=false;s.image=null;s.drag=null;s.detected=null;
     controls(s);paint(s);
     try{
       const data=await request(s,"image",{frame,channel:+$("channel").value});
@@ -154,6 +201,7 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
       if(session!==s||key!==s.sequence)return;
       if(data.width!==s.field.width||data.height!==s.field.height)
         throw Error("原图尺寸与项目不一致，不能修改。");
+      if(s.target.create)s.detected=detectedOutlines(s.field,s.field.frames.find(fr=>fr.sourceFrame===frame));
       s.image=image;controls(s);paint(s);
     }catch(e){
       if(session!==s||key!==s.sequence)return;
@@ -168,8 +216,8 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     clearResults(s);s.draft=row;
     s.mode=row?.points?"adjust":"circle";
     $("overlay").checked=true;
-    note(row?.method==="restore"?"将撤回本帧的人工修正。原本缺测时，保存后恢复缺测。":
-      row?.method?labels[row.method]+" · 未保存":row?"已回到原轮廓。":"本帧缺测，先沿用上一帧或勾画轮廓。");
+    note(row?.method==="restore"?s.restoreNote:row?.method?labels[row.method]+" · 未保存":
+      row?"已回到原轮廓。":s.target.create?"保存后加入名单，按统计范围计入。":"本帧缺测，先沿用上一帧或勾画轮廓。");
     controls(s);paint(s);
   }
   function frameOptions(id,total){
@@ -177,17 +225,33 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     sel.replaceChildren(...Array.from({length:1+Math.min(total,5)},(_,i)=>new Option(String(i),String(i))));
     sel.value=String(Math.min(2,total));
   }
-  async function open(){
-    if(session||block()||button.disabled||!model.online||!state.id)return;
-    stop();
-    const {field,time,id}=state,frame=field.frames[time].sourceFrame;
+  function fallbackView(field,time,id){
     const fullSize=Math.max(field.width,field.height);
+    const full=[(field.width-1)/2,(field.height-1)/2,fullSize/5];
+    if(!id)return full;
     const near=field.series.nearest(id,time),obj=near>=0?field.frames[near].lookup.get(id):null;
-    const fallback=obj?[obj[1],obj[2],(obj[4]||obj[23]||20)/(2*(field.pixelScale||1))]:
-      [field.width/2,field.height/2,fullSize/5];
-    const s=session={target:{field:field.key,frame,id},field,show:frame,abort:new AbortController(),sequence:0,
+    return obj?[obj[1],obj[2],(obj[4]||obj[23]||20)/(2*(field.pixelScale||1))]:full;
+  }
+  async function open(create=false){
+    if(session||!model.online||block()||(create?add.disabled:button.disabled||!state.id))return;
+    stop();
+    const {field,time}=state,frame=field.frames[time].sourceFrame,id=create?"":state.id;
+    const fullSize=Math.max(field.width,field.height);
+    const fallback=fallbackView(field,time,id);
+    const target={field:field.key,frame,id};
+    if(create)target.create=true;
+    const s=session={target,field,show:frame,abort:new AbortController(),sequence:0,
       history:[],results:[],keep:new Set(),draft:null,mode:"circle",snapshot:snapshot(),fallback,fullSize,
       x:fallback[0],y:fallback[1],scale:side/fullSize,busy:"open"};
+    const isNewTrack=field.manualTrackIds?.includes(id);
+    const last=isNewTrack&&field.series.nearest(id,time)<0;
+    const added=isNewTrack||field.frames[time].manualContours?.[id]?.original===null;
+    s.restoreLabel=last?"撤销添加":added?"撤销补画":"恢复自动结果";
+    s.restoreNote=last?"保存后将移除此编号。":added?"将撤销本帧补画。":"将撤回本帧的人工修正。原本缺测时，保存后恢复缺测。";
+    $("restore").textContent=s.restoreLabel;
+    document.getElementById("contour-title").textContent=create?"画新球":field.frames[time].lookup.has(id)?"修正轮廓":"补画本帧";
+    $("old").textContent=create?"蓝线 · 已有编号":"虚线 · 原轮廓";
+    $("old").classList.toggle("ce-existing",create);
     const locator=field.locator??field.primary??0;
     const options=new Map((field.channels||[]).map(ch=>[ch.id,ch.name]));
     if(field.brightfield===locator)options.set(locator,field.brightfieldLabel||"明场");
@@ -196,9 +260,11 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     $("channel").replaceChildren(...Array.from(options,([n,text])=>new Option(text+(n===locator?" · 定位":""),n)));
     $("channel").value=String(locator);$("overlay").checked=true;
     $("snap").title="在 "+name+" 原图上优先找膜环亮峰或暗谷，单侧阶跃取梯度。更换显示通道不改变定位通道。"+evidence;
-    $("info").textContent=field.label+" · "+id+" · 第 "+frame+" 帧";
-    $("note").textContent=(model.excludedFrame(field,time,id)?"本帧已排除。保存后如需计入，请点「恢复本帧」。":"保留编号、筛选条件和排除记录。")+
-      "贴边与重追使用 "+name+"。"+(model.confirmed?"新版本将重建正式统计。":"确认前仅更新实测和初步统计。")+
+    const showTarget=()=>{$("info").textContent=[field.label,s.target.id,"第 "+frame+" 帧"].filter(Boolean).join(" · ");};
+    showTarget();
+    $("note").textContent=create?guidance:model.excludedFrame(field,time,id)?
+      "本帧已排除。保存后如需计入，请点「恢复本帧」。":"保留编号、筛选条件和排除记录。";
+    $("note").dataset.tip="贴边与重追使用 "+name+"。"+(model.confirmed?"新版本将重建正式统计。":"确认前仅更新实测和初步统计。")+
       "全量重跑从自动候选开始，不沿用人工轮廓。";
     $("neighbors").open=false;$("neighbors").hidden=field.frames.length<2;
     frameOptions("before",time);frameOptions("after",field.frames.length-time-1);
@@ -207,13 +273,19 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     try{
       const data=await request(s,"open");
       if(session!==s)return;
+      if(create){
+        // ID allocation belongs to the desktop session, including on empty fields.
+        if(typeof data.id!=="string"||!data.id.startsWith(field.key+"_G")||!/^[0-9]+$/.test(data.id.slice(field.key.length+2))||
+            field.series.has(data.id)||data.current||data.previous||data.edited)throw Error("新编号不可用，请重新打开。");
+        s.target.id=data.id;showTarget();
+      }
       s.original=s.draft=data.current;s.previous=data.previous;s.edited=data.edited;
       s.mode=s.draft?"adjust":"circle";
       $("previous").title=s.previous?"复制第 "+s.previous.frame+" 帧轮廓，可继续微调。":"上一帧没有同一编号的可用轮廓。";
-      locate(s);await image;
+      startView(s);await image;
       if(session!==s)return;
       s.loaded=true;
-      if(!s.failed)note(s.draft?"在原图上检查边缘，修改后再保存。":s.previous?"本帧缺测，可先沿用上一帧再智能贴边。":"本帧缺测，请画圆或自由勾画。");
+      if(!s.failed)note(create?"保存后加入名单，按统计范围计入。":s.draft?"在原图上检查边缘，修改后再保存。":s.previous?"本帧缺测，可先沿用上一帧再智能贴边。":"本帧缺测，请画圆或自由勾画。");
     }catch(e){if(session===s)note(e.message,true);}
     finally{if(session===s){s.busy=null;controls(s);}}
   }
@@ -223,11 +295,12 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
     if(edits(s).length&&!window.confirm(window.GUVLocale?.translate("放弃尚未保存的轮廓修改？")??"放弃尚未保存的轮廓修改？"))return;
     session=null;s.abort.abort();dialog.close();
   }
-  button.onclick=open;
+  button.onclick=()=>open();
+  if(add)add.onclick=()=>open(true);
   $("close").onclick=close;
   dialog.oncancel=e=>{e.preventDefault();close();};
   $("channel").onchange=()=>showImage(session,session.show);
-  $("overlay").onchange=()=>paint(session);
+  $("overlay").onchange=()=>{controls(session);paint(session);};
   $("center").onclick=()=>locate(session);
   $("minus").onclick=()=>zoom(session,.75);
   $("plus").onclick=()=>zoom(session,4/3);
@@ -251,7 +324,7 @@ window.GUVContourEditor=({state,model,stop,block,snapshot,save})=>{
   function manual(s,points,circle){
     if(!valid(s,points)){note("轮廓超出原图或点数不够，请在图内重新勾画。",true);paint(s);return;}
     const r=center(points)[2];
-    if(r<2){note("轮廓过小，请放大后重新勾画。",true);paint(s);return;}
+    if(r<2||area(points)<4){note("轮廓过小，请放大后重新勾画。",true);paint(s);return;}
     setDraft(s,{frame:s.target.frame,points,circle,method:circle?"circle":"free"});
   }
   function adjust(s,drag,p){

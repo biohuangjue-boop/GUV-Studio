@@ -3,12 +3,15 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from guvstudio.core.models import Options
 from guvstudio.segmentation import free_outline
+from guvstudio.segmentation.detection import candidate_pool
 
 
 def detect(raw, policy="quantity", **options):
@@ -76,6 +79,13 @@ class FreeOutlineTests(unittest.TestCase):
         rows, unresolved = detect(raw)
         self.assertEqual(len(rows), 0)
         self.assertEqual(len(unresolved), 1)
+
+        # The old detector API still exposes diagnostics for direct callers.
+        # A new analysis rejects the same lobes but does not export review boxes.
+        options = Options(candidate_mode="free_outline", detection_policy="quantity", size_filter=True)
+        _, observations, report = candidate_pool(raw, SimpleNamespace(pixel_um=1.0), options, lambda: None)
+        self.assertEqual(observations, [])
+        self.assertNotIn("contactRegions", report)
 
     def test_only_short_gaps_close(self):
         for end, expected in [(349, 1), (255, 0)]:

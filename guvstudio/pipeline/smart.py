@@ -13,7 +13,7 @@ def saved_relink_version(study):
     value = (study.get("simpleAnalysis") or {}).get("relinkVersion")
     if value is None:
         value = next((f["relinkAudit"]["version"] for f in study["fields"] if f.get("relinkAudit")), 2)
-    if type(value) is not int or value not in (1, 2, 3, 4):
+    if type(value) is not int or value not in (1, 2, 3, 4, 5):
         raise ValueError("当前程序无法复现此项目使用的断轨接回版本")
     return value
 

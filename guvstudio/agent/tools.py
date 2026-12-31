@@ -203,6 +203,12 @@ def definitions(scope):
                 default=5,
                 description="0 disables gap closing. 11 and 12 permit gaps up to 6 and 12 frames. Stability screening is independent.",
             ),
+            same_id_gap=number(
+                6, 90, enum=[6, 12, 90],
+                description="Optionally extend same-ID raw rim checks to 6, 12 or 90 missing exposures. "
+                "Beyond 12, requires near-stationary endpoints and sustained raw-image support. "
+                "Never weakens fragment linking. Requires a nonzero relink level and round fluorescence targets.",
+            ),
             area_boundary=string("follow", "inner_rim", "rim", "disk"),
             drift_tracking={
                 "type": "boolean", "default": False,
@@ -294,6 +300,8 @@ def validate(scope, name, args):
         else:
             require(type(x) is int or (kind == "number" and type(x) is float and math.isfinite(x)), msg)
             require(spec["minimum"] <= x <= spec["maximum"], msg)
+            if "enum" in spec:
+                require(x in spec["enum"], msg)
             if "multipleOf" in spec:
                 require(round(x, 1) == x if k == "top_percent" else x % spec["multipleOf"] == 0, msg)
     if name == "guv_diagnose":
@@ -312,6 +320,7 @@ def validate(scope, name, args):
             "膜区内宽和外宽不能同时为零。",
         )
         require(not (args.get("mode") == "full" and "trial_frames" in args), "全跑不要指定 trial_frames。")
+        require("same_id_gap" not in args or args.get("relink_level", 5) > 0, "0 级不会进行同号补找。")
         require(
             not args.get("max_diameter") or args.get("min_diameter", 0) <= args["max_diameter"],
             "最小直径不能大于最大直径。",

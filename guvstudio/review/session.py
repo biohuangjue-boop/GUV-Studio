@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
+from guvstudio.project.offline import AUXILIARY, desktop_auxiliary
 from guvstudio.project.templates import TEMPLATES, VIEWER, _uses_simple_viewer
 from guvstudio.review.settings import validate_update as _settings
 from guvstudio.review.study_stream import copy_json, desktop_html, seek_json
@@ -199,8 +200,12 @@ class _Handler(BaseHTTPRequestHandler):
                 or resolved.suffix.lower() not in TYPES
             ):
                 raise FileNotFoundError()
-            if base == VIEWER and project.current_templates and parts == ["单球原图与轨迹.html"]:
-                html = desktop_html(resolved.read_bytes())
+            if base == VIEWER and parts[0] in ("单球原图与轨迹.html", *AUXILIARY):
+                html = resolved.read_bytes()
+                if parts[0] == "单球原图与轨迹.html":
+                    html = desktop_html(html)
+                else:
+                    html = desktop_auxiliary(html, project.root)
                 self._headers(200, TYPES[".html"], len(html))
                 if self.command != "HEAD":
                     self.wfile.write(html)
@@ -367,6 +372,7 @@ class _Handler(BaseHTTPRequestHandler):
         profile = parts == ["review-api", "region-profile"]
         contour = parts == ["review-api", "contour-preview"]
         window = parts == ["review-api", "window-preview"]
+        window_status = parts == ["review-api", "window-status"]
         planning = parts == ["review-api", "plan"]
         cancelling = parts == ["review-api", "cancel"]
         if (
@@ -377,6 +383,7 @@ class _Handler(BaseHTTPRequestHandler):
             and not profile
             and not contour
             and not window
+            and not window_status
             and not planning
             and not cancelling
             and parts != ["review-api", "apply"]
@@ -429,12 +436,19 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 self._json(200, result)
                 return
+            if window_status:
+                self._json(200, session.window_preview.status(project.root, decoded))
+                return
             if window:
                 if session.active is not None:
                     self._json(409, dict(message="桌面正在计算，完成后可预览。"))
                     return
                 try:
-                    value = session.window_preview.read(project.root, decoded)
+                    from contextlib import nullcontext
+
+                    shared = session.shared_workers
+                    with shared.bind() if shared is not None else nullcontext():
+                        value = session.window_preview.read(project.root, decoded)
                 except Exception as exc:
                     self._json(422, dict(message="局部预览未完成。" + str(exc)))
                     return

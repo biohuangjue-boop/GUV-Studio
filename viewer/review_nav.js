@@ -34,6 +34,14 @@
       "Track drifting GUVs","Apply to update tracks, then check the extra links in each field.", "漂移 追踪 移动 drift movement tracking"],
     ["split_detection","extra","检测疑似分裂","在全部实测轮廓中检查 1→2 变化。应用后可对照前后帧。",
       "Find possible splits","Check all measured outlines for 1→2 changes. Apply to compare the frames.", "分裂 一变二 一分为二 1→2 split division fission"],
+    ["scheme-open","expert","在原图上对比找球方案","选择一个备选方案。只计算当前帧和相邻帧，左右同步缩放。采用后再决定是否保存更新。",
+      "Compare detection on the original image","Choose one alternative. Only the current and adjacent frames are recomputed. Adoption updates your draft.", "并排 方案 策略 对照 检测 试跑 compare detection trial side by side"],
+    ["sensitivity","expert","找球太少或噪点太多","漏球时调高，杂点多时调低。点「对比找球方案」查看效果。",
+      "Missing or noisy detections","Leave blank for automatic tuning or adjust 0.65–1.50. Compare your manual settings first.", "灵敏度 太少 噪点 漏球 sensitivity detector"],
+    ["relink-same-id","expert","同一编号中间缺了几帧","延长同号补找范围。不同编号的接回条件保持不变，应用时再逐帧查看原图。",
+      "Look for an ID inside a gap","Search longer gaps between observations of one ID. Conditions for joining different IDs remain unchanged.", "同号 断点 补找 同一个球 缺口 same ID gap"],
+    ["inspect-identity","gaps","怀疑两颗球换了编号","只检查相近位置的不同编号。点前、中、后三个帧号看原图，编号不会自动合并。",
+      "Inspect possible ID changes","Check a nearby ID in context. Use the frame links to inspect the original images. This never merges IDs.", "编号交替 串号 换号 ID change confusion"],
     ["inspect-tail","gaps","查一条轨迹为什么提前结束","对照最后有记录的帧和后续原图，判断有无漏检或换号。",
       "Check why a track ended","Compare the last observation with later images for missed detections or ID changes.", "断轨 丢球 换号 跟丢 丢失 消失 突然 漏检 lost ID switch"],
     ["inspect-bracket","gaps","查看程序找回的帧","逐个查看已补测的轮廓，在前后帧核对同一编号。",
@@ -44,6 +52,10 @@
       "Compare two tracking setups","Play both sides in sync and check for differences in track IDs.", "左右对照 方案 AB 对比 播放 side by side compare replay"],
     ["open-filter","viewer","只看本帧入选的球","左侧显示范围只改变列表。要修改名单，请用加入或移除。",
       "List selected IDs in this frame","This changes only the list. Use Add or Remove to edit the sample.", "当前帧 编号 加入 删除 恢复 手工 roster add remove"],
+    ["add-contour","viewer","补画新球","整段都没有编号时用「画新球」。已有编号缺了一帧，请选中原编号再补画。",
+      "Draw a new GUV","Use a new ID only for a previously untracked object. For a gap, select the existing ID first.", "新建 手动画球 新增 没有编号 add draw new GUV"],
+    ["selected","viewer","加入或移除整球","点轮廓或编号，再选「加入整球」或「移除整球」。只去掉一帧用「排除本帧」。",
+      "Add or remove a GUV","Pick an outline or ID. Use Exclude frame to omit just one observation.", "删除 加入 恢复 剔除 remove add exclude restore"],
     ["edit-contour","viewer","补画或修正一个轮廓","先选编号和帧，再修正轮廓。可沿用上一帧或自动贴边，保存后重测。",
       "Draw or correct an outline","Choose an ID and a frame first. Reuse the previous outline or snap to the edge. Save to remeasure.", "漏检 手画 补画 描边 人工 修改 edit missing contour"],
     ["region-settings","details","区分膜和内部荧光","选参考通道，或手动设膜内宽、外宽和间隔。先核对当前帧，再应用到全段。",
@@ -77,6 +89,7 @@
     if (panel === "expert") return !byId("flow-tune").hidden;
     if (panel === "extra") return id==="split_detection"?!byId("extra-menu").hidden:!byId("shape-option").hidden;
     if (panel === "scope") return !byId("flow-panel").hidden || byId("viewer").hidden;
+    if (id==="add-contour") return !el.disabled;
     if (["edit-contour","channel","region-settings"].includes(id)) return !byId("details").hidden;
     return true;
   };
@@ -91,6 +104,9 @@
     if (panel === "extra") byId("extra-menu").open=true;
     if (panel === "export") byId("export-menu").open=true;
     if (panel === "gaps") byId("gap-tools").open=true;
+    for(let ancestor=item.parentElement;ancestor;ancestor=ancestor.parentElement){
+      if(ancestor.tagName==="DETAILS")ancestor.open=true;
+    }
     if (item.tagName === "DETAILS") {
       item.open=true;
       target=item.querySelector("summary");
@@ -109,6 +125,10 @@
     const ids=[];
     const q=text.replace(/\s+/g,"");
     if(/分裂|一变二|一分为二|1(?:→|->|到)2|split|division|fission/.test(q))ids.push("split_detection");
+    if(/对比找球|找球方案|不同策略|试跑对比|comparedetection/.test(q))ids.push("scheme-open");
+    if(/换号|串号|编号交替|idswitch/.test(q))ids.push("inspect-identity");
+    if(/同号|同一编号|同一个球|sameid/.test(q))ids.push("relink-same-id");
+    if(/灵敏度|sensitivity/.test(q))ids.push("sensitivity");
     if(/漂移|drift/.test(q))ids.push("drift_tracking");
     const frame=/这一?帧|这张|本帧|当前帧|每帧|当帧|单帧|第\d+帧|\bframe\b/.test(text);
     const short=/不够|不足|只剩|才剩|只选(?:了|出|到)|只入选|只挑|为何少|没满|没选满|凑不|达不到|未选满|差额|未计入|未入选|被筛|少于|变少|数量少|怎么少|只[有得]?(?:[0-9一二三四五六七八九十两]+|几)[个颗条]?|仅[有剩]?\d+/.test(q) ||
@@ -134,6 +154,8 @@
         [/膜区|膜上|膜和内部|膜信号|内外宽度|membrane|interior signal/,"region-settings"],
         [/曝光|像素尺寸|比例尺|像素大小|标定|exposure|pixel size|calibration/,"acquisition-panel"],
         [/关键帧|入组帧|同一批|固定一批|参考帧开始|cohort|reference frame/,"scope-menu"],
+        [/新球|画一个球|没有编号|手动画球|新建编号|draw (?:a )?new|new guv/,"add-contour"],
+        [/手动加入|整球|删球|删除一个球|移除球|排除本帧|remove guv|exclude frame/,"selected"],
         [/漏检|丢球|消失|跟丢|找不到球|lost .*track|disappear|missed detection/,"inspect-tail"],
         [/接回|断轨|换号|串号|relink|reconnect|gap linking/,"tracking-strength"],
         [/补画|手画|改轮廓|画轮廓|贴边|edit (?:a |the )?(?:mask|outline|contour)/,"edit-contour"],

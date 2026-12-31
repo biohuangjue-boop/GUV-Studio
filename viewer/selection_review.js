@@ -15,16 +15,20 @@
     scope.prepend(new Option("全部帧的编号","roster"),new Option("只看本帧有记录的编号","roster-frame"));
     scope.value="roster";
     const currentOnly=()=>scope.value==="selected"||scope.value==="roster-frame";
+    // Presence in the image and membership in the sample are separate.
+    // Keep an observed ID reachable even if this frame was filtered or masked.
+    const inScope=track=>scope.value==="roster-frame"?track.all.has(frameIndex):
+      scope.value!=="selected"||track.rows.has(frameIndex);
     const inList=()=>currentOnly()||scope.value==="roster";
     let lastScope=null;
     const panel=el("details");
     el("kept").dataset.tip="本视野全段至少有一帧入选的编号。深色圆点表示本帧入选。";
     el("candidates").dataset.tip="本视野全段未入选的编号。手动加入统计范围内的实测帧，保留已排除的单帧。";
-    el("removed").dataset.tip="手动移除的自动入选编号。恢复后，原入选记录会重新计入。";
-    panel.hidden=el("undo").hidden=el("download").hidden=el("download-single").hidden=false;
+    el("removed").dataset.tip="手动移除的球，可按原编号恢复。";
+    panel.hidden=el("download").hidden=el("download-single").hidden=false;
     el("viewer").classList.add("unified");
     function matches(track) {
-      return tabOf(track) === activeTab && (!currentOnly() || track.rows.has(frameIndex)) &&
+      return tabOf(track) === activeTab && inScope(track) &&
         (!query || track.id.toUpperCase().includes(query));
     }
 
@@ -36,7 +40,7 @@
       for (const track of view.tracks) {
         if (!matches(track)) continue;
         const cached=rowCache.get(track);
-        if(cached&&cached.locked===locked){
+        if(cached&&cached.locked===locked&&cached.saving===saving){
           cached.line.classList.toggle("absent",!track.rows.has(frameIndex));
           cached.line.classList.remove("active");
           cached.line.firstChild.removeAttribute("aria-current");
@@ -62,21 +66,9 @@
         }
         if (track.added) info.className = "added";
         pick.append(name, info);
-        const change = document.createElement("button");
-        change.type = "button";
-        change.className = track.removed ? "change restore" : track.candidate ? "change include" : "change";
-        change.textContent = track.removed ? "恢复" : track.candidate ? "加入" : "移除";
-        change.setAttribute("aria-label", change.textContent + " " + shortName(track.id));
-        const blocked = track.candidate ? track.addBlock : !track.removable ? "身份待定，无法按编号整段移除" : "";
-        if(track.candidate&&(blocked||locked)){
-          info.textContent=locked?(saving?"保存中":"先处理参数修改"):blocked;
-          info.title=info.textContent;
-        }
-        change.disabled = !!blocked || locked;
-        change.title = locked ? lockReason() : blocked || (track.candidate ? includeHint(track) :
-          track.added && !track.automatic ? "移除后，该编号将回到未入选" : change.textContent + "当前视野中 " + track.id + " 的入选帧");
+        const change=GUVRosterActions.row(track,locked,saving,info);
         line.append(pick, change);
-        rowCache.set(track,{line,locked});
+        rowCache.set(track,{line,locked,saving});
         items.append(line);
         listButtons.set(track.id, line);
       }
@@ -107,6 +99,7 @@
         old.firstChild.removeAttribute("aria-current");
       }
       const active = listButtons.get(selected?.id);
+      el("roster-scope").classList.toggle("redundant",!currentOnly()&&!query&&!(active&&selected.added));
       el("roster-scope").textContent=(currentOnly()?"第 "+view.frames[frameIndex].n+" 帧":"全段")+
         (query?" · 匹配 ":" · ")+listButtons.size+" 个编号"+
         (active&&selected.added?" · "+shortName(selected.id)+" 已加入 "+selected.count+" 帧":"");
@@ -373,6 +366,7 @@
       el("track-stats-link").hidden=!model.hasTrackSummary||el("group").hidden||
         selected.candidate||selected.removed||!entries.length;
       const note=locked?"参数更新后显示单球统计":selected.removed||selected.candidate?"此编号未入选，不计入单球统计":
+        !selected.rows.size?"没有符合条件的入选记录":
         !entries.length?"身份待定，保留逐帧读数，不合并为单球统计":entries.length<selected.rows.size?"已排除身份待定的帧":"";
       statNote.textContent=note;statNote.hidden=!note;
       statRows.replaceChildren();
@@ -412,8 +406,10 @@
       ];
       const valid=Array.from(selected.rows.values()).filter(o=>Number.isFinite(signalOf(o))).length;
       const span=view.frames.filter(fr=>fr.count!==null).length;
-      el("signalCoverage").textContent=(paired?"有效配对 ":"有效读数 ")+valid+" / "+selected.rows.size+" 次观测 · 时段 "+span+" 帧";
-      el("signalCoverage").dataset.tip="前两项为当前编号的有效读数和显示的观测次数。统计时段包含未检出或被筛掉的帧。配对要求同一帧两区都有有效读数。";
+      const coverage=el("signalCoverage");
+      coverage.replaceChildren(paired?"有效配对 ":"有效读数 ",valid+"/"+selected.rows.size);
+      coverage.tabIndex=0;
+      coverage.dataset.tip="时段 "+span+" 帧\n前两项为当前编号的有效读数和显示的观测次数。统计时段包含未检出或被筛掉的帧。配对要求同一帧两区都有有效读数。";
       let left = 36;
       for (const plot of plots) {
         plot.values = view.frames.map((_,i)=>plot.read(selected.rows.get(i)));
@@ -505,7 +501,7 @@
     function choose(track,jump,changed=false){
       stop();
       state.id=track?.id||null;
-      if(jump&&track&&!track.rows.has(state.time)&&track.count){
+      if(jump&&track&&!track.all.has(state.time)&&track.count){
         const closest=[...track.rows.keys()].reduce((a,b)=>Math.abs(a-state.time)<=Math.abs(b-state.time)?a:b);
         go(closest);
       }
@@ -522,15 +518,8 @@
       const current=selected&&matches(selected)?selected:null;
       choose(current||candidates.find(t=>t.rows.has(frameIndex))||candidates[0],true);
     }
-    function lockReason(){
-      return saving?"正在保存，请稍候。":"请先应用或撤销参数修改，再调整名单。";
-    }
-    function includeHint(track){
-      return "加入 "+shortName(track.id)+" 在统计范围内的其余 "+track.extra+
-        " 个实测帧。可超过自动筛选条件和数量上限，保留手动排除的帧，缺测不补值。";
-    }
     function addToRoster(track){
-      if(locked||!track||track.addBlock&&!track.removed)return;
+      if(!track||GUVRosterActions.decision(track,locked,saving).blocked)return;
       stop();
       const changed=track.removed?model.restore(field,track.id):model.include(field,track.id);
       if(!changed)return;
@@ -542,16 +531,21 @@
       el("lookup").value=track.id;
       el("search-status").textContent="";
       const updated=model.view(field).byId.get(track.id);
-      if(!inList()||currentOnly()&&!updated.rows.has(frameIndex))scope.value="roster";
+      if(!inList()||!inScope(updated))scope.value="roster";
       refresh();
     }
-    function change(track){
-      if(locked||!track)return;
-      if(track.candidate||track.removed)return addToRoster(track);
+    function change(track,keepFocus=false){
+      if(!track)return;
+      const {action,blocked}=GUVRosterActions.decision(track,locked,saving);
+      if(blocked)return;
+      if(action!=="remove")return addToRoster(track);
       stop();
       const ids=[...listButtons.keys()],i=ids.indexOf(track.id);
-      model.remove(field,track.id);
-      if(track===selected)state.id=ids[i+1]||ids[i-1]||track.id;
+      if(!model.remove(field,track.id))return;
+      if(keepFocus){
+        explicitPick=true;
+        scope.value="roster";
+      }else if(track===selected)state.id=ids[i+1]||ids[i-1]||track.id;
       if(ids.length===1)query=el("lookup").value="";
       refresh();
     }
@@ -567,24 +561,27 @@
       query=el("lookup").value.trim().toUpperCase();
       if(inList())renderList();
     });
-    el("include-track").onclick=()=>addToRoster(selected);
-    el("mask-frame").onclick=()=>{
-      if(!selected||locked)return;
-      model.toggleFrame(field,frameIndex,selected.id);
-      refresh();
-    };
-    el("undo").onclick=()=>{
-      if(locked)return;
-      const undo=model.undo();
-      if(!undo)return;
-      if(undo.fieldKey!==field.key)setField(undo.fieldKey);
-      scope.value="roster";
-      query=el("lookup").value="";
-      explicitPick=true;
-      // Undo changes the membership as well as the focused ID. Refresh the
-      // confirmation banner, charts and exports in one pass.
-      choose(model.view(state.field).byId.get(undo.id),false,true);
-    };
+    const renderActions=GUVRosterActions.bind({
+      model,context:()=>({selected,field,view,frameIndex,locked,saving}),
+      change,fill:()=>addToRoster(selected),
+      mask(){
+        if(!selected||locked)return;
+        stop();
+        if(model.toggleFrame(field,frameIndex,selected.id))refresh();
+      },
+      replay(command){
+        if(locked)return;
+        stop();
+        const action=model[command]();
+        if(!action)return;
+        scope.value="roster";
+        query=el("lookup").value="";
+        if(action.fieldKey!==field.key)setField(action.fieldKey,action.frame??undefined);
+        else if(action.frame!==null&&state.time!==action.frame)go(action.frame);
+        explicitPick=true;
+        choose(model.view(state.field).byId.get(action.id),false,true);
+      }
+    });
     el("channel").onchange=()=>{
       el("trace-channel").value=el("channel").value;
       refresh();
@@ -639,33 +636,12 @@
     new ResizeObserver(()=>{
       if(view&&panel.clientWidth){renderMeasurements();drawCounts();}
     }).observe(panel);
-    function renderActions(){
-      const add=el("include-track"),mask=el("mask-frame"),info=el("trackInfo");
-      const masked=selected&&model.excludedFrame(field,frameIndex,selected.id);
-      const present=selected?.all.has(frameIndex);
-      const partial=selected?.extra>0&&!selected.candidate;
-      const blocked=locked?lockReason():selected?.addBlock||"";
-      add.hidden=!(selected?.candidate||selected?.removed||partial);
-      add.disabled=add.hidden||locked||!!(selected.candidate&&blocked);
-      if(!add.hidden){
-        add.textContent=selected.removed?"恢复入选":partial?"补入其余 "+selected.extra+" 帧":"加入整条轨迹";
-        add.title=blocked||(selected.removed?"恢复原来自动入选的帧。":includeHint(selected));
-      }
-      mask.hidden=!selected||!masked&&(selected.candidate||selected.removed);
-      mask.disabled=locked||!present||!masked&&(mask.hidden||!selected.rows.has(frameIndex));
-      mask.textContent=masked?"恢复本帧":"排除本帧";
-      let status="";
-      if(selected){
-        const total=view.frames.filter(fr=>fr.count!==null).length;
-        status=selected.removed?"已移除 · 原入选帧":selected.candidate?"未入选 · "+(blocked||"当前显示候选轨迹"):
-          (selected.added?"手动加入":"入选")+" · "+selected.count+" / "+total+" 帧";
-        if(view.frames[frameIndex].count===null)status+=" · 统计前";
-        else if(!present)status+=" · 本帧缺测";
-        else if(masked)status+=" · 本帧已排除";
-        else if(partial&&!selected.rows.has(frameIndex))status+=" · 本帧未入选";
-      }
-      if(info.textContent!==status)info.textContent=status;
-      info.dataset.tip=selected?.candidate?(blocked||selected.explanation):"图中的点是单球实测值。悬停读数，点击跳到对应原始帧，缺测处断开。";
+    function syncDownloads(){
+      el("download").disabled=el("primary").disabled=locked;
+      el("download-single").disabled=locked||!selected;
+      el("shape-group").disabled=locked;
+      el("shape-single").disabled=locked||!selected;
+      if(custom)custom.disabled=locked;
     }
     function update(pick,pending){
       const previous=selected,oldView=view,oldFrame=frameIndex,wasLocked=locked,tab=activeTab;
@@ -684,7 +660,8 @@
         el("reading").setAttribute("aria-label",kind+"读数");
         el("zones").setAttribute("aria-label","选择"+kind+"取样区");
         el("signalChart").setAttribute("aria-label","各原始帧的单球"+kind+"，点击数据点跳帧");
-        for(const b of buttons)b.firstChild.textContent=GUVSignalColumns.name(b.dataset.zone,null,field);
+        const zones={core:"固定核心",whole:"全轮廓内",mem:"膜区",inner:"内部"};
+        for(const b of buttons)b.firstChild.textContent=zones[b.dataset.zone]+(gray?"平均灰度":"");
         el("pairBar").hidden=el("zones").hidden=!field.regionFluorescence;
         const hasWhole=field.regionFluorescence?.version>=3;
         buttons.find(b=>b.dataset.zone==="whole").setAttribute("aria-disabled",String(!hasWhole));
@@ -722,7 +699,7 @@
       el("roster-scope").hidden=!inList();
       if(view!==oldView||lastScope!==scope.value||currentOnly()&&frameIndex!==oldFrame){
         const counts={kept:0,candidates:0,removed:0};
-        for(const track of view.tracks)if(!currentOnly()||track.rows.has(frameIndex))counts[tabOf(track)]++;
+        for(const track of view.tracks)if(inScope(track))counts[tabOf(track)]++;
         for(const key of tabs)el(key).querySelector("b").textContent=counts[key];
       }
       for(const key of tabs)el(key).setAttribute("aria-pressed",String(inList()&&key===activeTab));
@@ -736,12 +713,7 @@
         highlightTrack(previous!==selected);
       }else listButtons.clear();
       lastScope=scope.value;
-      el("undo").disabled=locked||!model.canUndo;
-      el("download").disabled=el("primary").disabled=locked;
-      el("download-single").disabled=locked||!selected;
-      el("shape-group").disabled=locked;
-      el("shape-single").disabled=locked||!selected;
-      if(custom)custom.disabled=locked;
+      syncDownloads();
       el("primary").hidden=false;
       el("group").hidden=!model.hasGroup||!model.confirmed||model.dirty||model.filtersEdited||locked;
       if(el("group").hidden)el("track-stats-link").hidden=true;
@@ -761,12 +733,7 @@
     return {update,focusParams,followPick(){explicitPick=true;},lock(value){
       saving=value;
       locked=value||model.pending;
-      el("undo").disabled=locked||!model.canUndo;
-      el("download").disabled=el("primary").disabled=locked;
-      el("download-single").disabled=locked||!selected;
-      el("shape-group").disabled=locked;
-      el("shape-single").disabled=locked||!selected;
-      if(custom)custom.disabled=locked;
+      syncDownloads();
       if(view)renderActions();
       if(view&&inList())renderList();
     }};

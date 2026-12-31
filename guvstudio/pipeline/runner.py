@@ -150,7 +150,7 @@ def _plans(sources, options, first_source_number, req, progress, cancel):
         from guvstudio.selection.track_control import bracket_enabled as needs_bracket
 
         relink = normalize_relink(req.relink)
-        if type(req.relink_version) is not int or req.relink_version not in (1, 2, 3, 4):
+        if type(req.relink_version) is not int or req.relink_version not in (1, 2, 3, 4, 5):
             raise ValueError("无法识别断轨接回版本")
         bracket_enabled = (
             req.local_recovery

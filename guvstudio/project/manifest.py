@@ -103,6 +103,16 @@ def write_manifest(root, study, metadata):
     if parent:
         header["derivedFrom"] = parent
     metadata = dict(metadata, project_info=header)
+    # A per-field diagnostic, independent of the final selection. Refresh it
+    # from the saved observations rather than inheriting another run's audit.
+    audits = {
+        f["key"]: ring for f in fields
+        if (ring := (f.get("localRecovery") or {}).get("ringGap")) and ring.get("arcs")
+    }
+    if audits:
+        metadata["gap_recovery_fields"] = audits
+    else:
+        metadata.pop("gap_recovery_fields", None)
     if cfg.get("regionPolicy"):
         metadata["region_fields"] = {f["key"]: f["regionFluorescence"] for f in fields}
     else:

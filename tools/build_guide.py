@@ -45,7 +45,7 @@ SHORT = {
     "workflow": "操作总览",
     "start": "导入和运行",
     "scale": "标定与尺寸单位",
-    "outline": "找球与疑似黏连",
+    "outline": "找球与轮廓",
     "review": "查编号和改名单",
     "changes": "改参数要重算吗",
     "time": "时间范围和入组帧",

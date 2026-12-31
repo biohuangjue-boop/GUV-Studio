@@ -95,7 +95,7 @@ class LivePreflightDialog:
         self._check(detect, "enroll_all", "固定队列选取最大可能数量", o.enroll_all)
         self._number(detect, "samples", "固定入组数", o.samples)
         self._combo(detect, "candidate_mode", "候选检测", CANDIDATE_MODES, o.candidate_mode)
-        self._number(detect, "sensitivity", "检测灵敏度", o.sensitivity, (0.65, 1.5, 2))
+        self._number(detect, "sensitivity", "找球灵敏度", o.sensitivity, (0.65, 1.5, 2))
         self._number(detect, "diameter", "默认检测最小直径", o.diameter, (0.1, max(40, o.diameter), 1))
         self._check(detect, "size_filter", "启用检测直径范围", o.size_filter)
         for k, title in (("diameter_min", "最小直径"), ("diameter_max", "最大直径（0 不限）")):

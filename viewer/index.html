@@ -25,6 +25,7 @@
   <script src="metric_export.js" defer></script>
   <link rel="stylesheet" href="shape.css">
   <script src="shape.js" defer></script>
+  <script src="roster_actions.js" defer></script>
   <script src="selection_review.js" defer></script>
   <script src="size_events.js" defer></script>
   <script src="event_review.js" defer></script>
@@ -44,6 +45,9 @@
   <script src="experiment_template.js" defer></script>
   <script src="experiment_review.js" defer></script>
   <script defer src="review_nav.js"></script>
+  <link rel="stylesheet" href="strategy_compare.css">
+  <script src="identity_check.js" defer></script>
+  <script src="strategy_compare.js" defer></script>
   <script src="viewer.js" defer></script>
   <link rel="stylesheet" href="workspace_ui.css">
 </head>
@@ -64,15 +68,16 @@
   </section>
   <script id="review-bootstrap">
   (() => {
-    // The desktop server marks the ordered review scripts. Detached copies
-    // retain their original deferred scripts, including the offline data.
+    // Desktop and large offline projects load scripts in order after parsing.
+    // Smaller detached copies retain the original deferred scripts.
     const modules = Array.from(document.querySelectorAll("script[data-guv-src]"));
-    const desktop = modules.length > 0;
+    const packed = !!document.getElementById("offline-study");
+    const desktop = modules.length > 0 && !packed;
     // Only our own review dependencies can block startup. An unrelated
     // window error (for example a ResizeObserver notification) must not
     // prevent fetching the project or permanently cover a working viewer.
     const sources = new Map();
-    for (const entry of desktop ? modules : document.head.querySelectorAll("script[defer][src]")) {
+    for (const entry of modules.length ? modules : document.head.querySelectorAll("script[defer][src]")) {
       const name = entry.dataset.guvSrc || entry.getAttribute("src");
       if (!name || name === "control_help.js" || (desktop && name === "data/study.js")) continue;
       sources.set(new URL(name, document.baseURI).href, name);
@@ -113,12 +118,12 @@
     window.GUVReviewReady = () => finish();
     document.addEventListener("DOMContentLoaded", async () => {
       if (finished) return;
-      if (!desktop) return finish("未能打开离线复核。");
+      if (!desktop && !packed) return finish("未能打开离线复核。");
       let component, received = 0, total = 0;
       try {
         // Parse the saved payload as JSON rather than compiling the whole
         // study as one script. Never retry a failed read as executable JS.
-        const response = await fetch("review-api/study", {cache: "no-store"});
+        const response = packed ? window.GUVOfflineStudy.response() : await fetch("review-api/study", {cache: "no-store"});
         if (response.status === 422) return finish("项目数据 data/study.js 不完整或格式无法识别。请等待写入或同步完成。");
         if (response.status === 503) return finish("暂时无法读取项目的 data/study.js，请检查文件是否存在。");
         if (!response.ok) return finish("无法读取项目数据" + (response.status ? "（HTTP " + response.status + "）" : "") + "。");
@@ -127,7 +132,7 @@
         if (total >= mib) message.textContent = "正在载入 " + Math.ceil(total / mib) + " MiB 的项目数据，请稍候。";
         if (total >= 32 * mib && response.body?.getReader) {
           component = "study_stream.js";
-          const {readStudy} = await import("./study_stream.js");
+          const {readStudy} = packed ? window.GUVOfflineStudy : await import("./study_stream.js");
           component = null;
           let last = -1;
           window.GUV_STUDY = await readStudy(response, bytes => {
@@ -160,6 +165,8 @@
         if (!finished) finish("未能初始化复核界面。");
       } catch (error) {
         if (component) return finish("无法载入复核组件 " + component + "。");
+        if (packed && !(error instanceof RangeError)) return finish("大项目读取失败。",
+          "请完整解压并保留 data/offline 目录，或在 GUV Studio 中选择「打开项目」。");
         if (error instanceof SyntaxError) return finish("项目数据无法解析。请检查 data/study.js 是否已完整写入或同步。");
         if (error instanceof RangeError) return finish("浏览器无法容纳此项目。请关闭其他大型项目后重试。");
         const at = received && total ? "（已读取 " + Math.floor(100 * received / total) + "%）" : "";
@@ -168,26 +175,32 @@
     }, {once: true});
   })();
   </script>
-  <header class="masthead">
-    <div>
+  <header class="masthead compact-head">
+    <details class="project-info" id="project-info">
+      <summary aria-label="项目信息" data-tip-source="study-name"><h1>GUV Studio</h1></summary>
+      <div>
       <p class="study" translate="no" id="study-name"></p>
-      <h1>GUV Studio</h1>
-    </div>
+
     <div class="metrics" tabindex="0" data-tip="全部视野累计的帧数与轨迹编号数。一个球断轨后可能产生多个编号。当前帧入选数见图像上方。"><span>项目合计</span><span><b id="total-frames">—</b> <span>帧</span></span><span><b id="total-tracks">—</b> 个轨迹编号</span></div>
-    <button type="button" id="ui-language" translate="no" lang="en">English</button>
-  </header>
+
+      <span id="frame-hotkeys" class="hint" data-tip="左右方向键切帧，空格播放或暂停。输入参数时保留系统快捷键。" tabindex="0">← → 切帧　空格播放</span>
+      </div>
+    </details>
+
   <nav class="navigation" aria-label="页面">
     <button data-page="viewer" aria-current="page">追踪复核</button>
-    <button id="experiment-tab" data-page="experiment" hidden>实验与条件</button>
+    <button id="experiment-tab" data-page="experiment" hidden>实验记录</button>
     <button id="tables-tab" data-page="figures">分析图与结果表</button>
-    <button data-page="reviews">复核记录 <span id="note-count"></span></button>
-    <span id="frame-hotkeys" class="hint" data-tip="左右方向键切帧，空格播放或暂停。输入参数时保留系统快捷键。" tabindex="0">← → 切帧　空格播放</span>
+    <button data-page="reviews">批注 <span id="note-count"></span></button>
+
     <a id="smart-link" href="智能分析结果.html" hidden>智能分析结果 ↗</a>
     <a id="postselect-link" href="筛选后导出.html" hidden>筛选后导出 ↗</a>
     <a id="compare-link" href="参数与追踪复核.html" hidden>参数与追踪对比 ↗</a>
     <button id="task-finder" type="button" aria-haspopup="dialog" data-tip="按目的找功能，例如固定同一批球、改轮廓、比较膜和内部。按 ? 也能打开。">找功能</button>
-    <a class="manual-link" href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a>
+    <a class="manual-link" href="使用说明.html" target="_blank" rel="noopener noreferrer">说明书 ↗</a>
   </nav>
+    <button type="button" id="ui-language" translate="no" lang="en">English</button>
+  </header>
   <dialog id="task-guide" aria-labelledby="task-guide-title">
     <div class="guide-heading"><h2 id="task-guide-title">你想做什么？</h2><button id="task-close" type="button" aria-label="关闭指引">×</button></div>
     <input type="search" id="task-query" placeholder="试试搜索「直径」「漏检」或 GFP" aria-label="搜索功能">
@@ -203,7 +216,7 @@
         <span id="flow-version" hidden></span><span id="flow-settings" hidden></span></div>
       <div class="flow-actions">
         <details id="scope-menu" class="action-menu" hidden>
-          <summary data-tip="每帧重新选球，或固定同一组编号观察变化。先把时间轴停在要用的帧，再展开选择。">统计范围　<span id="flow-scope-label"></span></summary>
+          <summary data-tip="每帧重新选球，或固定同一组编号观察变化。先把时间轴停在要用的帧，再展开选择。"><span class="sr-only">统计范围　</span><span id="flow-scope-label"></span></summary>
           <div>
         <button type="button" id="flow-start-here" class="soft" hidden data-tip="含本帧。按此后每帧的实测选球，后来出现的球也可入选。稳定性和优选排名只使用这个时段。其他视野沿用已设帧，默认首帧。">从本帧起逐帧统计</button>
         <button type="button" id="flow-anchor-here" class="soft" hidden data-tip="只取当前帧入组的编号，从这一帧开始统计。后续新出现的球不加入。">以本帧入组，只向后统计</button>
@@ -211,7 +224,7 @@
         <button type="button" id="flow-all" class="soft" hidden data-tip="所有视野恢复按帧选球。">恢复逐帧选球</button>
           <p class="hint" id="scope-context"></p></div>
         </details>
-        <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert" data-tip="更改分割、面积边界、追踪规则或试跑设置。查看预计计算范围后再应用。">分析设置</button>
+        <button id="flow-tune" type="button" class="soft" aria-expanded="false" aria-controls="review-expert" data-tip="调整找球、筛选、追踪与测量。">常用参数</button>
         <details class="action-menu" id="extra-menu">
           <summary data-tip="选择形状指标，检查直径变化或疑似分裂。">形状与事件</summary>
           <div>
@@ -224,7 +237,7 @@
           </div>
         </details>
         <details id="export-menu" class="action-menu">
-          <summary data-tip="直接下载当前结果，或查看轨迹、成像和人工修正记录。">导出数据</summary>
+          <summary data-tip="直接下载当前结果，或查看轨迹、成像和人工修正记录。">导出</summary>
           <div>
         <button type="button" id="custom-export" hidden class="soft" data-tip="选择关注的尺寸、数量和信号，查看简表并下载 CSV。完整结果保留。">按需选择列并下载 CSV</button>
         <button id="download-single" type="button" hidden data-tip="仅导出当前选中编号的原始实测，标明每帧是否入选。">导出当前单球 CSV</button>
@@ -235,17 +248,19 @@
         <a id="acquisition-download" href="results/成像参数.csv" download hidden data-tip="按视野、原始帧、Z 层和定量通道导出。未记录的参数留空。">成像参数 CSV</a>
           </div>
         </details>
-        <button type="button" id="flow-apply" data-tip="按上方的设置生成新版本。先核对下方的修改项和计算范围。当前项目保留。" class="primary" hidden>保存新版本并复核</button><button id="flow-confirm" data-tip="按当前名单生成逐帧汇总、单球明细和趋势图，保存为独立版本。原项目保留。" type="button" class="primary" hidden>生成正式统计</button>
+        <button type="button" id="flow-apply" data-tip="按修改项计算，另存为新版本。" class="primary" hidden>保存新版本并复核</button><button id="flow-confirm" data-tip="按当前名单生成逐帧汇总、单球明细和趋势图，保存为独立版本。原项目保留。" type="button" class="primary" hidden>生成正式统计</button>
         <a id="flow-results" href="正式统计/index.html" hidden>正式统计</a>
         <a id="group" class="group-link" hidden>入选组趋势 ↗</a>
         <a id="flow-next" hidden></a><button id="flow-use-saved" type="button" class="soft" hidden>撤销参数修改</button></div>
       <div id="method-bar" hidden>
         <div class="method-line">
-          <strong id="method-origin">本视野已用</strong>
-          <span id="method-used"></span>
           <details id="method-details">
-            <summary data-tip="看软件比较过哪些方法、为什么选择当前参数。评分只用于比较方法。">选择依据</summary>
-            <div id="method-evidence"></div>
+            <summary data-tip-source="method-used">已用参数</summary>
+            <div class="saved-method">
+              <strong id="method-origin">本视野已用</strong>
+              <span id="method-used"></span>
+              <div id="method-evidence"></div>
+            </div>
           </details>
         </div>
         <div id="target-hint" hidden><span id="target-text" role="status"></span>
@@ -295,11 +310,13 @@
         <a href="使用说明.html#changes" target="_blank" rel="noopener">哪些步骤会重新计算？ ↗</a>
       </details>
       <a id="transfer-audit" href="results/手动修改核对.csv" download hidden></a>
-      <div id="review-expert" hidden role="region" aria-label="高级设置">
-        <div class="expert-close-row"><strong>分析设置</strong><button type="button" class="soft" id="expert-close">返回复核 ×</button></div>
-        <div id="method-controls" aria-label="调整分析方法">
-          <span class="hint" data-tip="下面改动对项目内所有视野生效。更换对象和边界后，需要应用才能在主图看到新轮廓。">所有视野</span>
-        </div>
+      <div id="review-expert" hidden role="region" aria-label="常用参数">
+        <div class="expert-close-row"><strong>常用参数</strong><button id="scheme-open" type="button" hidden data-tip="在当前视野对照已保存的结果。只计算当前帧及相邻帧，最多 3 帧。">对比找球方案</button><button type="button" class="soft" id="expert-close" aria-label="返回复核" data-tip="返回复核">×</button></div>
+        <div class="param-caption"><strong>筛选</strong><span>即时</span></div>
+        <div id="filter-section"></div>
+        <div class="param-caption"><strong>检测与追踪</strong><span class="recalculate">重算 · 全部视野</span></div>
+        <div id="method-controls" aria-label="调整分析方法"></div>
+        <p id="expert-offline" class="hint" hidden>请在 GUV Studio 中打开项目，才能试算或应用参数。</p>
         <div id="expert-controls"></div>
         <div id="expert-preflight"><label>首视野试跑 <input type="number" id="expert-frames" min="3" max="10" step="1" value="3" required> 帧</label>
           <label>本项目进程上限 <input title="1–32，受桌面端共享上限、内存和可并行帧数限制" id="expert-workers" type="number" min="1" max="32" step="1" required></label>
@@ -344,9 +361,12 @@
     <div id="start-error" class="panel error" hidden>数据载入失败。请完整解压文件夹，并从解压后的目录打开 index.html。</div>
     <section id="viewer" class="workspace">
       <aside class="panel sidebar">
-        <div class="section-head"><h2>视野与编号</h2><button type="button" id="undo" class="text-button" hidden disabled>撤销</button></div>
+        <div class="section-head"><h2>视野与编号</h2><div class="roster-history">
+          <button type="button" id="undo" class="text-button" hidden disabled aria-label="撤销" data-tip="撤销上一次名单或单帧修改。Ctrl + Z">撤销</button>
+          <button type="button" id="redo" class="text-button" hidden disabled aria-label="重做" data-tip="重做刚撤销的修改。Ctrl + Y">重做</button>
+        </div></div>
         <select id="field" translate="no" aria-label="文件与视野"></select>
-        
+
         <form id="search">
           <input id="lookup" type="search" list="ids" aria-label="按编号查找" placeholder="查找编号，如 G07">
           <datalist id="ids"></datalist>
@@ -360,7 +380,12 @@
         <details id="gap-tools">
           <summary data-tip="按编号查看追踪中断、原图补测及重新识别的选项。">核查轨迹与补检</summary>
           <div class="gap-actions">
-        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="逐个核对缺口补找和已有编号的外缘复测。请对照原图检查邻球接触处，边缘有信号不代表是清晰单球。">查看缺口补测</button>
+            <a id="auto-review-link" href="自动复核.html" hidden>寻回记录</a>
+        <button id="inspect-bracket" type="button" class="soft" hidden data-tip="只查看原本缺测、根据两端位置在原图找到的球。">查看缺口补测</button>
+        <button id="inspect-measure" type="button" class="soft" hidden data-tip="这些帧已有位置，后来从原图复测了外缘。没有新增检出。">查看外缘复测</button>
+        <button id="inspect-rims" type="button" class="soft" hidden data-tip="逐帧查看轮廓有分歧或内部有连续边缘的记录。橙色虚线是另一种拟合，橙点是球内边缘，均不参与测量。可能是重叠、内部结构或弱信号。">核对可疑轮廓</button>
+        <button id="inspect-identity" type="button" class="soft" hidden data-tip="检查同一编号短暂缺测时是否有另一编号占据相近位置，以及漂移校正后是否有更近的相似大小目标。只定位，不更改编号或统计。">核对可能换号</button>
+        <div id="identity-neighbours" class="hint" role="status" hidden></div>
         <button id="inspect-tail" type="button" class="soft" hidden data-tip="逐条并排查看最后实测和后续画面。优先显示疑似漏检或换号。核查覆盖本视野全部提前结束的可核查编号，不受入选名单限制。">检查提前结束</button>
         <a id="candidate-history" href="候选与版本.html" hidden>候选与版本</a>
         <a id="sync-review" href="参数与追踪复核.html" target="_blank" rel="noopener" hidden data-tip="使用此版本已保存的测量和编号，比较两套筛选与追踪设置。">并排回放两套设置 ↗</a>
@@ -383,9 +408,33 @@
       </aside>
       <div class="analysis">
         <section class="panel images">
-          <div class="section-head">
-            <div><h2 id="current-title" tabindex="-1"></h2><button class="help" type="button" data-tip-source="coverage strategy-info sequence-summary" aria-label="视野计数和测量方法">?</button><span class="hint" id="calibration-flag" tabindex="0" hidden></span><p id="coverage" class="hint"></p><p id="strategy-info" class="hint" hidden></p><p id="sequence-summary" class="hint" hidden></p><a id="auto-review-link" href="自动复核.html" hidden>寻回记录</a></div>
-            <div class="actions"><a class="jump-data" href="#details">单球数据 ↓</a><button id="show-gallery" class="soft" aria-expanded="false">帧缩略图</button><button id="compare" class="soft" data-tip="切换单帧查看与并排对照。参考帧只用于看图，不改变统计对象。" aria-pressed="false">并排对照</button></div>
+          <div class="section-head image-controls">
+            <div><h2 id="current-title" tabindex="0" data-tip-source="main-frame-label"></h2><button class="help" type="button" data-tip-source="coverage strategy-info sequence-summary" aria-label="视野计数和测量方法">?</button><span class="hint" id="calibration-flag" tabindex="0" hidden></span><p id="coverage" class="hint"></p><p id="strategy-info" class="hint" hidden></p><p id="sequence-summary" class="hint" hidden></p></div>
+            <div class="imagetools">
+              <label><span class="sr-only">图像通道</span><select aria-label="图像通道" id="image-channel" data-tip="只切换当前显示的图像。检测通道决定轮廓，定量通道决定下方的曲线。"></select></label>
+              <div class="toggles">
+                <label><input id="outline" type="checkbox" checked> 轮廓</label>
+                <label id="excluded-label" hidden data-tip="显示未入选的轮廓，点选后可手动加入。只改变显示。"><input id="show-excluded" type="checkbox"> 显示未入选</label>
+                <details class="overlay-options" id="image-layers"><summary data-tip="切换编号、膜区、内部和其他标记。">图层</summary><div>
+                  <label data-tip="只控制图上编号。打开视野时若首屏超过 120 个位置，默认隐藏文字以便看清边缘。手动切换后保留选择。"><input id="labels" type="checkbox" checked> 编号</label>
+                  <label><input id="follow" type="checkbox"> 跟随选中</label>
+                  <label data-tip="橙色带跨过实测边界。可在「膜与内部取样」中调整向内、向外的宽度。计算时剔除与邻球重叠的像素。"><input id="show-membrane" type="checkbox"> 膜区</label>
+                  <label data-tip="青色区域位于膜带以内，与膜带隔开一段距离。计算时剔除与邻球重叠的像素。"><input id="show-interior" type="checkbox"> 内部</label>
+                  <label data-tip="显示拟合圆，切换显示不会改变面积的测量方法。"><input id="fit-circle" type="checkbox"> 拟合圆</label>
+                  <label data-tip="圆圈跟随追踪中心，半径保持不变。读数取圆内像素均值。"><input id="core" type="checkbox"> 固定核心</label>
+                  <label data-tip="紫色填充标出当前球实测轮廓包住的范围。含内侧膜带和间隔，不含轮廓外部分。"><input id="show-whole" type="checkbox"> 全轮廓内</label>
+                  <label id="center-toggle" hidden><input id="centers" type="checkbox"> <span class="center-key" aria-hidden="true">✚</span> 测量圆心</label>
+                  <label><input id="suggestions" type="checkbox" checked> 复核标记</label>
+                </div></details>
+                <button id="reset-zoom" class="icon-control" type="button" aria-label="重置缩放" data-tip="重置缩放"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg></button>
+              </div>
+            </div>
+            <div class="actions">
+              <details id="acquisition-panel" hidden>
+                <summary aria-controls="acquisition-body" data-tip="展开对照本帧各通道的采集条件。切换帧会同步更新。">成像参数</summary>
+              </details>
+              <a class="jump-data" href="#details">单球数据 ↓</a><button id="show-gallery" class="soft" aria-expanded="false">缩略图</button><button id="compare" class="soft" data-tip="切换单帧查看与并排对照。参考帧只用于看图，不改变统计对象。" aria-pressed="false">并排对照</button>
+            </div>
           </div>
           <details id="strategy-decision" hidden><summary>查看入组帧自动优选依据</summary>
             <div id="strategy-reasons"></div><a href="results/入组帧策略比较.csv" download>下载全部方法的评分与耗时（CSV）</a>
@@ -393,29 +442,35 @@
           <div class="timebar">
             <div class="stepper">
               <button id="back" aria-label="上一帧" title="上一帧">‹</button>
-              <button id="play" aria-label="播放" title="播放">▶</button>
+              <button id="play" data-tip-source="frame-hotkeys" aria-label="播放" title="播放">▶</button>
               <button id="next" aria-label="下一帧" title="下一帧">›</button>
             </div>
             <input type="range" id="frame-slider" aria-label="当前帧">
-            <label class="frame-entry"><span class="sr-only">当前帧</span><input id="frame-number" type="number" min="1"><span id="frame-total"></span></label>
+            <label class="frame-entry"><span class="sr-only">当前帧</span><input id="frame-number" data-tip-source="main-frame-label" type="number" min="1"><span id="frame-total"></span></label>
             <span id="elapsed" class="mono"></span>
+          </div>
+          <div id="acquisition-body" class="acquisition-body"><strong id="acquisition-current"></strong>
+            <div class="acq-tools"><span id="acquisition-tip">点击通道名，同步切换定量曲线</span><a id="acquisition-csv" href="results/成像参数.csv" download>下载全部成像参数 CSV</a></div>
+            <div id="acquisition-content" tabindex="0" role="region" aria-label="按通道查看"></div>
+            <p><span id="acquisition-scale"></span> 文件标定来自图像元数据。曝光时间、像素驻留、扫描帧耗时和帧间隔各有含义，缺少记录时不互相代填。</p>
           </div>
           <div id="selection-review" class="selection-review" hidden>
             <div class="frame-overview" tabindex="0" data-tip-source="selection-count">
-              <span>本帧检出 <b id="frame-found"></b></span>
+              <span>检出 <b id="frame-found"></b></span>
               <span data-tip="直径范围内符合清晰单球条件的数量，未按稳定性、固定编号或手动名单筛选。关闭清晰单球筛选时只供参考，入选数可以更多。"><span id="frame-clear-caption">清晰单球</span> <b id="frame-clear"></b></span>
-              <span class="active">本帧入选 <b id="frame-in"></b></span>
+              <span class="active">入选 <b id="frame-in"></b></span>
               <span id="frame-extra"></span>
             </div>
             <strong id="selection-count" class="sr-only"></strong><button class="help" type="button" data-tip-source="stability-guide selection-count" aria-label="计数和追踪规则">?</button>
-            <button type="button" class="text-button" id="toggle-filters" data-tip="按直径、清晰度或连续实测帧数筛选。调整接回力度可尝试关联中断的编号。" aria-controls="main-filters" aria-expanded="true">收起筛选</button>
+            <button type="button" id="add-contour" class="soft" hidden data-tip="只画未编号的球。已有编号请用「补画本帧」。">画新球</button>
+            <button type="button" class="text-button" id="toggle-filters" data-tip-source="filter-summary" aria-controls="main-filters" aria-expanded="true">收起筛选</button>
             <button type="button" id="filter-summary" aria-controls="main-filters" hidden></button>
             <span id="stability-guide" hidden></span>
             <div id="main-filters">
               <div class="chart-toolbar">
-                <label data-tip="只筛选现有轨迹，不重找或删除原始轮廓。要求近圆、边界清楚且相对独立。想统计杆状、变形或相连目标时建议关闭。"><input type="checkbox" id="flow-clear"> 只选清晰单球</label>
-                <label>严格度 <select id="clear-strictness" title="宽松容许略弱的边缘或小缺口，严格要求更完整、更稳定的边界。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
-                <label>最少实测帧 <select id="flow-admission" data-tip="一颗球至少要出现几次才入选？&#10;选「连续 2 帧」可排除只出现一次的目标。选「按轨迹保留」可在前后同号、位置和大小稳定时保留短暂弱边缘。只改名单，不改编号。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
+                <label data-tip="保留近圆、边界清楚的独立目标。分析异形时请关闭。"><input type="checkbox" id="flow-clear"> 清晰单球</label>
+                <label>严格度 <select id="clear-strictness" title="越严格，越容易排除粘连或轮廓不清的球。"><option value="relaxed">宽松</option><option value="standard" selected>标准</option><option value="strict">严格</option></select></label>
+                <label>实测要求 <select id="flow-admission" data-tip="排除只出现一次的球。「按轨迹保留」可保留稳定轨迹中短暂变弱的帧。"><option value="balanced">连续 2 帧</option><option value="cautious">连续 3 帧</option><option value="flexible">2 次实测，可空 1 帧</option><option value="off">单帧合格即可</option><option value="trajectory">按轨迹保留</option></select></label>
               </div>
               <div class="diameter-controls">
                 <label>最小等效直径 <input type="number" id="flow-low" data-tip="等效直径是与实测面积相同的圆的直径。&#10;保留大于或等于下限的目标。填 0 表示不限。设限时，缺少尺寸的记录不入选。" min="0" step="any"></label>
@@ -425,14 +480,14 @@
                 <span id="flow-unit"></span>
               </div>
               <div class="chart-toolbar">
-                <label class="tracking-strength-control" data-tip="同一颗球丢了几帧或换了编号？&#10;提高力度可尝试接回中断的轨迹。相邻目标可能被误接，请核对缺口前后。缺测值不会用插值填充。">断轨接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
+                <label class="tracking-strength-control" data-tip="调高可接回更多断轨，也更容易接错邻球。缺测不插值。">接回力度 <input id="tracking-strength" type="range" min="0" max="12" step="1" value="5"> <output id="tracking-strength-value" for="tracking-strength">5 · 均衡</output></label>
               </div>
               <small id="relink-extended" role="status" hidden></small>
               <div class="chart-toolbar rank-line">
-                <label class="rank-enable" data-tip="每个视野单独排名。先按直径、形态和帧数筛选，再按数量、比例或最低分确定名单。"><input id="top-enabled" type="checkbox"> 按质量优选</label>
+                <label class="rank-enable" data-tip="先筛选，再按视野排名。可按数量、比例或分数选球。"><input id="top-enabled" type="checkbox"> 质量优选</label>
                 <div id="top-limit-label" data-inline-limit hidden><input id="top-limit" type="number" min="1" max="500" step="1" value="70" required></div>
                 <button type="button" class="soft" id="score-help" aria-haspopup="dialog">评分说明</button>
-                <a id="top-apply-link" href="#flow-panel" hidden>查看本次更新</a>
+                <a id="top-apply-link" href="#flow-panel" hidden>核对改动 →</a>
               </div>
               <details id="quality-controls" hidden></details>
             </div>
@@ -455,30 +510,7 @@
           <details id="top-review" class="top-ranking" hidden><summary>查看全部排名与未入选原因 <span id="top-badge" class="hint"></span></summary>
             <div id="top-rank-content"></div></details>
           <div id="gallery" class="gallery" hidden></div>
-          <div class="imagetools">
-            <label>图像通道 <select id="image-channel" data-tip="只切换当前显示的图像。检测通道决定轮廓，定量通道决定下方的曲线。"></select></label>
-            <div class="toggles">
-              <label id="excluded-label" hidden data-tip="显示红色排除轮廓和橙色暂缓轮廓。青色为入选，亮圈为当前选中。"><input id="show-excluded" type="checkbox"> 显示未入选</label>
-              <label><input id="outline" type="checkbox" checked> 轮廓</label>
-              <label><input id="labels" type="checkbox" checked> 编号</label>
-              <label data-tip="橙色带跨过实测边界。可在「膜与内部取样」中调整向内、向外的宽度。计算时剔除与邻球重叠的像素。"><input id="show-membrane" type="checkbox"> 膜区</label> <label data-tip="青色区域位于膜带以内，与膜带隔开一段距离。计算时剔除与邻球重叠的像素。"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="follow" type="checkbox"> 跟随选中</label>
-              <details class="overlay-options"><summary>更多标记</summary><div>
-              <label data-tip="显示拟合圆，切换显示不会改变面积的测量方法。"><input id="fit-circle" type="checkbox"> 拟合圆</label>
-              <label data-tip="圆圈跟随追踪中心，半径保持不变。读数取圆内像素均值。"><input id="core" type="checkbox"> 固定核心</label>
-              <label data-tip="紫色填充标出当前球实测轮廓包住的范围。含内侧膜带和间隔，不含轮廓外部分。"><input id="show-whole" type="checkbox"> 全轮廓内</label>
-              <label id="center-toggle" hidden><input id="centers" type="checkbox"> <span class="center-key" aria-hidden="true">✚</span> 测量圆心</label>
-              <label><input id="suggestions" type="checkbox" checked> 复核标记</label>
-              </div></details>
-              <button id="reset-zoom" class="text-button">重置缩放</button>
-            </div>
-          </div>
           <p id="brightfield-note" hidden>本视野仅有明场。各区读数为明场灰度，无法用于荧光定量。</p>
-          <details id="acquisition-panel" hidden>
-            <summary data-tip="展开对照本帧各通道的采集条件。切换帧会同步更新。">成像参数<span id="acquisition-current"></span></summary>
-            <div class="acq-tools"><span id="acquisition-tip">点击通道名，同步切换定量曲线</span><a id="acquisition-csv" href="results/成像参数.csv" download>下载全部成像参数 CSV</a></div>
-            <div id="acquisition-content" tabindex="0" role="region" aria-label="按通道查看"></div>
-            <p><span id="acquisition-scale"></span> 文件标定来自图像元数据。曝光时间、像素驻留、扫描帧耗时和帧间隔各有含义，缺少记录时不互相代填。</p>
-          </details>
           <div class="canvases" id="canvases">
             <figure id="reference-panel">
               <figcaption><label for="reference-frame" data-tip="用于并排看图，不限定统计对象。要固定一组编号，请用顶部的统计范围。">看图对照帧</label><select id="reference-frame"></select><span id="reference-status"></span></figcaption>
@@ -494,11 +526,16 @@
         <section id="details" hidden class="panel data" aria-label="所选编号的逐帧实测">
           <div class="heading">
             <div>
-              <p class="eyebrow">单球数据</p>
-              <h2 id="selected"></h2>
-              <button type="button" id="include-track" class="soft" hidden>加入整条轨迹</button>
+              <p class="sr-only">单球数据</p>
+              <div class="track-heading">
+                <h2 id="selected" tabindex="-1"></h2>
+                <button type="button" id="remove-track" class="soft" hidden>移除整球</button>
+                <button type="button" id="include-track" class="soft" hidden>加入整球</button>
+              </div>
+              <div class="frame-actions">
               <button type="button" id="mask-frame" class="soft" title="只调整这一帧是否计入统计，保留原始观测和整条轨迹。" hidden>排除本帧</button>
               <button type="button" id="edit-contour" data-tip="修正当前编号的边界或补画缺测帧。可沿用上一帧并贴合图像边缘，保存后重测。" hidden>修正轮廓</button>
+              </div>
               <p id="contour-source" class="meta" hidden></p>
               <p id="trackInfo" role="status" tabindex="0" class="meta"></p>
               <div id="tail-note" hidden><span id="tail-text" role="status"></span>
@@ -523,16 +560,15 @@
               <button type="button" data-zone="inner" aria-pressed="false">内部平均荧光<b>—</b></button>
             </div>
             <div id="pairBar" hidden>
-              <button type="button" id="pair" aria-pressed="false" data-tip="橙色实线为膜区，青色虚线为内部。图上方显示同帧膜区均值减内部均值。两区共用背景，扣背景前后的差值相同。再点一次返回单区。">膜区与内部对比</button>
+              <button type="button" id="pair" aria-pressed="false" data-tip="橙色实线为膜区，青色虚线为内部。图上方显示同帧膜区均值减内部均值。两区共用背景，扣背景前后的差值相同。再点一次返回单区。">膜区对比内部</button>
               <span id="signalCoverage"></span>
             </div>
-            <section id="track-stats" class="track-stats" hidden aria-labelledby="track-stats-title">
-              <div><strong id="track-stats-title" tabindex="0" data-tip="只统计本编号入选且身份明确的帧。每帧权重相同，各指标分别计数。SD 为样本标准差，少于两帧时留空。">单球跨帧统计</strong>
-                <a id="track-stats-link" hidden>比较所有编号 ↗</a>
-              </div>
+            <details id="track-stats" class="track-stats" hidden aria-labelledby="track-stats-title">
+              <summary><strong id="track-stats-title" data-tip="只统计本编号入选且身份明确的帧。每帧权重相同，各指标分别计数。SD 为样本标准差，少于两帧时留空。">跨帧统计</strong></summary>
+              <a id="track-stats-link" hidden>比较所有编号 ↗</a>
               <p id="track-stats-note" hidden></p>
               <table><thead><tr><th>指标</th><th>均值</th><th data-tip="样本标准差表示本球在有效帧间的波动，变化趋势也会影响它。">SD</th><th>有效帧</th></tr></thead><tbody id="track-stats-values"></tbody></table>
-            </section>
+            </details>
             <div class="plot signal">
               <div class="plot-head">
                 <h3 id="regionHeading" tabindex="0">固定核心平均荧光</h3>
@@ -611,6 +647,7 @@
           <a id="cohort-map-link" href="results/入组编号对应.csv" download hidden>CSV · 入组编号对应表</a>
           <a id="open-count-link" download hidden>CSV · 逐帧全场计数</a>
           <a id="open-event-link" download hidden>CSV · 逐帧身份事件</a>
+          <a id="gap-reasons-file" href="results/同号缺口明细.csv" download hidden data-tip="仅列出两端同号、自动补找仍缺测的区间，按首个未通过的条件分段。缺测不能证明球已经消失。">CSV · 同号缺口明细</a>
           <a id="relink-audit-file" href="results/断轨接回记录.csv" download hidden>CSV · 本版断轨接回记录</a>
           <a id="top-audit-file" href="results/固定数量选球排名.csv" download hidden>CSV · 已保存的轨迹排名</a>
           <a data-summary-export href="results/逐帧汇总.csv" download>CSV · 逐帧汇总</a>
@@ -693,6 +730,6 @@
       <button type="button" class="primary" id="ce-save">保存新版本并重测</button>
     </div>
   </dialog>
-  
+
 </body>
 </html>

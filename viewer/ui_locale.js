@@ -19,6 +19,7 @@ window.GUVLocale = (() => {
   // Translate whole structured messages, then their individual editable labels.
   // Captured names and values (file names, measured quantities, channel names) stay intact.
   const rules=[
+    [/^按原图局部核查后续 (\d+) 帧，外观相似 (\d+) 帧。$/,"Checked $1 later image crops. Similar in $2 frames."],
     [/^本帧检出 (\d+)$/,"Detected $1"],
     [/^直径可测 (\d+)$/,"Diameter available $1"],
     [/^入选且直径可测 (\d+)$/,"Selected with diameter $1"],
@@ -80,7 +81,6 @@ window.GUVLocale = (() => {
     [/^本视野全段入选 (\d+) 个编号$/,"$1 IDs selected across this field"],
     [/^窗口内入选 (\d+) 个编号$/,"$1 IDs selected in this window"],
     [/^(检出|入选|未入选|当帧清晰|稳定性不足|其中同号支持|弱边缘补检) (\d+|—) 颗$/,([,k,n],t)=>t(k)+" "+n],
-    [/^疑似黏连(?:区域)? (\d+) 处$/,"Potential contacts $1"],
     [/^(补检|稳定性不足) (\d+)$/,([,k,n],t)=>t(k)+" "+n],
     [/^(已选编号|已选|优选|固定队列) (\d+) \/ (?:目标 )?(\d+)(?:（对照第 (\d+) 帧）)?$/,([,,n,target,frame])=>"Roster "+n+" / "+target+(frame?" (reference frame "+frame+")":"")],
     [/^(追踪|边缘|尺寸实测|灵敏度) ([\d.]+%?)$/,([,k,v],t)=>t(k)+" "+v],
@@ -187,6 +187,11 @@ window.GUVLocale = (() => {
     [/^(\S+) \*$/,([,k],t)=>t(k)+" *"],
     [/^(\d+) 条候选$/,"$1 candidates"],
     [/^全段新增 (\d+) 条实测$/,"$1 new observations"],
+    [/^查看外缘复测（(\d+) 处）$/,"Inspect rim remeasurements ($1)"],
+    [/^同号缺口最多检查 (\d+) 帧。$/,"Same-ID search up to $1 missing frames."],
+    [/^下一处换号提示（(\d+)\/(\d+)）$/,"Next ID alert ($1/$2)"],
+    [/^核对可疑轮廓（(\d+) 处）$/,"Inspect uncertain outlines ($1)"],
+    [/^查看补回的帧（(\d+) 处）$/,"Review recovered observations ($1)"],
     [/^其中环边双端补测 (\d+) 条实测$/,"including $1 remeasured using both ends of a gap"],
     [/^(\d+) 个球帧$/,"$1 observations"],
     [/^每视野最多 (\d+) 颗。 (.+)$/,([,n,k],t)=>"Up to "+n+" per field. "+t(k)],

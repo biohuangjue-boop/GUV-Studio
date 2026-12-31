@@ -5,14 +5,15 @@ window.GUVRelink=(()=>{
   const units={max_gap:1,max_shift:1,max_size_change:100,min_similarity:100};
   const bounds={max_gap:[0,12],max_shift:[.1,1.5],max_size_change:[.05,.8],min_similarity:[.4,.98]};
   function valid(s){
-    return s&&typeof s.enabled==="boolean"&&Object.keys(s).every(k=>Object.hasOwn(defaults,k))&&
+    return s&&typeof s.enabled==="boolean"&&Object.keys(s).every(k=>k==="same_id_gap"||Object.hasOwn(defaults,k))&&
+      (!Object.hasOwn(s,"same_id_gap")||[6,12,90].includes(s.same_id_gap))&&
       keys.every(k=>Number.isFinite(s[k])&&s[k]>=bounds[k][0]&&s[k]<=bounds[k][1])&&Number.isInteger(s.max_gap);
   }
   function normalize(s){return valid(s)?{...s}:{...defaults};}
-  function equal(a,b){return a.enabled===b.enabled&&keys.every(k=>a[k]===b[k]);}
+  function equal(a,b){return a.enabled===b.enabled&&a.same_id_gap===b.same_id_gap&&keys.every(k=>a[k]===b[k]);}
   function summary(s){
     return s.enabled?"断轨接回 · 最多空 "+s.max_gap+" 帧，位移 ≤ "+s.max_shift+" 倍半径，直径变化 ≤ "+
-      display(s.max_size_change,100)+"%，相似度 ≥ "+display(s.min_similarity,100)+"%":"断轨接回关闭";
+      display(s.max_size_change,100)+"%，相似度 ≥ "+display(s.min_similarity,100)+"%"+(s.same_id_gap>s.max_gap?" · 同号补找至 "+s.same_id_gap+" 帧":""):"断轨接回关闭";
   }
   function display(value,factor=1){return Number.isFinite(value)?String(Number((value*factor).toFixed(2))):"—";}
   function decide(p,s){
@@ -90,6 +91,8 @@ window.GUVRelink=(()=>{
     const perPage=12;
     function fill(){
       el("enabled").checked=settings.enabled;
+      el("same-id").value=String(settings.same_id_gap||0);
+      el("same-id").disabled=!settings.enabled;
       for(const k of keys)el(k+"-bar").value=el(k).value=Number((settings[k]*units[k]).toPrecision(13));
     }
     function validInputs(report=false){
@@ -101,6 +104,9 @@ window.GUVRelink=(()=>{
     function change(){
       if(!validInputs()){el("status").textContent="请在允许范围内输入参数。原图暂时显示上一组有效参数的预览。";incomplete();return;}
       settings={enabled:el("enabled").checked,...Object.fromEntries(keys.map(k=>[k,el(k).valueAsNumber/units[k]]))};
+      const extra=Number(el("same-id").value);
+      if(extra)settings.same_id_gap=extra;
+      el("same-id").disabled=!settings.enabled;
       page=0;changed();
     }
     function render(){
@@ -111,6 +117,11 @@ window.GUVRelink=(()=>{
       el("badge").textContent=current.available?state+" · "+accepted+" 段接回":state;
       el("status").textContent=current.note||(decisions.length?"本视野共 "+decisions.length+" 对候选编号。按当前设置接回 "+accepted+
         " 对，未接回 "+(decisions.length-accepted)+" 对。点击编号可定位该段的原始帧。":"本视野已核对，没有保存符合候选条件的断轨片段。");
+      if(settings.enabled&&field?.candidateMode!=="free_outline"&&field?.frames?.length>=3){
+        const n=Math.max(settings.same_id_gap||0,settings.max_gap);
+        el("status").textContent+=(n?" 同号缺口最多检查 "+n+" 帧。":"")+
+          (GUVStability.ringChange(field,settings)?" 应用后按原图补找，候选编号数仅指不同编号的接回。":"");
+      }
       el("list").hidden=!current.available||!decisions.length;
       if(el("list").hidden){el("rows").replaceChildren();return;}
       const filter=el("filter").value,query=el("search").value.trim().toUpperCase();
@@ -158,7 +169,7 @@ window.GUVRelink=(()=>{
       el("rows").replaceChildren(fragment);
     }
     fill();
-    el("enabled").onchange=change;
+    el("enabled").onchange=el("same-id").onchange=change;
     for(const k of keys){
       el(k).oninput=()=>{if(el(k).checkValidity())el(k+"-bar").value=el(k).value;change();};
       el(k+"-bar").oninput=()=>{el(k).value=el(k+"-bar").value;change();};
@@ -170,7 +181,8 @@ window.GUVRelink=(()=>{
     if(location.hash==="#relink-panel"){el("panel").open=true;requestAnimationFrame(()=>el("panel").scrollIntoView({block:"start"}));}
     return {set(value){settings=normalize(value);fill();page=0;},settings:()=>({...settings}),valid:validInputs,update(f,v){if(f!==field){page=0;el("search").value="";}field=f;current=v;render();},
       frame(t){sourceFrame=t;if(el("current").checked){page=0;render();}},
-      lock(value){for(const k of [...keys,...keys.map(k=>k+"-bar"),"enabled","reset","baseline"])el(k).disabled=value;}};
+      lock(value){for(const k of [...keys,...keys.map(k=>k+"-bar"),"enabled","reset","baseline"])el(k).disabled=value;
+        el("same-id").disabled=value||!settings.enabled;}};
   }
   return {normalize,valid,equal,summary,decide,panel,evaluate,keepSaved};
 })();

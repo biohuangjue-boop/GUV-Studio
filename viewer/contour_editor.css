@@ -35,6 +35,7 @@ body:has(#contour-editor[open]) { overflow:hidden }
 .ce-legend { font-size:12px; max-width:100% }
 .ce-legend span:nth-child(2) { color:#60ffcf }
 #ce-old { color:#fbd884 }
+#ce-old.ce-existing { color:#83d2ff }
 #contour-editor .ce-tools { padding:16px; display:flex; flex-direction:column; gap:12px; min-width:0 }
 .ce-pair,#ce-modes { display:flex; gap:5px; flex-wrap:wrap }
 .ce-pair button,#ce-modes button { flex:auto }

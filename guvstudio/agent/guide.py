@@ -147,7 +147,7 @@ def guide(scope):
             "detection_diameter is retained for audit. Missing sizes fail a bounded range. "
             "shape.by_clarity only compares shape evidence. Check screening_diameter, "
             "size_range, time window, quality and manual exclusions separately.",
-            "contact": "suspected_contact_regions counts unresolved boxes, not individual GUVs.",
+            "contact": "suspected_contact_regions is a legacy field only. New analyses return 0. Do not interpret it as a measured count.",
             "fluorescence": "signals[].raw is the fixed core mean. Inspect whole, membrane and interior "
             "separately. Check pixels, status and saturation before interpreting changes.",
             "invalid_request": "Check tools for the allowed schema, scope and exact IDs. Do not widen access.",

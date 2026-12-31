@@ -1,6 +1,6 @@
 # 用 AI 调用 GUV Studio
 
-Windows 版，程序版本 1.59.0，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
+Windows 版，程序版本 1.59.3，Agent API 1.0。需要能在你的电脑上执行命令的助手，或已接入 GUV Studio 的 MCP 客户端。安装不会自动把软件接入聊天工具。
 
 检查膜区时，先读项目参数 regionPolicy 和视野 region_sampling，再读单球观测的 sampling_px。请分别汇报多球、单球和备用依据，标出内部间隔缩短的帧。Agent 读取已保存的版本。修改分界请从桌面复核操作。
 
@@ -107,6 +107,7 @@ Join-Path 'D:\GUV\结果' $state.project
 | `candidate_mode` | `auto_select` 圆球为主，`free_outline` 含杆状或异形，`multiscale` 多尺度，`hybrid` 混合检测，`edge_circle` 圆形边缘，`hough` 霍夫圆，`contour` 轮廓。要保留非圆对象，请同时传 `clear_only=false`。 |
 | `area_boundary` | `follow` 跟随策略，`inner_rim` 膜亮带内缘，`rim` 膜峰，`disk` 外侧强度边缘。实际可用边界取决于分割方法。 |
 | `tracking` | `recommended` 按视野推荐，`adaptive` 自适应，`conservative` 保守，`legacy` 旧版匹配。 |
+| `same_id_gap` | 可省略，或给整数 6、12、90。需 `relink_level` 大于 0，适用近圆荧光目标。只延长同号原图核查，超过 12 帧须近静止且有连续证据。实际窗口不小于当前接回力度的范围 |
 | `relink_level` | 断轨接回 0–12，默认 5。0 只关闭跨缺帧接回。11、12 分别最多跨 6、12 帧。长间隔要提防串号。 |
 | `clear_only`、`clarity` | 默认仅要清晰单球。清晰度可选 `relaxed` 宽松、`standard` 标准、`strict` 严格。 |
 | `stability` | 轨迹入选规则。`balanced` 至少连续 2 帧合格，`cautious` 连续 3 帧，`flexible` 允许中间隔一帧，`trajectory` 结合前后同号实测判断弱边缘，`off` 关闭。 |

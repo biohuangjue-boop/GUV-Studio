@@ -144,8 +144,6 @@ def diagnose(scope, project, field, frame, track=None, channel=None):
         notes.append("保留了历史正式名单。当前大小筛选按实测等效直径计算，与旧版名单可能不同。")
     if info["size_unit"] == "px":
         notes.append("本视野以像素计。换算实际尺寸需要核对采集标定或手动提供 µm/px。")
-    if fr["summary"]["suspected_contact_regions"]:
-        notes.append("紫框提示区域未能可靠分开。框本身不计球数，也不能据此认定某颗球黏连。")
     if not track:
         return report
     report.update(

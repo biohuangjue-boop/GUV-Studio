@@ -226,6 +226,14 @@ def refine_objects(raw, objects, native_size, unit_per_pixel, membrane, preview_
             profile_outline(raw, obj, native_size / preview_size, unit_per_pixel, membrane)[0]
             for obj in objects
         ]
-    return [
-        _refine(raw, obj, native_size / preview_size, unit_per_pixel, membrane, strategy) for obj in objects
-    ]
+    scale = native_size / preview_size
+    results = [_refine(raw, obj, scale, unit_per_pixel, membrane, strategy) for obj in objects]
+    if strategy == "disk":
+        # An independently observed arc localizes an object, not its final area.
+        # Require agreement of two fresh outer-edge fits if raw delineation fails.
+        for i, obj in enumerate(results):
+            if (obj.get("recovery_evidence") or {}).get("arcVersion") and obj["edge_status"] == "粗轮廓待复核":
+                from guvstudio.segmentation.boundary_retry import retry
+
+                results[i] = retry(raw, obj, obj["r"], scale, unit_per_pixel) or obj
+    return results

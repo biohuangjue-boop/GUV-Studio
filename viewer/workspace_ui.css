@@ -256,3 +256,161 @@ html[lang=en] .track .pick small {overflow-wrap:anywhere}
 #top-rank-content .top-table.show-evidence :is(th,td):nth-child(2) {position:sticky;left:0;background:#f3f9f9}
 #top-rank-content .top-table.show-evidence th:nth-child(2) {z-index:3;background:#dcefee}
 #top-rank-content .top-table button {min-height:26px;padding:3px 6px}
+
+/* Full review: one navigation row, one row of project actions.
+   Keep explanations in the corresponding disclosure or focus tooltip. */
+.masthead.compact-head{
+  align-items:center; min-height:50px; padding:0 1.3vw; gap:18px; flex-wrap:nowrap;
+}
+.compact-head .navigation{
+  flex:1; min-width:0; display:flex; align-items:center; gap:5px 10px; flex-wrap:wrap;
+  background:transparent; padding:0; border:0; margin:0;
+}
+.compact-head .navigation :is(button,a){
+  color:#cce0e4; font-size:13px; font-weight:550; padding:14px 9px;
+  border:none; margin:0; border-radius:0; background:transparent;
+}
+.compact-head .navigation :is(button,a):hover{color:white;background:#FFFFFF10}
+.compact-head .navigation button[aria-current=page]{
+  color:#fff;box-shadow:inset 0 -3px #72daca;background:#FFFFFF0d;
+}
+.compact-head .navigation #task-finder{color:#e0f2f3;margin-left:auto;padding:6px 9px;background:transparent}
+.compact-head .navigation #task-finder:hover{background:#1e4a54}
+.compact-head .navigation a.manual-link{padding:6px 4px;color:#daebef}
+.compact-head :is(#note-count,#frame-hotkeys){color:#abeee1}
+.compact-head #ui-language{background:transparent;color:#eafafa;padding:5px 9px;font-size:12px;border-color:#55747b}
+.compact-head #ui-language:hover{background:#24505a}
+.compact-head .project-info{flex:none;position:relative}
+.project-info summary{list-style:none;display:flex;align-items:center;gap:9px;padding:7px 0;}
+.project-info summary::after{content:"▾";font-size:11px;color:#aed5d3}
+.project-info summary>h1{color:#fff;margin:0;white-space:nowrap}
+.compact-head .project-info>div{
+  position:absolute;z-index:85;top:calc(100% + 2px);left:0;
+  background:#143b43;border-radius:8px;box-shadow:0 6px 25px #1a354529;
+  padding:16px;width:max-content;max-width:min(450px,92vw);line-height:1.8
+}
+.compact-head .project-info .study{max-width:100%;overflow-wrap:anywhere;white-space:normal;letter-spacing:0;color:white}
+.compact-head .project-info .metrics{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0}
+.compact-head .project-info .metrics b{display:inline}
+#flow-panel{position:relative;gap:5px 12px;padding:6px 12px;margin-bottom:8px;}
+#flow-panel>div:first-child{order:-2;flex:0 1 auto;gap:6px}
+#flow-panel .flow-actions{flex:1 1 auto;justify-content:flex-end}
+#flow-panel>div:first-child>.help,#flow-context:empty{display:none}
+#flow-panel #method-bar{order:-1;flex:0 1 auto;border:0;padding:0}
+#flow-panel #method-bar:has(#target-hint:not([hidden])){flex:1 1 32%}
+#method-details summary{font-size:13px;line-height:1.5;padding:4px 2px}
+#method-details .saved-method{
+  position:absolute;z-index:55;top:calc(100% + 5px);left:0;right:auto;
+  width:min(720px,100%);padding:14px;max-height:min(65vh,520px);
+  overflow:auto;overscroll-behavior:contain;line-height:1.65;
+  background:white;border:1px solid #c8dcdf;border-radius:10px;box-shadow:0 10px 30px #0d353728;
+}
+.saved-method #method-origin{display:block;font-size:14px}
+.saved-method #method-used{display:block;color:#254844;margin:6px 0}
+#task-guide~main:has(#review-expert #main-filters):has(#selection-review:not([hidden])) #flow-tune,
+#task-guide~main:has(#review-expert #main-filters) #filter-summary{display:none}
+#flow-panel .review-feedback:not(:has(:is(#flow-message,#apply-impact):not([hidden]):not(:empty))){display:none}
+#flow-panel .flow-actions > button, #flow-panel .flow-actions > details > summary{padding:5px 10px}
+#viewer .images{min-width:0}
+.images .image-controls{position:relative;align-items:center;justify-content:flex-start;gap:7px 14px;margin:0 0 7px}
+.images .image-controls>div:first-child{display:flex;align-items:center;gap:4px;min-width:0;flex:0 1 auto;}
+.image-controls #current-title{font-size:15px;overflow-wrap:anywhere;line-height:1.45}
+.image-controls .actions{display:flex;gap:6px;align-items:center;margin-left:auto;flex-wrap:wrap;min-width:0}
+.images .image-controls .imagetools{gap:12px;padding:0;min-width:0}
+#task-guide~main .image-controls .imagetools select{max-width:min(164px,56vw)}
+.images .image-controls .toggles{display:flex;gap:10px;align-items:center}
+.image-controls .toggles .icon-control{background:transparent;color:#25525b;display:inline-flex;align-items:center;justify-content:center;padding:5px;border:0}
+.image-controls .toggles .icon-control:hover{background:#def1f1}
+.image-controls .overlay-options summary{padding-block:5px;line-height:1.4;font-size:13px}
+.images .image-controls .overlay-options>div{padding:12px;gap:13px;background:white;width:max-content;max-width:min(310px,85vw);grid-template-columns:1fr 1fr;z-index:56;left:0;right:auto;box-shadow:0 10px 30px #0d353728}
+.images .image-controls .overlay-options>div label{font-size:13px;min-height:22px;gap:5px;white-space:nowrap}
+.image-controls #acquisition-panel{margin:0;background:none;border:none;position:static}
+.image-controls #acquisition-panel summary{padding:5px;line-height:1.4}
+/* Imaging settings stay aligned with the whole view, even for wide channel tables. */
+.images:not(:has(#acquisition-panel[open]:not([hidden])))>.acquisition-body{display:none}
+.images>.acquisition-body{width:100%;margin:0 0 8px;padding:9px 0 1px;border:1px solid #c8dcdf;border-radius:8px;background:white;color:#25434c;font-size:13px}
+.acquisition-body #acquisition-current{display:block;padding:1px 12px 8px;white-space:normal;font-size:13px}
+#selection-review .frame-overview{gap:6px 14px}
+#selection-review{gap:4px 8px;align-items:center;padding:5px 8px;margin-bottom:7px;}
+#selection-review #frame-extra{color:#82531c;font-size:12px}
+#selection-review #selection-object:not(.sr-only){line-height:1.4}
+#selection-review #selection-object.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#selection-review #toggle-filters{white-space:nowrap}
+#task-guide~main #viewer .canvases.single:not(.track-missing) figcaption{display:none}
+#task-guide~main #viewer #canvases.single figure{max-width:min(100%,max(415px,calc(100vh - 265px)))}
+#viewer #roster-scope.redundant{display:none}
+#viewer #tracks{margin-top:6px}
+#viewer #tracks .change.remove-track{
+  background:transparent;display:inline-flex;justify-content:center;align-items:center;
+  min-width:28px;width:28px;min-height:28px;padding:0;color:#73888e;border-radius:6px
+}
+#viewer #tracks .track:hover .change.remove-track,#viewer #tracks .change.remove-track:focus-visible{color:#a0452c;background:#feefe7}
+#viewer #details #region-settings:not([open])>summary .hint{display:none}
+#viewer #track-stats{border:none;background:transparent;margin:6px 12px;padding:0}
+#viewer #track-stats summary{padding:6px 1px;color:#0a635b;font-size:13px}
+#viewer #track-stats[open]{padding:3px 10px 8px;background:#eff7f5}
+#viewer #track-stats-link{display:block;margin-bottom:5px;}
+#viewer #details .heading{padding-top:10px;gap:2px 6px}
+#viewer #details #tail-note{font-size:12px;padding:5px 8px;line-height:1.5}
+#viewer #details #tail-text{cursor:help}
+#viewer #details #selected{font-size:16px;margin-top:0}
+#viewer #details #pairBar{justify-content:space-between}
+#viewer #details #zones button{padding-block:6px}
+@media(max-width:1150px){
+  .masthead.compact-head{gap:12px}
+  .compact-head .navigation{gap:0 5px}
+  .compact-head .navigation :is(button,a){padding-inline:7px;}
+  .images .image-controls{gap:5px 9px}
+  .images .image-controls .imagetools{gap:7px}
+}
+@media(max-width:900px){
+  .compact-head .navigation [data-page]::before{display:none}
+  .compact-head .navigation button[data-page]{padding:9px 6px}
+  .masthead.compact-head{flex-wrap:wrap;gap:0 10px;padding:4px 12px 0}
+  .compact-head .navigation{flex:1 1 100%;order:3}
+  .compact-head #ui-language{margin-left:auto}
+  #flow-panel .flow-actions{justify-content:flex-start}
+  .images .image-controls .overlay-options>div{left:auto;right:0}
+}
+@media(max-width:620px){
+  .images .image-controls .actions{margin-left:0}
+  .images .image-controls .overlay-options{position:static}
+  .images .image-controls .overlay-options>div{left:0;right:auto;}
+  #flow-panel{padding:6px 9px}
+  .compact-head .navigation #task-finder{margin-left:0}
+  #task-guide~main #viewer #canvases.single figure{max-width:100%}
+}
+
+/* Roster operations share one state. Keep frame controls distinct from track edits. */
+#viewer .roster-history{display:flex;gap:3px;margin-left:auto}
+#viewer .roster-history button{font-size:12px;color:#136963;padding:5px;border-radius:5px}
+#viewer .roster-history button:disabled{color:#637a80;opacity:.63}
+#viewer .roster-history button:not(:disabled):hover{background:#e6f4f2}
+#viewer #tracks .change.remove-track::before{
+  content:"";width:13px;height:13px;border:1.5px solid;border-radius:50%;box-sizing:border-box;
+  background:linear-gradient(currentColor,currentColor) center/7px 1.5px no-repeat
+}
+#viewer #tracks .change:is(.restore,.include){font-size:12px;font-weight:600;color:#006e61;background:#eff8f5;border-radius:5px}
+#viewer #tracks .change:is(.restore,.include):hover:not(:disabled){background:#d3f2eb}
+#viewer #selection-review #add-contour{
+  background:white;color:#08695f;font-size:13px;padding:5px 10px;white-space:nowrap;
+  border:1px solid #9ecac6;border-radius:6px;line-height:1.45;font-weight:600
+}
+#viewer #selection-review #add-contour::before{content:"+";font-weight:600;font-size:16px;line-height:0;margin-right:5px;vertical-align:-1px}
+#viewer #selection-review #add-contour:hover:not(:disabled){background:#d9f3ee}
+#viewer #details .heading > div:first-child{width:100%;min-width:0}
+#viewer #details :is(.track-heading,.frame-actions){display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+#viewer #details .track-heading{margin-bottom:4px}
+#viewer #details .track-heading h2{margin:0 auto 0 0}
+#viewer #details :is(.track-heading,.frame-actions) button{margin:0;padding:5px 8px;line-height:1.35;font-size:12px}
+#viewer #details #remove-track{background:#fff;border:1px solid #e2c7be;color:#943f22}
+#viewer #details #remove-track:hover:enabled{background:#fcece8;border-color:#c78774}
+#viewer #details #trackInfo{margin-top:5px}
+#viewer #details #profile-link{margin-left:auto}
+#viewer .image-controls .toggles #excluded-label {white-space:nowrap}
+@media(max-width:1450px){
+  #viewer .images .image-controls,#viewer .images .image-controls .actions{gap:5px}
+  #viewer #image-channel{max-width:126px}
+  #viewer .image-controls .actions button{padding-inline:6px}
+  #viewer .images .image-controls .toggles,#viewer .images .image-controls .imagetools{gap:6px}
+}

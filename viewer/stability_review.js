@@ -41,7 +41,13 @@ window.GUVStability=(()=>{
   }
   function ringChange(field,settings){
     if(field.candidateMode==="free_outline"||!field.localRecovery)return false;
-    return (field.localRecovery.ringGap?.maxGap??0)!==(settings.enabled?Math.min(12,settings.max_gap):0);
+    const ring=field.localRecovery.ringGap;
+    if((ring?.maxGap??0)!==(settings.enabled?Math.min(12,settings.max_gap):0))return true;
+    const arcs=ring?.arcs;
+    if((ring?.searchMaxGap??arcs?.maxGap??ring?.maxGap??0)!==(settings.enabled?Math.max(settings.max_gap,settings.same_id_gap||0):0))return true;
+    if(!arcs?.missing||!Array.isArray(arcs.limits))return false;
+    const limits=[Math.min(.90,settings.max_shift),Math.min(.25,settings.max_size_change),Math.max(.70,settings.min_similarity)];
+    return limits.some((value,i)=>Math.abs(value-arcs.limits[i])>1e-10);
   }
   function bracketHint(field,mode,relink){
     const request=strengthNumber(relink)>=10;
@@ -52,7 +58,7 @@ window.GUVStability=(()=>{
   }
   function strengthControl(apply){
     const slider=document.getElementById("tracking-strength"),value=document.getElementById("tracking-strength-value");
-    let queued=0,shown=null;
+    let queued=0,shown=null,sameGap=0;
     function render(n){
       value.textContent=strengthText(n);
       const warning=document.getElementById("relink-extended");
@@ -64,7 +70,10 @@ window.GUVStability=(()=>{
       cancelAnimationFrame(queued);queued=0;
       const n=slider.valueAsNumber;
       if(n===shown)return;
-      shown=n;apply(strengthSettings(n).relink);
+      shown=n;
+      const next=strengthSettings(n).relink;
+      if(sameGap)next.same_id_gap=sameGap;
+      apply(next);
     }
     slider.oninput=()=>{
       render(slider.valueAsNumber);
@@ -74,9 +83,10 @@ window.GUVStability=(()=>{
     slider.onpointerup=()=>{if(shown===null)commit();};
     return (mode,relink)=>{
       shown=strengthNumber(relink);
+      sameGap=relink.same_id_gap||0;
       slider.value=shown??5;
       const tips=[shown===null?"当前为自定义参数。移动滑杆改用 0–12 级。":"力度越高，允许接回的差异越大。",GUVRelink.summary(relink)];
-      if(relink.enabled)tips.push("对近圆目标，启用局部补找时最多检查 "+Math.min(12,relink.max_gap)+" 帧的原图边缘。");
+      if(relink.enabled)tips.push("对近圆目标，启用局部补找时最多检查 "+Math.max(sameGap,relink.max_gap)+" 帧的原图边缘。");
       if(shown>=10)tips.push("前后帧是同一编号时，会回到原图检查中间漏掉的一帧。");
       slider.dataset.tip=tips.join("\n");
       render(shown);
@@ -285,5 +295,16 @@ window.GUVStability=(()=>{
     });
     return {keep,held,stable,signed,label,reason,sizes,t,members:members?.size,pending,ranking,topN,selectedIdCount:selectedIds.size};
   }
-  return {modes,valid,profile,choice,strengthSettings,strengthNumber,strengthText,strengthControl,bracketHint,ringChange,screen,hint,select};
+  function missingReason(field,id,sourceFrame) {
+    const diag=field.gapDiagnostics;
+    if(!id||diag?.version!==1||!id.startsWith(field.key+"_G"))return "";
+    const n=Number(id.split("_G").at(-1)),items=diag.byNumber?.[n];
+    if(!Array.isArray(items))return "";
+    const entry=items.find(r=>r[0]<=sourceFrame&&r[1]>=sourceFrame);
+    if(!entry)return "";
+    const anchors=[entry[2],entry[3]].map(t=>field.frames.find(f=>f.sourceFrame===t));
+    if(anchors.some(f=>!f?.objects?.some(o=>o&&o[0]===id)))return "";
+    return diag.labels?.[entry[4]]||"";
+  }
+  return {missingReason,modes,valid,profile,choice,strengthSettings,strengthNumber,strengthText,strengthControl,bracketHint,ringChange,screen,hint,select};
 })();

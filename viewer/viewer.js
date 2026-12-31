@@ -45,7 +45,9 @@ function start(study) {
     if(!chip)return;
     const active=id=>$(id).checked, value=id=>$(id).value, en=window.GUVLocale?.language==="en";
     const lo=Number(value("flow-low")),hi=Number(value("flow-high"));
+    const saved=state.field.smartTuning?.selected?.sensitivity;
     const labels=[
+      Number.isFinite(saved)?(en?"Saved sensitivity ":"已用灵敏度 ")+saved:"",
       lo||hi?(lo||0)+"–"+(hi||"∞")+" "+state.field.spatialUnit:(en?"All sizes":"不限大小"),
       active("flow-clear")?(en?"Clear only":"仅清晰单球"):(en?"All shapes":"不限形状"),
       value("flow-admission")!=="off"?$("flow-admission").selectedOptions[0]?.textContent:"",
@@ -55,6 +57,12 @@ function start(study) {
     chip.textContent=labels.filter(Boolean).join("   ·   ");
   }
   function expandFilters(show){
+    // Embedded reports keep their inline filters. In desktop review both
+    // links lead to a single panel and preserve the same live settings.
+    if(filters.closest("#review-expert")){
+      if($("review-expert").hidden===show)$("flow-tune").click();
+      return;
+    }
     filters.hidden=!show;
     $("toggle-filters").setAttribute("aria-expanded",String(show));
     $("toggle-filters").textContent=show?"收起筛选":"筛选与追踪 ▾";
@@ -102,7 +110,10 @@ function start(study) {
   let poolButton=()=>{},poolLocked=false;
   let regionEvidence=null;
   const activeIdentities=new WeakMap(),originalTracks=new WeakMap();let activeSelection=null;
-  let bracketRows=[];
+  let bracketRows=[],measureRows=[],rimRows=[];
+  const identityReview=window.GUVIdentityCheck?.mount((i,o)=>{
+    stopPlayback();setFrame(i);selectTrack(publicId(o),true);
+  });
   const tailLabels={
     visible:"原位仍有相似结构，可能漏检",
     other_id:"相似位置出现其他编号，需核对是否换号",
@@ -132,8 +143,13 @@ function start(study) {
     $("inspect-tail").textContent="检查提前消失的轨迹（"+tailRows.length+" 条）";
     if(row){
       const hint=row.candidateId?" · "+row.candidateId:"";
-      $("tail-text").textContent="最后实测第 "+row.last+" 帧 · "+tailLabels[row.status]+hint+
-        (row.checked.length?"。"+(row.native?"按原图局部":"按定位预览图")+"核查后续 "+row.checked.length+" 帧，外观相似 "+row.similar+" 帧。":
+      const tag={visible:"疑似漏检",other_id:"疑似换号",crowded:"邻球干扰",edge:"可能移出视野",
+        quiet:"原位未见信号",field_loss:"需检查画面",uncertain:"证据不足"};
+      const note=$("tail-text");
+      note.textContent=(tag[row.status]||tailLabels[row.status])+hint;
+      note.tabIndex=0;
+      note.dataset.tip="最后实测第 "+row.last+" 帧 · "+tailLabels[row.status]+hint+
+        (row.checked.length?"\n"+(row.native?"按原图局部":"按定位预览图")+"核查后续 "+row.checked.length+" 帧，外观相似 "+row.similar+" 帧。":
           "。缺少可比较的图像证据，请对照原图。");
       $("tail-jump").textContent="对照第 "+row.last+" 和 "+row.frame+" 帧";
     }
@@ -258,7 +274,9 @@ function start(study) {
   }
   function missingLabel(id,t) {
     const at=nearestObservation(id,t);
-    return "本帧没有该编号的实测记录"+(at<0?"":"，最近实测在第 "+state.field.frames[at].sourceFrame+" 帧");
+    const detail=!activeSelection?.identityPreview&&flow&&flow.same(flow.previewSettings().relink,flow.def.relink)
+      ?GUVStability.missingReason(state.field,id,state.field.frames[t].sourceFrame):"";
+    return "本帧没有该编号的实测记录"+(detail?" · "+detail:"")+(at<0?"":"，最近实测在第 "+state.field.frames[at].sourceFrame+" 帧");
   }
   function offerInspection(id) {
     const button=$("inspect-missing");
@@ -439,6 +457,10 @@ function start(study) {
     }
   }
 
+  // Only the initial display is density-aware. An explicit preference
+  // always wins and the checkbox reflects what is actually drawn.
+  let labelPreference=null;
+  $("labels").addEventListener("change",()=>{labelPreference=$("labels").checked;});
   function setField(key, time) {
     stopPlayback();
     state.field = fields.get(key);
@@ -446,6 +468,7 @@ function start(study) {
     previewPerUnit = previewPerNative / pixelScale(state.field);
     state.ref = state.field.referenceIndex ?? 0;
     state.time = clamp(time ?? state.ref, 0, state.field.frames.length - 1);
+    $("labels").checked=labelPreference??(state.field.frames[state.time].objects.length<=120);
     state.id = state.field.fixed[0];
     if(roster){
       const pick=flow.selection(state.field);
@@ -493,11 +516,21 @@ function start(study) {
     const openField=state.field.cohortMode==="all_frames";
     prepareTails(state.field);
     bracketRows=[];
+    measureRows=[];
+    rimRows=[];
+    for(const [t,frame] of state.field.frames.entries()){
+      for(const o of frame.objects)if(o[24]?.competingRims||o[24]?.crossingEdge)rimRows.push({t,o});
+    }
+    $("inspect-rims").hidden=!rimRows.length;
+    $("inspect-rims").textContent="核对可疑轮廓（"+rimRows.length+" 处）";
     if(state.field.bracketRecovery?.added||state.field.localRecovery?.ringGap?.added||state.field.localRecovery?.boundaryRetry?.measured){
       state.field.frames.forEach((fr,t)=>fr.objects.forEach(o=>{
-        if(o[9]?.includes("双端实测")||o[9]?.includes("外缘复测"))bracketRows.push({t,o});
+        if(o[9]?.includes("双端实测"))bracketRows.push({t,o});
+        else if(o[9]?.includes("外缘复测"))measureRows.push({t,o});
       }));
     }
+    $("inspect-measure").hidden=!measureRows.length;
+    $("inspect-measure").textContent="查看外缘复测（"+measureRows.length+" 处）";
     $("inspect-bracket").hidden=!bracketRows.length;
     $("inspect-bracket").textContent="查看补回的帧（"+bracketRows.length+" 处）";
     $("open-filter-label").hidden=!openField&&!flow;
@@ -770,7 +803,10 @@ function start(study) {
     roster?.update(activeSelection,pending);
     contourEditor?.refresh();
     updateTails(pending);
+    identityReview?.show(state.field,!!activeSelection?.identityPreview);
+    $("inspect-measure").hidden=!measureRows.length||!!activeSelection?.identityPreview;
     $("inspect-bracket").hidden=!bracketRows.length||!!activeSelection?.identityPreview;
+    $("inspect-rims").hidden=!rimRows.length||!!activeSelection?.identityPreview;
     if(priorId!==state.id&&$("lookup").value===priorId)$("lookup").value=state.id||"";
     const compareArgs=new URLSearchParams({field:state.field.key,frame:frame.sourceFrame});
     if (state.id) compareArgs.set('guv',state.id);
@@ -797,38 +833,33 @@ function start(study) {
         (ranking?" · "+GUVReliable.caption(ranking)+(pick.t!==null?"（对照第 "+pick.t+" 帧）":""):
           pick.t!==null?" · 第 "+pick.t+" 帧入组 "+pick.members+" 个编号":
           state.field.frames.length>1?(pick.windowStart?" · 窗口内入选 ":" · 本视野全段入选 ")+pick.selectedIdCount+" 个编号":"");
-      const unresolved=frame.contactRegions?.length||0;
       const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
       $("frame-found").textContent=frame.objects.length;
       filterSummary();
       $("frame-clear-caption").textContent=flow.previewSettings().clearOnly?"清晰单球":"清晰单球（参考）";
       $("frame-clear").textContent=line.clearCount??"—";
       $("frame-in").textContent=line.outside?"统计前":pick.pending?"待算":line.count;
-      $("frame-extra").textContent=[
-        line.outside?"第 "+pick.windowStart+" 帧开始":pick.pending?"缺少对照帧":line.waiting?"稳定性不足 "+line.waiting:"",
-        recovered?"补检 "+recovered:"",unresolved?"疑似黏连 "+unresolved+" 处":""
-      ].filter(Boolean).join(" · ");
-      if (unresolved) {
-        $("frame-extra").tabIndex=0;
-        $("frame-extra").dataset.tip="紫框内有相接的轮廓或细腰，边缘证据不足以可靠分开。单个变形球也可能触发。数字表示区域数，框本身不计为球。请对照原图和前后帧。";
-      } else {
-        $("frame-extra").removeAttribute("tabindex");
-        delete $("frame-extra").dataset.tip;
-      }
+      $("frame-extra").textContent=line.outside?"第 "+pick.windowStart+" 帧开始":pick.pending?"缺少对照帧":"";
       if(mode==="trajectory"){
         const supported=frame.objects.filter(o=>pick.keep.has(o)&&pick.stable.code(o)==="track_support").length;
         $("selection-count").textContent+=" · 其中同号支持 "+supported+" 颗";
       }
       if(recovered)$("selection-count").textContent+=" · 弱边缘补检 "+recovered+" 颗";
-      if(unresolved)$("selection-count").textContent+=" · 疑似黏连区域 "+unresolved+" 处";
       const row=state.id?ranking?.records.get(Number(state.id.split("_G").at(-1))):null;
       const contact=frame.lookup.get(state.id)?.[24]?.contact;
       const currentRow=frame.lookup.get(state.id),source=currentRow?.[9]||"";
-      const recoveryLabel=(source.includes("环边双端实测")?"环边双端补测 · ":
+      const rimRisk=currentRow?.[24]?.competingRims;
+      const missingInfo=!currentRow&&!pick.identityPreview&&!gapChange
+        ?GUVStability.missingReason(state.field,state.id,frame.sourceFrame):"";
+      const checks=["亮膜定位","膜边有小亮点","邻球分界已核对","长缺口补测"].filter(word=>source.includes(word));
+      const recoveryLabel=(rimRisk?"轮廓拟合有分歧 · ":currentRow?.[24]?.crossingEdge?(currentRow[24].crossingEdge.corroborated?"疑似重叠 · ":"球内边缘待核对 · "):"")+(source.includes("分区圆弧")?["分区圆弧补测",...checks,""].join(" · "):source.includes("环边双端实测")?"环边双端补测 · ":
         source.includes("双端实测")?"双端原图补测 · ":source.includes("弱边缘补检")?"弱边缘补检 · ":"")+
         (pick.stable.code(currentRow)==="track_support"?"同号两侧支持 · 原图弱边缘实测 · ":"");
       $("selection-object").textContent=state.id?state.id+" · "+(contact?contact+" · ":"")+recoveryLabel+(why?why==="这一帧缺测"?why:"本帧未入选 · "+why:"本帧入选")+
+        (missingInfo?" · "+missingInfo:"")+
         (row?.rank&&!$("rank-insight")?" · 第 "+row.rank+" 名 · "+row.score+" 分":""):"尚未选中编号";
+      // Keep exceptions in view. The ordinary ID and state already appear in the roster and signal panel.
+      $("selection-object").classList.toggle("sr-only",!!(state.id&&!contact&&!recoveryLabel&&!why&&!missingInfo));
       showContactCheck(state.field,state.id);
       $("top-review").hidden=!ranking;
       topTable?.update(ranking,state.field.key,preview?"当前显示调整后的预览。":flow.stage==="trial"?"试跑只按已计算的帧排名。":"",row,line.count,frame,pick);
@@ -840,7 +871,7 @@ function start(study) {
     $("sync-review").hidden=state.field.cohortMode!=="all_frames";
     $('confirmation-compare').href=$('compare-link').href;
     const count = state.field.frames.length;
-    $("current-title").textContent = `文件 ${state.field.file} / ${state.field.label}`;
+    $("current-title").textContent = study.fields[0].file===study.fields.at(-1).file ? state.field.label : `文件 ${state.field.file} / ${state.field.label}`;
     const n=frame.objects.filter(o=>o[8]!=="补样" && rawSignal(o)!=null).length;
     const cohortLabel = state.field.enrollAll ? `全部入组 ${state.field.fixed.length} 颗` : `已入组 ${state.field.fixed.length} / 目标 ${study.target}`;
     const counts=state.field.openFrameCounts?.[state.time];
@@ -869,6 +900,7 @@ function start(study) {
     $("reference-panel").hidden = !isCompare();
     $("reference-frame").value = String(state.ref);
     $("pin").disabled = count === 1;
+    $("canvases").classList.toggle("track-missing",!!state.id&&!present(state.time));
     $("main-frame-label").textContent = `${sourceDetail(state.field,state.time)} · ${timeStamp(state.time)}`;
     const noTrack=state.id?"选中编号缺测":"尚未选中编号";
     $("reference-status").textContent = `${timeStamp(state.ref)} · ${present(state.ref) ? "可定位" : noTrack}`;
@@ -956,16 +988,6 @@ function start(study) {
     for (const o of objects) if (publicId(o) !== state.id) mark(ctx, o, zoom, false, t);
     const selected = present(t);
     if (selected&&(!onlySelected()||flow.selection(state.field).keep.has(selected))) mark(ctx, selected, zoom, true, t);
-    const regions=state.field.frames[t].contactRegions||[];
-    if(regions.length){
-      ctx.save();ctx.strokeStyle="#daaeff";ctx.fillStyle="#daaeff";ctx.lineWidth=1.7/zoom;
-      ctx.font=(13/zoom)+"px sans-serif";ctx.setLineDash([5/zoom,3/zoom]);
-      for(const [x,y,w,h] of regions){
-        ctx.strokeRect(x*previewPerNative,y*previewPerNative,(w-x)*previewPerNative,(h-y)*previewPerNative);
-        ctx.fillText(caption("疑似黏连"),x*previewPerNative,y*previewPerNative-4/zoom);
-      }
-      ctx.restore();
-    }
     eventReview?.draw(ctx,t,zoom);
     if ($("suggestions").checked) {
       for (const msg of notes) {
@@ -1014,6 +1036,30 @@ function start(study) {
       }
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+    if(selected&&$("outline").checked&&o[24]?.competingRims?.alternate){
+      const [ax,ay,ar]=o[24].competingRims.alternate;
+      if([ax,ay,ar].every(Number.isFinite)&&ar>0){
+        ctx.save();
+        ctx.strokeStyle="#ffa728";ctx.lineWidth=1.8/zoom;
+        ctx.setLineDash([4/zoom,4/zoom]);ctx.beginPath();
+        ctx.arc(toPreview(ax),toPreview(ay),ar*previewPerNative,0,2*Math.PI);ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if(selected&&$("outline").checked&&o[24]?.crossingEdge){
+      const points=o[24].crossingEdge.points;
+      if(Array.isArray(points)){
+        ctx.save();ctx.fillStyle="#ffaf30";ctx.beginPath();
+        const size=Math.max(1.2/zoom,.48*previewPerNative);
+        for(let i=0;i+1<points.length;i+=2){
+          const px=toPreview(points[i]),py=toPreview(points[i+1]);
+          if(Number.isFinite(px)&&Number.isFinite(py)){
+            ctx.moveTo(px+size,py);ctx.arc(px,py,size,0,2*Math.PI);
+          }
+        }
+        ctx.fill();ctx.restore();
+      }
     }
     if(selected)bands?.draw(ctx,o,previewPerNative,size,t);
     if ($("fit-circle").checked && o[18] && circleValue(o,false)!=null) {
@@ -1496,7 +1542,7 @@ function start(study) {
     $("postselect-link").hidden=true;
     $("compare-link").hidden=true;
     $("smart-link").hidden=true;
-    $("tables-tab").textContent="图表与逐球实测";
+    $("tables-tab").textContent="图表与数据";
     $("tables-heading").textContent="图表与逐球实测";
     $("preliminary-explanation").hidden=false;
     $("preliminary-explanation").textContent="下方逐帧预览按本版参数计算。原始实测文件保留全场观测和逐球通道值。"+
@@ -1652,6 +1698,7 @@ function start(study) {
       flow.setRanges({...flow.previewSettings().ranges,[state.field.spatialUnit]:[lo,hi]});applyControls();
     };
     if(window.self!==window.top){for(const id of ["tracking-strength","flow-admission","flow-low","flow-high"])$(id).disabled=true;topControls.lock(true);$("flow-clear").disabled=$("clear-strictness").disabled=true;}
+    $("gap-reasons-file").hidden=!study.fields.some(f=>f.gapDiagnostics?.version===1);
     $("relink-audit-file").hidden=!study.fields.some(f=>[1,2].includes(f.relinkAudit?.version));
     $("top-audit-file").hidden=flow.def.topN===null;
     $("trend-field").replaceChildren(...study.fields.map(f=>option(f.key,f.source+" / "+f.label)));
@@ -1692,6 +1739,14 @@ function start(study) {
         const i=state.field.frames.findIndex(fr=>fr.sourceFrame===t);
         if(i>=0)setFrame(i);
         if(id!=null)selectTrack(state.field.key+"_G"+String(Math.abs(id)).padStart(2,"0"),true);
+      });
+      window.GUVStrategyCompare?.(study,flow,()=>({
+        field:state.field,frame:state.field.frames[state.time],workers:$("expert-workers").valueAsNumber,
+        settings:flow.previewSettings(),locked:regionBlocked||!expert.valid()
+      }),stopPlayback,strategy=>{
+        flow.setStrategy(strategy);
+        expert.sync(flow.previewSettings(),false,true);
+        applyControls();
       });
       windowPreview=GUVWindowPreview(study,flow,()=>({field:state.field,frame:state.field.frames[state.time],original:state.field.frames[state.time].lookup.get(state.id),locked:regionBlocked,regionBase:bands.base(state.field)}));
     }
@@ -1795,6 +1850,10 @@ function start(study) {
     if(model&&window.GUVContourEditor){
       contourEditor=GUVContourEditor({
         state,model,stop:stopPlayback,
+        viewport:()=>{
+          const {zoom,center}=transform(views.find(v=>!v.reference));
+          return {zoom,center:center.map(toNative)};
+        },
         block:()=>saving?"请等待当前任务结束。":flow.read()?.next?"请先打开新版本或返回本版。":
           model.pending||activeSelection?.identityPreview?"请先保存或撤销需重算的参数，再修改轮廓。":
           !eventReview.valid()?"请先检查事件参数。":"",
@@ -1807,6 +1866,12 @@ function start(study) {
             const url=await model.confirm(progress,eventReview.config(),$("shape-mode").value,contour);
             const target=new URL(url,location.href);
             const focus={...roster.focusParams(),field:contour.field,guv:contour.id,frame:contour.frame,image:state.channel};
+            // A manual-only ID ceases to exist after its last outline is removed.
+            if(contour.edits?.[0]?.method==="restore"&&state.field.manualTrackIds?.includes(contour.id)&&
+                state.field.frames.filter(fr=>fr.lookup.has(contour.id)).length===1){
+              delete focus.guv;
+              target.searchParams.delete("guv");
+            }
             for(const [k,v] of Object.entries(focus))target.searchParams.set(k,v);
             if(isCompare())target.searchParams.set("ref",state.field.frames[state.ref].sourceFrame);
             if($("region-settings").open)target.searchParams.set("showBands","1");
@@ -1896,7 +1961,7 @@ function start(study) {
       $("flow-title").dataset.stage=!flow.online?"offline":pending||edited||eventEdit?"editing":"saved";
       $("flow-context").textContent=!flow.online?"从桌面程序打开可生成正式统计":shift?"":issue?"修正后可继续":
         live?"名单已更新，沿用原测量":pending?"主图保留本版实测":flow.stage==="trial"?"全段运行后可编辑名单":
-        edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":flow.confirmed?"当前为已保存结果":"点击轮廓或编号查看单球";
+        edited?"确认后另存统计":shapeEdit?"确认后另存统计":eventEdit?"确认后更新事件":"";
       $("export-menu").hidden=!model && !document.querySelector("#export-menu :is(a,button):not([hidden])");
       $("flow-title").dataset.tip=flow.online?(live?"仅更新筛选 · 沿用已有编号和实测，无需读取原图。确认后按当前名单另存统计。":"确认后按当前名单另存统计。"):"离线可导出 CSV。生成正式统计和趋势图时，请从 GUV Studio 打开已有结果。";
       $("flow-results").hidden=!flow.confirmed||edited||!!pending;
@@ -1911,11 +1976,11 @@ function start(study) {
       $("flow-next").hidden=!shift;
       if(shift){$("flow-next").href=shift;$("flow-next").textContent=pending.action==="trial"?"打开试跑结果":pending.action==="confirm"?"打开正式统计":"打开新结果";}
       message.textContent=shift?"任务完成，请打开结果。":
-        issue==="expert"?"请检查分析设置中的帧号或参数范围。":
+        issue==="expert"?"请检查常用参数中的帧号或范围。":
         issue==="regions"?"请检查膜区宽度和间隔。":
         issue==="range"?"请检查直径范围，最大值填 0 表示不限。":
         issue==="topN"?topControls.error():
-        issue?"请补全分析设置中的参数。":
+        issue?"请补全常用参数。":
         draft&&flow.rebuildScope(draft.cohort)?"当前显示已保存的编号和范围。更新后按新范围重读原图并建立编号。":
         draft&&flow.online&&flow.same(widths,study.simpleAnalysis.previousRegions?.widths)&&flow.same(visible.regionPolicy,study.simpleAnalysis.previousRegions?.regionPolicy||{channelName:"",adaptive:false})?"当前显示原读数。应用后优先恢复上一组。":
         draft&&(!flow.same(widths,flow.def.regionWidths)||!flow.same(visible.regionPolicy,flow.def.regionPolicy))?(flow.online?"单球面板预览本帧读数。应用到全段后更新曲线。":"仅预览范围。请从 GUV Studio 打开项目，应用后重测。"):
@@ -2022,11 +2087,30 @@ function start(study) {
     };
     updateFlow=redraw;flow.watch(redraw);redraw();
   }
-  const overlays=document.querySelector(".overlay-options");
-  document.addEventListener("click",e=>{if(overlays?.open&&!overlays.contains(e.target))overlays.open=false;});
+  // Keep transient information panels mutually exclusive. Preserve the user's
+  // expanded per-track statistics and sampling controls when switching frames.
+  const popovers=["project-info","method-details","acquisition-panel","image-layers"].map($);
+  for(const item of popovers)item.addEventListener("toggle",()=>{
+    if(item.open)for(const sibling of popovers)if(sibling!==item)sibling.open=false;
+  });
+  document.addEventListener("click",e=>{
+    // A channel change replaces its own button before this event bubbles.
+    const path=e.composedPath();
+    if(path.includes($("task-guide")))return;
+    for(const item of popovers){
+      if(!item.open||path.includes(item))continue;
+      if(item.id==="acquisition-panel"&&path.some(el=>el.matches?.(".acquisition-body,.timebar,#channel,#image-channel")))continue;
+      item.open=false;
+    }
+  });
+  document.addEventListener("keydown",e=>{
+    if(e.key!=="Escape"||document.querySelector("dialog[open]"))return;
+    for(const item of popovers)if(item.open){
+      item.open=false;item.querySelector("summary").focus({preventScroll:true});
+    }
+  });
   document.addEventListener("keydown",e=>{
     if($("contour-editor")?.open||$("motion-dialog")?.open)return;
-    if(e.key==="Escape"&&overlays?.open){overlays.open=false;overlays.querySelector("summary").focus();}
     if(state.page!=="viewer"||state.draft||e.defaultPrevented||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||
        e.target.closest?.("input,select,textarea,button,a,summary,[contenteditable],[role=button]"))return;
     if(e.key===" "&&!e.repeat){e.preventDefault();$("play").click();}
@@ -2047,13 +2131,19 @@ function start(study) {
   }));
   $("field").addEventListener("change", e => setField(e.target.value));
   $("include-supp").addEventListener("change", highlightTrack);
-  $("inspect-bracket").onclick=()=>{
-    if(!bracketRows.length)return;
+  function inspectNext(rows){
+    if(!rows.length)return;
     stopPlayback();
-    const current=bracketRows.findIndex(x=>x.t===state.time&&publicId(x.o)===state.id);
-    const next=current<0?(bracketRows.find(x=>x.t>=state.time)||bracketRows[0]):bracketRows[(current+1)%bracketRows.length];
+    const current=rows.findIndex(x=>x.t===state.time&&publicId(x.o)===state.id);
+    const next=current<0?(rows.find(x=>x.t>=state.time)||rows[0]):rows[(current+1)%rows.length];
     setFrame(next.t);
     selectTrack(publicId(next.o),true);
+  }
+  $("inspect-bracket").onclick=()=>inspectNext(bracketRows);
+  $("inspect-measure").onclick=()=>inspectNext(measureRows);
+  $("inspect-rims").onclick=()=>{
+    $("outline").checked=true;
+    inspectNext(rimRows);
   };
   $("open-filter").addEventListener("change", () => {
     if(!onlySelected()&&!state.id)state.id=preferredTrack||state.field.fixed[0];
@@ -2188,7 +2278,7 @@ function start(study) {
     try { localStorage.setItem(reviewerKey, saved.reviewer); } catch { persistence = false; }
     persist();
     closeReview();
-    $("search-status").textContent = persistence ? "复核意见已保存，可在复核记录中导出。" : "复核意见已记录，请在关闭页面前导出。";
+    $("search-status").textContent = persistence ? "已保存，可在「批注」导出。" : "复核意见已记录，请在关闭页面前导出。";
   });
   $("review-rows").addEventListener("click", e => {
     const button = e.target.closest("[data-note]");

@@ -17,7 +17,7 @@ class FrameOverlay:
         self.items.clear()
         self.canvas.delete("all")
 
-    def prepare(self, key, photo, x0, y0, scale, ratio, frame):
+    def prepare(self, key, photo, x0, y0, scale):
         if self.key == key:
             return
         self.clear()
@@ -25,21 +25,6 @@ class FrameOverlay:
         self.canvas.create_image(x0, y0, image=photo, anchor="nw")
         self.style = dict(tags="overlay", state="normal" if self.visible else "hidden")
         self.x0, self.y0, self.scale = x0, y0, scale
-        for x, y, right, bottom in frame.get("contactRegions", ()):
-            f = ratio * scale
-            self.canvas.create_rectangle(
-                x0 + x * f,
-                y0 + y * f,
-                x0 + right * f,
-                y0 + bottom * f,
-                outline="#daaeff",
-                dash=(5, 3),
-                width=2,
-                **self.style,
-            )
-            self.canvas.create_text(
-                x0 + x * f, y0 + y * f, anchor="sw", text="疑似黏连", fill="#daaeff", **self.style
-            )
 
     def paint(self, index, x, y, radius, circle, poly, color, active):
         if index < len(self.items):

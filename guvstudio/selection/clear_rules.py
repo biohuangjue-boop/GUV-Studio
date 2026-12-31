@@ -57,7 +57,9 @@ def evaluate(evidence, level="standard"):
         or values[1] > 1
     ):
         return original
-    rejected = [code for code in reasons if level == "strict" or code not in ("weak_edge", "open_arc")]
+    rejected = [code for code in reasons if level == "strict" or code not in ("weak_edge", "open_arc", "crossing_edge", "unresolved_spot")]
+    if level == "strict" and evidence.get("crossingEdge") and "crossing_edge" not in rejected:
+        rejected.append("crossing_edge")
     if level == "relaxed" and evidence.get("contactVersion") == 2:
         rejected = [code for code in rejected if code != "contact_boundary"]
     coverage, gap, spread = values

@@ -11,9 +11,11 @@ def normalize(value=None, *, legacy=False):
     result = dict(DEFAULTS, enabled=not legacy)
     if value is None:
         return result
-    if not isinstance(value, dict) or value.keys() - result.keys():
+    if not isinstance(value, dict) or value.keys() - result.keys() - {"same_id_gap"}:
         raise ValueError("断轨接回设置包含无法识别的参数")
     result.update(value)
+    if "same_id_gap" in result and (type(result["same_id_gap"]) is not int or result["same_id_gap"] not in (6, 12, 90)):
+        raise ValueError("同号补找可选延长到 6、12 或 90 帧，跟随接回力度时请省略此项")
     if type(result["enabled"]) is not bool or type(result["max_gap"]) is not int:
         raise ValueError("请检查断轨接回开关和允许缺测的整数帧数")
     for name, (lower, upper) in BOUNDS.items():
@@ -57,7 +59,7 @@ def write_audit(root, fields, settings):
             key = field["key"]
             audit = field["relinkAudit"]
             engine = "二阶段一对一（兼容原有唯一连接）" if audit["version"] == 2 else "原有唯一连接"
-            if audit.get("algorithm") in ("gap_lap_temporal_v2", "gap_lap_local_rim_v3"):
+            if audit.get("algorithm") in ("gap_lap_temporal_v2", "gap_lap_local_rim_v3", "gap_lap_resolved_v4"):
                 engine = "一对一分配与跨帧原图边界复核"
             for p in audit["proposals"]:
                 reasons = []

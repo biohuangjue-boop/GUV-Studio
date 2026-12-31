@@ -127,6 +127,15 @@ def _attach(t, j, obj, owner, plan, channel, possible=()):
 
     status = "ambiguous" if owner.tentative else "local_recovery"
     kind = "环边双端实测" if obj["recovery_evidence"].get("ringGapVersion") else "双端实测"
+    if obj["recovery_evidence"].get("arcVersion"):
+        evidence = obj["recovery_evidence"]
+        kind = "分区圆弧双端实测"
+        for key, label in (
+            ("arcRidge", "亮膜定位"), ("rimPunctum", "膜边有小亮点"),
+            ("separatorLines", "邻球分界已核对"), ("longStationary", "长缺口补测"),
+        ):
+            if evidence.get(key):
+                kind += " · " + label
     hit = dict(obj, source=channel + " · 原图局部补找（" + kind + "）", open_status=status)
     if possible:
         hit["open_possible_numbers"] = possible

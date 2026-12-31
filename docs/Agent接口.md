@@ -133,7 +133,6 @@ $why.shape | ConvertTo-Json -Depth 6
 | 这颗球是否消失了 | `guv_diagnose` 指定 `project`、`field`、`frame`、`track`，可再用 `channel` 限定荧光读数 | `observed=false` 表示该帧缺少这个编号。检查 `previous_observation`、`next_observation` 和邻近编号。无法单凭缺测区分漏检、离开视野或换号 |
 | 放宽清晰度有帮助吗 | 对照 `shape.by_clarity` 三档的 `keep`、`reasons` 以及 `shape.reason_labels` | 只对已有形态证据进行比较。未重新检测、追踪、优选或生成正式名单。检查 `clear_only` 是否开启 |
 | 为什么没有入选 | 先看 `in_formal_window`、`measurement.selected`，再查 `screening_diameter`、`size_range`、入组帧、稳定性、优选和手动排除 | 不要把形态判定等同于整条轨迹的入选结论。无法唯一定位原因时注明待复核 |
-| 紫框代表多少球 | 查 `counts.suspected_contact_regions` | 框是未可靠分开的区域提示，本身不计入球数。无法据此确定框中单球个数或断言真实黏连 |
 
 成像表不存在时返回 `available=false`。有表但条件不匹配时为 `available=true` 且 `total=0`。有记录但曝光未知时为 `exposure_ms=null`。这三种情况都不要填零。旧项目不会自动打开或改写原图。
 
@@ -178,6 +177,7 @@ $r = $trial | ConvertTo-Json -Compress | & $agent @roots call guv_analyze --stdi
 | --- | --- | --- |
 | 漂移追踪 | `drift_tracking` | 布尔，默认关闭。至少 4 帧，改变编号前双向核对。按接回力度最多跨 6 帧，不插值 |
 | 分裂检测 | `split_detection` | 布尔，默认关闭。至少 6 帧，几何候选与膜双峰证据分列，不改变编号 |
+| 同号漏检补找 | `same_id_gap` | 可省略，或给整数 6、12、90。需 `relink_level` 大于 0，适用近圆荧光目标。只延长同号原图核查，超过 12 帧须近静止且有连续证据。实际窗口不小于当前接回力度的范围 |
 | 断轨接回 | `relink_level` | 整数 0–12，默认 5。11 和 12 分别最多跨 6 和 12 帧。0 关闭接回，不关闭相邻帧追踪 |
 | 稳定性 | `stability` | 独立设置 off、cautious、balanced、flexible |
 | 清晰单球 | `clear_only` 和 `clarity` | 是否只选清晰单球，宽松 relaxed、标准 standard、严格 strict |

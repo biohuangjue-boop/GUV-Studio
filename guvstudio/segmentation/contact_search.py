@@ -70,8 +70,8 @@ def _edge_votes(raw, center, radius):
     return ((radial > 2.8 * noise) & (radial > 0.80 * np.hypot(dx, dy))).any(axis=0)
 
 
-def inspect(raw, objects, side, unit, options, cancel):
-    """Return real observations plus review-only regions of unresolved contact."""
+def inspect(raw, objects, side, unit, options, cancel, *, include_regions=True):
+    """Reject unsupported lobes. Keep optional region coordinates for legacy callers."""
     scale = max(raw.shape) / side
     if options.detection_policy == "quantity":
         # Broaden independent proposals before tracking. Keep the chosen
@@ -79,7 +79,10 @@ def inspect(raw, objects, side, unit, options, cancel):
         if options.candidate_mode != "multiscale":
             extras = replace(options, sensitivity=max(1.18, options.sensitivity), diameter=0.1)
             objects, _ = extend_candidates(raw, objects, side, unit, extras, cancel)
-        return _inspect_extended(raw, objects, scale, unit, options, cancel)
+        objects, regions = _inspect_extended(raw, objects, scale, unit, options, cancel)
+        if include_regions:
+            return objects, [[float(z) for z in (*low, *high)] for low, high in regions]
+        return objects, []
     points, radii = _geometry(objects, scale)
     for i, j, ratio in _pair_records(points, radii):
         if ratio < 0.98:
@@ -229,8 +232,7 @@ def _inspect_extended(raw, objects, scale, unit, options, cancel):
                 objects.append(obj)
             for k in (i, j):
                 objects[owners[k]]["contactSplit"] = True
-    # Never use unsupported lobe guesses as an observation. Cluster overlapping
-    # proposals into one region so several guesses cannot inflate the count.
+    # Suppress extra detections inside a cluster without individually supported edges.
     regions = []
     pending_lobes = set()
     merged_detections = set()
@@ -283,4 +285,4 @@ def _inspect_extended(raw, objects, scale, unit, options, cancel):
         if np.any(np.linalg.norm(center - xy, axis=1) < 0.56 * (sizes + radius)):
             continue
         objects.append(obj)
-    return objects, [[float(z) for z in (*low, *high)] for low, high in regions]
+    return objects, regions

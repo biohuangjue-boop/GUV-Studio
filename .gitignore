@@ -69,4 +69,5 @@ docs/*验收记录.md
 分析参数.json
 复核意见与关键帧.json
 **/data/study.js
+**/data/offline/
 **/data/review_context.json

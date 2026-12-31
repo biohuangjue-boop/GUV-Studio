@@ -136,7 +136,11 @@ def _geometry(source, scene, raw_time, objects, outline, core, channels, availab
     plan = dict(size=native, width=raw.shape[1], height=raw.shape[0])
     scale = source_io.spatial_scale(source) * native / geometry.SIDE
     refined = refinement.refine_and_measure(raw, objects, source, outline)
-    marks = assess_frame(raw, refined, native, source_io.spatial_scale(source))
+    marks = assess_frame(
+        raw, refined, native, source_io.spatial_scale(source),
+        membrane_locator=getattr(source, "membrane", None) == loc,
+        inspect_crossings=getattr(source, "brightfield", None) != loc and getattr(outline, "candidate_mode", None) != "free_outline",
+    )
     rows = []
     radii = [max(0.0, core * refinement.core_limit(o, plan)) for o in refined]
     apertures = [quantification.roi_aperture(o, r, plan) for o, r in zip(refined, radii, strict=True)]
@@ -457,6 +461,7 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
             cancel()
             return shutil.copy2(src, dst)
 
+        from guvstudio.project.offline import PART_DIR, prepare_offline
         from guvstudio.project.templates import VIEWER as templates
 
         if preview:
@@ -484,8 +489,9 @@ def _build_project(path, sources, destination, progress, stopped, custom, *, pre
         else:
             from guvstudio.project.files import copy_project
 
-            copy_project(project.root, stage, cancel)
+            copy_project(project.root, stage, cancel, skip={PART_DIR})
             shutil.copytree(templates, stage, dirs_exist_ok=True, copy_function=copy)
+        prepare_offline(stage, cancel)
         smart_report = stage / "智能分析结果.html"
         if smart_report.is_file():
             html = smart_report.read_text("utf8")

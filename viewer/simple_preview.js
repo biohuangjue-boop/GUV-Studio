@@ -86,9 +86,10 @@
       timeline(t);
     }
   },draft);
-  for(const id of ["detection_policy","candidate_mode","segmentation_strategy","area_boundary"]){
+  for(const id of ["detection_policy","candidate_mode","sensitivity","segmentation_strategy","area_boundary"]){
     get("method-controls").append(get(id).closest("label"));
   }
+  const syncSensitivity=GUVSensitivityControl(get("sensitivity"));
   const showTarget=window.GUVTargetHelp(get,get("clear"),()=>{
     advanced.pending();refresh(selected?rows.indexOf(selected):-1);draftChanged();
   });
@@ -170,14 +171,6 @@
       if(!inspect&&r.changed&&!r.reasons.length){const [x,y]=point(o);ctx.fillStyle="#65bdff";ctx.fillRect(x-2,y-2,4,4);}
     }
     ctx.setLineDash([]);
-    if(!inspect&&frame.contactRegions?.length){
-      ctx.strokeStyle=ctx.fillStyle="#daaeff";ctx.lineWidth=1.4;ctx.setLineDash([4,3]);
-      for(const [x,y,w,h] of frame.contactRegions){
-        ctx.strokeRect(x*ratio,y*ratio,(w-x)*ratio,(h-y)*ratio);
-        ctx.fillText(window.GUVLocale?.translate("疑似黏连")||"疑似黏连",x*ratio,y*ratio-4);
-      }
-      ctx.setLineDash([]);
-    }
     if(selected){
       if(!inspect)bands.draw(ctx,selected.o,ratio,study.preview);
       const [x,y]=point(selected.o),label=name(selected.id);
@@ -248,8 +241,7 @@
     const recovered=frame.objects.filter(o=>o[9]?.includes("弱边缘补检")).length;
     if(trial&&!unavailable)get("count").textContent+=" · 本帧检出 "+rows.length+" · 入选且直径可测 "+selectedRows.filter(measurable).length;
     if(recovered)get("count").textContent+=" · 补检 "+recovered+" 颗";
-    get("count").title=frame.contactRegions?.length?"紫框中相邻边缘难以分开，单个有细腰的变形球也可能触发。框本身不计数。":"";
-    if(frame.contactRegions?.length)get("count").textContent+=" · 疑似黏连区域 "+frame.contactRegions.length+" 处";
+
     const alternate=actualFit()!==field.trackingProfile.selected;
     const changedIds=alternate||replay.changed;get("changedKey").hidden=!changedIds;
     get("settings").textContent=unavailable?"当前仅显示已保存的候选轮廓":(profiles[actualFit()]||"自动")+" · 身份待定 "+selectedRows.filter(r=>r.pending).length+" · "+(mode==="off"?"相邻帧稳定 ":"稳定段内 ")+selectedRows.filter(r=>r.stable).length+(mode!=="off"&&!selection.stable.assessable?" · 单帧仅作形态计数":"")+
@@ -283,7 +275,7 @@
     showFrame();
   }
   function showField(linked=false){
-    field=fields[get("field").selectedIndex];ratio=study.preview/field.native;wanted=null;
+    field=fields[get("field").selectedIndex];syncSensitivity(field);ratio=study.preview/field.native;wanted=null;
     if(linked){
       const value=params.get("guv")||"",prefix=field.key+"_G";
       const digits=value.startsWith(prefix)?value.slice(prefix.length):value;
@@ -344,19 +336,20 @@
       strategy:advanced.strategy(),cohort:advanced.cohort(),relink:relink.settings(),topN:top.get(),quality:top.quality()};
   }
   function draftChanged(){
+    syncSensitivity(field);
     if(frame)links();
     const s=settings(),valid=bands.valid()&&get("lo").checkValidity()&&get("hi").checkValidity()&&
       relink.valid()&&advanced.validate(false)&&(!get("top-enabled").checked||get("top-limit").checkValidity());
     if(valid)flow.storeDraft(s);else flow.incomplete("tuning");
     const modified=!flow.same(flow.def,s);
     showTarget(s);
-    for(const id of ["detection_policy","candidate_mode","segmentation_strategy","area_boundary"]){
+    for(const id of ["detection_policy","candidate_mode","sensitivity","segmentation_strategy","area_boundary"]){
       get(id).closest("label").classList.toggle("method-edited",s.strategy[id]!==flow.def.strategy[id]);
     }
     get("trial-method-change").hidden=flow.same(s.strategy,flow.def.strategy);
     if(!get("trial-method-change").hidden)get("trial-method-change").textContent=
       s.strategy.drift_tracking!==flow.def.strategy.drift_tracking||s.strategy.split_detection!==flow.def.strategy.split_detection?
-      "当前显示已保存的结果。重新试跑或运行全段后，才会更新追踪与分裂检查。":"主图保留上次的轮廓，点「重新试跑」才会更新边界。";
+      "当前显示已保存的结果。重新试跑或运行全段后，才会更新追踪与分裂检查。":"点「对比找球方案」看差异，重新试跑可更新主图。";
     const msg=!valid?" · 请检查参数，保留上次有效预览":modified?" · 全段运行将沿用当前设置":"";
     get("trial-reset").hidden=!modified&&valid;
     const needsPlan=valid&&modified&&online&&workers.checkValidity()&&
@@ -403,6 +396,13 @@
     top.set(value.topN,value.quality);bands.set(value.regionWidths);relink.set(value.relink);
     advanced.sync(value);identities();syncStrength();advanced.keyList();advanced.pending();refresh(i);draftChanged();
   }
+  window.GUVStrategyCompare?.(study,flow,()=>({
+    field,frame,workers:workers.valueAsNumber,settings:settings(),
+    locked:busy||!advanced.validate(false)||!relink.valid()
+  }),stop,strategy=>{
+    restore({...settings(),strategy});
+    get("status").textContent="已选好方案。重新试跑可刷新主图，也可直接运行全段。";
+  });
   flow.watch(()=>{
     if(busy||!frame)return;
     const pending=flow.read(),value=pending?.draft||flow.def;

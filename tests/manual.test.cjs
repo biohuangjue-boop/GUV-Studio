@@ -130,7 +130,12 @@ test("topic guide keeps one visible answer, ranks exact topics and understands c
   assert.equal(d.querySelectorAll("main section.here").length,1);
   assert.equal(d.querySelector("main section.here").id,"workflow");
   assert.equal(d.querySelectorAll(".journey li").length,5);
-  for(const [keyword,id] of [["标定","scale"],["scale bar","scale"],["曝光","acquisition"],["粘连","outline"],["黏连","outline"]]){
+  // The old contact overlay was retired. "Touching" now describes only the
+  // single-object screen. Its two spellings must open the same explanation.
+  assert.doesNotMatch(d.getElementById("outline").textContent,/紫框|疑似黏连/);
+  assert.match(d.getElementById("tune").textContent,/清晰单球筛选.*黏连/);
+  assert.match(d.getElementById("review").textContent,/画新球/);
+  for(const [keyword,id] of [["标定","scale"],["scale bar","scale"],["曝光","acquisition"],["粘连","tune"],["黏连","tune"],["画新球","review"],["移除整球","review"]]){
     query.value=keyword;
     query.dispatchEvent(new w.Event("input"));
     assert.equal(d.querySelector("#matches a").hash,"#"+id);

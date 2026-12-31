@@ -63,9 +63,17 @@ def same_associations(field, old, new):
     if new == old:
         return True
     if field.get("candidateMode") != "free_outline" and field.get("localRecovery") is not None:
-        from guvstudio.tracking.ring_gap import gap_limit
+        from guvstudio.tracking.ring_gap import gap_limit, search_limit
 
-        if field["localRecovery"].get("ringGap", {}).get("maxGap", 0) != gap_limit(new):
+        saved_ring = field["localRecovery"].get("ringGap", {})
+        if search_limit(old) != search_limit(new):
+            return False
+        if saved_ring.get("arcs", {}).get("missing"):
+            from guvstudio.tracking.arc_recovery import limits
+
+            if limits(old) != limits(new):
+                return False
+        if saved_ring.get("maxGap", 0) != gap_limit(new):
             return False
     return bool((field.get("bracketRecovery") or {}).get("enabled")) == bracket_required(
         field, new

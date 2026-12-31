@@ -48,7 +48,7 @@ window.GUVExperimentReview = function(study,flow) {
     status.textContent=text;status.classList.toggle("ex-error",error);
   }
   function state(){
-    tab.textContent="实验与条件"+(dirty?" · 未保存":"");
+    tab.textContent="实验记录"+(dirty?" · 未保存":"");
     save.disabled=busy||!flow.online||(!dirty&&!!record);
     archive.disabled=busy||dirty||!record;
     reset.disabled=busy;

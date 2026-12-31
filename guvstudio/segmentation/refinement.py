@@ -18,6 +18,20 @@ def refine_and_measure(raw, objects, source, strategy):
     refined = refine_objects(
         raw, objects, native, spatial_scale(source), source.membrane is not None, SIDE, strategy=strategy
     )
+    brightfield = getattr(source, "brightfield", None)
+    if (strategy == "disk" and not any("freeOutline" in obj for obj in refined)
+            and (brightfield is None or brightfield != tracking_channel(source))):
+        from guvstudio.segmentation.boundary_retry import recheck_disks
+
+        prior = refined
+        refined = recheck_disks(raw, prior, native / SIDE, spatial_scale(source))
+        # Like an explicit area override, keep the original fixed-core aperture.
+        # The whole contour and membrane zones use the newly measured boundary.
+        plan = dict(size=native, width=raw.shape[1], height=raw.shape[0])
+        for old, new in zip(prior, refined, strict=True):
+            if old is not new:
+                new["roi_core_limit"] = core_limit(old, plan)
+                new["_before_filled"] = old
     for obj in refined:
         if "centers" not in obj:
             obj["centers"] = measure_centers(obj, native, SIDE)
@@ -123,6 +137,8 @@ def area_seed(obj):
         "centers",
         "edge_valid",
         "edge_status",
+        "boundaryRetry",
+        "_before_filled",
         "edge_support",
         "measured_outline",
         "outline_landmark",

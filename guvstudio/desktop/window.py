@@ -416,7 +416,7 @@ class App:
             ("sample_seed", "原有随机抽样种子", Options.sample_seed, ""),
             ("diameter", "默认检测最小直径", 3.0, "µm / px"),
             ("core", "核心半径比例", 0.53, "0.15–0.80"),
-            ("sensitivity", "检测灵敏度", 1.0, "0.65–1.50"),
+            ("sensitivity", "找球灵敏度", 1.0, "0.65–1.50"),
             ("workers", "总进程上限", Options.workers, f"1–{models.MAX_WORKERS}"),
             ("scene_limit", "最多视野 / 文件", 0, "0 表示全部"),
             ("frame_limit", "最多分析帧数", 0, "0 表示全部"),

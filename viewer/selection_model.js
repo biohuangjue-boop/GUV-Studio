@@ -58,7 +58,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
   // into a confirmed export, including single-frame exclusions.
   const manual=savedOnly?{saved:GUVManual.saved,current:GUVManual.saved,refresh(){}}:GUVManual;
   const cache=new WeakMap();
-  const history=[];
+  const history=[],future=[];
   const fields=study.fields;
   const hasRegions=fields.some(f=>f.regionFluorescence);
   const columns=window.GUVSignalColumns;
@@ -89,23 +89,36 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     manual.write(flow.same(current,saved)?manual.saved:current);
     base(field).view=null;
   }
+  function record(field,id,next,frame=null){
+    // Keep immutable list snapshots, never images or measurements.
+    history.push({fieldKey:field.key,id,frame,previous:current,next});
+    if(history.length>100)history.shift();
+    future.length=0;
+    commit(field,next);
+    return true;
+  }
   function edit(field,id,action){
     const track=view(field).byId.get(id);
     if(!track)return;
     const added=new Set(current.includedIds[field.key]);
     const removed=new Set(current.excludedIds[field.key]);
     if(action==="include"&&track.extra>0&&!track.addBlock)added.add(id);
-    else if(action==="restore"&&track.removed)removed.delete(id);
+    else if(action==="restore"&&track.removed){
+      removed.delete(id);
+      // A manually included track must not disappear into Candidates on restore.
+      if(!track.automatic){
+        if(track.addBlock)return;
+        added.add(id);
+      }
+    }
     else if(action==="remove"&&track.removable&&!track.candidate&&!track.removed){
       added.delete(id);
-      if(track.automatic)removed.add(id);
+      removed.add(id);
     }else return;
-    history.push({fieldKey:field.key,id,previous:current});
-    commit(field,lists({...current,
+    return record(field,id,lists({...current,
       includedIds:{...current.includedIds,[field.key]:[...added]},
       excludedIds:{...current.excludedIds,[field.key]:[...removed]}
     }));
-    return true;
   }
   function frameMask(field,t,id){
     const fr=field.frames[t],i=fr?.objects.findIndex(o=>o[0]===id)??-1;
@@ -120,14 +133,13 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     if(!code)return;
     const items=new Set(current.excludedObservations[field.key]);
     if(items.has(code))items.delete(code);else items.add(code);
-    history.push({fieldKey:field.key,id,previous:current});
-    commit(field,lists({...current,excludedObservations:{...current.excludedObservations,[field.key]:[...items]}}));
+    return record(field,id,lists({...current,excludedObservations:{...current.excludedObservations,[field.key]:[...items]}}),t);
   }
-  function undo(){
-    const action=history.pop();
+  function replay(from,to,value){
+    const action=from.pop();
     if(!action)return null;
-    const field=fields.find(f=>f.key===action.fieldKey);
-    commit(field,action.previous);
+    commit(fields.find(f=>f.key===action.fieldKey),action[value]);
+    to.push(action);
     return action;
   }
   function signal(o,id){
@@ -265,7 +277,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
             if(t>=data.first&&!tr.autoRows.has(t)&&!skipped.has(obs.observationKey))extra++;
           }
         }
-        const addBlock=tr.addBlock||(candidate&&!extra?"统计范围内的实测帧已全部排除，请先恢复需要的帧。":"");
+        const addBlock=tr.addBlock||((candidate&&!extra||removed&&!tr.automatic&&!rows.size)?"统计范围内的实测帧已全部排除，请先恢复需要的帧。":"");
         return {...tr,rows,removed,added,candidate,count:rows.size,extra,addBlock};
       });
       const byId=new Map(tracks.map(tr=>[tr.id,tr]));
@@ -463,7 +475,7 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     const next=lists(manual.current);
     if(flow.same(next,current))return;
     current=next;
-    history.length=0;
+    history.length=future.length=0;
     for(const field of fields)cache.delete(field);
   }
   function pending(){
@@ -514,7 +526,9 @@ window.GUVSelectionModel=function(study,flow,{savedOnly=false}={}){
     frozenSheet??=GUVSelectionModel(study,flow,{savedOnly:true});
     return frozenSheet;
   }
-  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,rosterNotice,confirm,undo,online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
+  return {fields,view,preview,sync,reason,toggleFrame,excludedFrame,download,downloadSingle,downloadGroup,csvFile,sheetForExport,rosterNotice,confirm,
+    undo:()=>replay(history,future,"previous"),redo:()=>replay(future,history,"next"),
+    get canRedo(){return !!future.length;},online:flow.online,confirmed:flow.confirmed,trial:flow.stage==="trial",
     hasGroup:study.simpleAnalysis?.groupSummaryVersion>=1,
     hasTrackSummary:study.simpleAnalysis?.trackSummaryVersion>=1,groupValues,
     needsPaired:hasRegions&&!(study.simpleAnalysis?.groupSummaryVersion>=2),

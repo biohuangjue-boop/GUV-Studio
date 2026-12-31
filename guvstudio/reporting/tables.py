@@ -201,6 +201,9 @@ def write_open_tables(root, fields, *, include_counts=True):
         def writer(name):
             return csv.writer(stack.enter_context((base / name).open("w", encoding="utf-8-sig", newline="")))
 
+        from guvstudio.tracking.gap_diagnostics import export_missing
+
+        export_missing(fields, writer)
         events_out = writer("逐帧身份事件.csv")
         counts_out = writer("逐帧全场计数.csv") if include_counts else None
         if counts_out:
@@ -233,7 +236,19 @@ def write_open_tables(root, fields, *, include_counts=True):
             "可能关联的原编号",
             "间隔缺测帧数",
         ]
-        events_out.writerow(event_headers + (["回连前暂定号"] if smart else []))
+        # Keep legacy columns in place. Append evidence only to projects that
+        # used this pass. An observation is never evidence of final selection.
+        arc_headers = [
+            "同号补找证据", "补找左端原始帧", "补找右端原始帧", "两端之间帧数",
+            "同号延长搜索", "补找时邻球接触", "当帧边缘支持比例", "最大连续无支持圆弧(度)",
+            "与两端各自匹配的分区数下限(共12区)", "与两端的最低圆弧相似度",
+            "亮膜双侧定位", "膜边有小亮点", "邻球分界支持线数下限(共7条)", "与邻球的最大投影重叠比例(定位圆)",
+            "长缺口近静止核验", "长缺口内连续支持的实测总帧数",
+        ] if any(
+            (e.get("recoveryEvidence") or {}).get("arcVersion")
+            for field in fields for e in field["openEvents"]
+        ) else []
+        events_out.writerow(event_headers + (["回连前暂定号"] if smart else []) + arc_headers)
         for f in fields:
             key = f["key"]
             if counts_out:
@@ -280,6 +295,23 @@ def write_open_tables(root, fields, *, include_counts=True):
                 if smart:
                     original = e.get("originalNumber")
                     row.append(fixed_guv_id(key, original) if original is not None else "")
+                if arc_headers:
+                    evidence = e.get("recoveryEvidence") or {}
+                    if evidence.get("arcVersion"):
+                        a, b = evidence["anchorFrame"], evidence["rightAnchorFrame"]
+                        row.extend([
+                            "分区圆弧双端实测", a, b, b - a - 1,
+                            int(evidence.get("extendedSameId", False)), int(evidence["peripheralContact"]),
+                            round(evidence["edgeSupport"], 5), evidence["largestBlindArcDeg"],
+                            evidence["agreeingSectors"],
+                            round(min(evidence["leftRimSimilarity"], evidence["rightRimSimilarity"]), 5),
+                            int(evidence.get("arcRidge", False)), int(evidence.get("rimPunctum", False)),
+                            evidence.get("separatorLines", ""),
+                            round(evidence["separatorOverlap"], 5) if "separatorOverlap" in evidence else "",
+                            int(evidence.get("longStationary", False)), evidence.get("longSupportedFrames", ""),
+                        ])
+                    else:
+                        row.extend([""] * len(arc_headers))
                 events_out.writerow(row)
 
 

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
-CURRENT_RELINK_VERSION = 4
+CURRENT_RELINK_VERSION = 5
 
 
 BLOCKED = dict(
@@ -447,7 +447,7 @@ def resolve(audit, settings):
 
 def reconcile(frames, plan, tracks, drifts, channel, cancel):
     version = plan.get("relinkVersion", 2)
-    if type(version) is not int or version not in (1, 2, 3, 4):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise ValueError("无法识别断轨接回版本")
     if version == 1:
         return reconcile_classic(frames, plan, tracks, drifts, channel, cancel)

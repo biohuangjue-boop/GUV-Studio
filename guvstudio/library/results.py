@@ -154,6 +154,7 @@ def _allowed(name):
         return True
     return bool(
         re.fullmatch(
+            r"data/offline/[0-9]{6}\.js|"
             r"frames/[0-9]+_[0-9]+/[0-9]+_c[0-9]+\.webp|results/候选版本/[0-9a-f]{24}\.csv|"
             r"results/参考格式CSV/[0-9]+/[^/]+\.csv|正式统计/入选组参考格式/[0-9]+_[0-9]+\.csv|"
             r"正式统计/(?:逐帧|单球)计数与尺寸分布_[0-9]+\.png|"

@@ -378,6 +378,53 @@ test("extended recovery uses independent gates and quality in trial handoff",asy
   await sleep(680);
 });
 
+test("same-ID raw search extends independently of fragment matching, including trial handoff",async t=>{
+  const {w,$,event,click,requests}=mount(t,{page:"GUV预览.html",data:fixture({stage:"trial"})});
+  const base=w.GUVStability.strengthSettings(5).relink;
+  const extended={...base,same_id_gap:12};
+  assert.equal(w.GUVRelink.valid(extended),true);
+  assert.equal(w.GUVRelink.valid({...extended,same_id_gap:8}),false);
+  assert.equal(w.GUVRelink.equal(base,extended),false);
+  assert.equal(w.GUVStability.strengthNumber(extended),5);
+  const field={localRecovery:{ringGap:{maxGap:2,arcs:{missing:1,limits:[.6,.25,.75]}}}};
+  assert.equal(w.GUVStability.ringChange(field,extended),true);
+  assert.equal(w.GUVStability.ringChange(field,{...base,max_shift:.4}),true);
+  assert.equal(w.GUVStability.ringChange({...field,candidateMode:"free_outline"},extended),false);
+  event("tracking-strength","input","6");event("tracking-strength","change");
+  event("relink-same-id","change","12");
+  event("tracking-strength","input","5");event("tracking-strength","change");
+  assert.equal($("relink-max_gap").value,"2");
+  assert.equal($("relink-same-id").value,"12");
+  click("applyTrial");await sleep(30);
+  const body=requests.find(r=>r.url==="review-api/apply").body;
+  assert.equal(body.relink.same_id_gap,12);
+  assert.equal(body.relink.max_gap,2);
+  assert.equal(body.relink.min_similarity,.75);
+  await sleep(680);
+});
+
+test("saved same-ID explanations point to the right gap and clear on a restored frame",t=>{
+  const data=fixture();
+  const field=data.fields[0];
+  field.candidateMode="auto";
+  field.gapDiagnostics={version:1,byNumber:{"1":[[2,2,1,3,"edge"]]},labels:{edge:"本帧看不清足够长的圆弧"}};
+  field.frames[1].objects.shift();
+  data.simpleAnalysis.stability="off";
+  const {w,$,click,d}=mount(t,{data});
+  d.querySelector('#tracks .track[data-id="01_00_G01"]').click();
+  assert.match($("selection-object").textContent,/G01/);
+  assert.equal($("gap-reasons-file").hidden,false);
+  assert.equal(w.GUVStability.missingReason(field,"01_00_G01",2),field.gapDiagnostics.labels.edge);
+  assert.equal(w.GUVStability.missingReason(field,"01_00_G01",3),"");
+  assert.equal(w.GUVStability.missingReason(field,"01_00_G02",2),"");
+  assert.equal(w.GUVStability.missingReason(field,"01_01_G01",2),"");
+  assert.equal(w.GUVRelink.valid({...link,same_id_gap:90}),true);
+  click("next");
+  assert.match($("selection-object").textContent,/本帧看不清足够长的圆弧/);
+  click("next");
+  assert.doesNotMatch($("selection-object").textContent,/本帧看不清足够长的圆弧/);
+});
+
 test("live and trial size filters, sliders and charts use measured diameters with no new analysis",t=>{
   for(const trial of [false,true]){
     const data=fixture({stage:trial?"trial":"review"}),field=data.fields[0];
@@ -1255,7 +1302,9 @@ test("acquisition follows the measured channel and frame, keeps missing exposure
   $("task-matches").firstElementChild.click();
   await sleep(35);
   assert.equal(d.activeElement,$("acquisition-panel").querySelector("summary"));
-  assert.match($("frame-extra").dataset.tip,/细腰/);
+  assert.equal($("frame-extra").dataset.tip,undefined);
+  assert.doesNotMatch($("frame-extra").textContent+$("selection-count").textContent,/疑似黏连|紫框/);
+  assert.equal(Number($("frame-found").textContent),field.frames[0].objects.length);
   assert.equal($("acquisition-panel").hidden,false);
   assert.match($("acquisition-current").textContent,/Z2.*GFP.*40 ms/);
   assert.equal($("acquisition-download").hidden,false);
@@ -1823,4 +1872,355 @@ test("an existing trial link follows output edits without rerunning analysis",as
   event("expert-frames","input","7");
   assert.equal(link.hidden,true);
   click("event-enabled");assert.equal(link.hidden,true);
+});
+
+test("compare trial detection uses one bounded request, preserves relinking, adopts only on demand",async t=>{
+  const data=fixture({stage:"trial"}),f=data.fields[0];
+  data.simpleAnalysis.strategy={detection_policy:"quantity",smart_bridge:false,keyframes:[1],core:.41};
+  data.simpleAnalysis.relink={...link,same_id_gap:12};
+  f.candidateMode="multiscale";
+  const {w,$,click,requests,event}=mount(t,{page:"GUV预览.html",data});
+  w.Image=class {
+    // A rectangular image is stored with square padding on the short side.
+    naturalWidth=976;naturalHeight=976;
+    set src(path){this.path=path;queueMicrotask(()=>this.onload?.());}
+  };
+  const send=w.fetch,calls=[];
+  w.fetch=async(url,opts)=>{
+    if(url!=="review-api/window-preview")return send(url,opts);
+    calls.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({compare:true,side:976,field:{...f,detectionPolicy:"balanced"}})};
+  };
+  click("scheme-open");
+  assert.ok($("scheme-dialog").open);
+  assert.equal(calls.length,0);
+  event("scheme-choice","change","balanced");
+  click("scheme-run");await sleep(20);
+  assert.deepEqual(calls[0].strategy,{smart_bridge:false,keyframes:[1],core:.41});
+  assert.equal(calls[0].compare,true);
+  assert.equal(calls[0].relink.same_id_gap,12);
+  assert.match($("scheme-b-count").textContent,/检出 2/);
+  click("scheme-next");await sleep(10);
+  assert.match($("scheme-b-count").textContent,/检出 3/);
+  assert.equal($("detection_policy").value,"quantity");
+  assert.equal($("scheme-apply").disabled,false);
+  assert.equal($("scheme-choice").querySelector('option[value="quality"]'),null);
+  event("scheme-choice","change","edge");
+  assert.ok($("scheme-apply").disabled);
+  event("scheme-choice","change","balanced");click("scheme-apply");
+  assert.equal(calls.length,1);
+  assert.equal($("scheme-dialog").open,false);
+  assert.equal($("detection_policy").value,"");
+  assert.equal($("relink-same-id").value,"12");
+  assert.equal(requests.filter(r=>r.url==="review-api/apply").length,0);
+  click("applyFull");await sleep(40);
+  const job=requests.find(r=>r.url==="review-api/apply");
+  assert.equal(job.body.action,"full");
+  assert.equal(job.body.relink.same_id_gap,12);
+  assert.deepEqual(job.body.strategy,{smart_bridge:false,keyframes:[1],core:.41});
+});
+
+test("full review compares three frames, rejects a mismatched locator and keeps manual values",async t=>{
+  const data=fixture(),f=data.fields[0];
+  f.frames.push({...structuredClone(f.frames[2]),sourceFrame:4});
+  const {w,$,d,click,event,requests}=mount(t,{data});
+  w.Image=class{set src(v){this.onload?.();}};
+  const original=w.fetch;
+  const calls=[];
+  w.fetch=async(url,opts)=>{
+    if(url!=="review-api/window-preview")return original(url,opts);
+    calls.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({compare:true,side:976,field:{...f,locator:calls.length===1?2:0,frames:f.frames.slice(0,3)}})};
+  };
+  click("flow-tune");event("sensitivity","input","1.27");event("relink-same-id","change","12");
+  assert.equal($("method-details").open,false);
+  assert.equal($("advanced").open,false);
+  for(const id of ["detection_policy","sensitivity","candidate_mode","area_boundary","relink-same-id"]){
+    assert.ok($("method-controls").contains($(id)));
+    assert.equal(d.querySelectorAll("#"+id).length,1);
+  }
+  click("scheme-open");
+  assert.equal($("scheme-frame").options.length,3);
+  assert.equal($("scheme-choice").value,"custom");
+  click("scheme-run");await sleep(10);
+  assert.match($("scheme-status").textContent,/通道、尺寸/);
+  assert.equal($("scheme-apply").disabled,true);
+  assert.equal(calls[0].strategy.sensitivity,1.27);
+  assert.equal(calls[0].relink.same_id_gap,undefined);
+  event("scheme-choice","change","multiscale");
+  click("scheme-run");await sleep(10);click("scheme-apply");
+  assert.equal($("candidate_mode").value,"multiscale");
+  assert.equal($("sensitivity").value,"");
+  assert.equal($("relink-same-id").value,"12");
+  assert.equal(requests.filter(r=>r.url==="review-api/apply").length,0);
+  assert.equal(f.frames.length,4);
+});
+
+test("compare ignores a stale reply, does not expose offline actions",async t=>{
+  const offline=mount(t,{online:false});
+  assert.equal(offline.$("scheme-open").hidden,true);
+  const data=fixture({stage:"trial"}),{w,click,$}=mount(t,{data,page:"GUV预览.html"});
+  let done;
+  const send=w.fetch;
+  w.fetch=async(url,opts)=>url==="review-api/window-preview"?new Promise(resolve=>{done=resolve;}):send(url,opts);
+  click("scheme-open");click("scheme-run");click("scheme-close");
+  click("scheme-open");
+  done({ok:true,json:async()=>({compare:true,side:976,field:data.fields[0]})});await sleep(10);
+  assert.equal($("scheme-b-count").textContent,"—");
+  assert.equal($("scheme-apply").disabled,true);
+  assert.equal($("detection_policy").value,"quantity");
+});
+
+test("identity prompts isolate possible A-B-A substitutions and do not change IDs or measurements",t=>{
+  const data=fixture(),f=data.fields[0];
+  const [a,b,c]=f.frames;
+  b.objects[0][0]="01_00_G04";
+  const {w,$,click,d,requests}=mount(t,{data});
+  const saved=JSON.stringify(f.frames.map(r=>r.objects));
+  const found=w.GUVIdentityCheck.inspect(f);
+  assert.equal(found.length,1);assert.equal(found[0].kind,"between");
+  click("inspect-identity");
+  assert.match($("identity-neighbours").textContent,/同号缺口内/);
+  assert.equal($("lookup").value,"01_00_G04");
+  d.querySelector("#identity-neighbours button").click();
+  assert.equal($("lookup").value,"01_00_G01");
+  assert.equal(JSON.stringify(f.frames.map(r=>r.objects)),saved);
+  assert.equal(requests.filter(r=>r.url==="review-api/apply").length,0);
+  f.openIdentity=[{id:"01_00_G04",provisional:true}];
+  assert.equal(w.GUVIdentityCheck.inspect(f).length,0);
+  f.openIdentity=[];
+  const extra=structuredClone(b.objects[0]);extra[0]="01_00_G05";b.objects.push(extra);
+  assert.equal(w.GUVIdentityCheck.inspect(f).length,0);
+  b.objects.pop();a.objects.push(structuredClone(b.objects[0]));
+  assert.equal(w.GUVIdentityCheck.inspect(f).length,0);
+  a.objects.pop();b.objects[0][0]="01_00_G01";c.objects[0][1]=120;
+  const alt=structuredClone(b.objects[0]);alt[0]="01_00_G04";c.objects.push(alt);
+  assert.ok(w.GUVIdentityCheck.inspect(f).some(a=>a.kind==="nearer"&&a.other.id==="01_00_G04"));
+});
+
+test("quick review unifies filters and method controls and preserves auto across manual changes",async t=>{
+  const data=fixture();
+  data.fields[0].smartTuning={selected:{sensitivity:.84},representative_frames:[1,2]};
+  const {d,$,click,event,requests}=mount(t,{data});
+  assert.equal($("review-expert").hidden,true);
+  click("toggle-filters");
+  assert.equal($("review-expert").hidden,false);
+  assert.equal($("main-filters").hidden,false);
+  for(const id of ["flow-low","flow-clear","tracking-strength","area_boundary","sensitivity-bar","sensitivity-auto","relink-same-id"]){
+    assert.ok($("review-expert").contains($(id)),id);
+    assert.equal(d.querySelectorAll("#"+id).length,1);
+  }
+  assert.equal(d.querySelectorAll("#method-details").length,1);
+  assert.equal($("method-advanced").open,false);
+  assert.equal($("sensitivity-bar").value,"0.84");
+  assert.equal($("sensitivity").value,"");
+  assert.equal($("sensitivity-auto").getAttribute("aria-pressed"),"true");
+  event("flow-low","input","18");
+  assert.equal($("frame-in").textContent,"1");
+  event("sensitivity-bar","input","1.18");
+  assert.equal($("sensitivity").value,"1.18");
+  assert.equal($("sensitivity-auto").getAttribute("aria-pressed"),"false");
+  assert.equal($("flow-low").value,"18");
+  click("expert-close");assert.equal($("main-filters").hidden,true);
+  click("flow-tune");assert.equal($("sensitivity").value,"1.18");
+  event("sensitivity","input","1.51");
+  assert.match($("sensitivity-hint").textContent,/0.65/);
+  assert.equal($("sensitivity").checkValidity(),false);
+  click("sensitivity-auto");
+  assert.equal($("sensitivity").value,"");
+  assert.equal($("sensitivity-bar").value,"0.84");
+  assert.equal($("sensitivity").checkValidity(),true);
+  assert.equal($("flow-low").value,"18");
+  assert.ok(!requests.some(r=>r.url==="review-api/apply"||r.url==="review-api/window-preview"));
+});
+
+test("trial slider is a draft until Compare and shows each actual sensitivity",async t=>{
+  const data=fixture({stage:"trial"}),f=data.fields[0];
+  f.smartTuning={selected:{sensitivity:.84},representative_frames:[1]};
+  const {w,$,click,event}=mount(t,{page:"GUV预览.html",data});
+  w.Image=class{set src(v){this.onload?.();}};
+  const send=w.fetch,calls=[];
+  w.fetch=async(url,opts)=>{
+    if(url!=="review-api/window-preview")return send(url,opts);
+    calls.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({compare:true,side:976,field:{...f,calibratedSensitivity:1.18,candidateMode:"multiscale"}})};
+  };
+  event("sensitivity-bar","input","1.18");assert.equal(calls.length,0);
+  click("scheme-open");
+  assert.equal($("scheme-choice").value,"custom");
+  click("scheme-run");await sleep(20);
+  assert.equal(calls[0].strategy.sensitivity,1.18);
+  assert.match($("scheme-a-method").textContent,/0\.84/);
+  assert.match($("scheme-b-method").textContent,/1\.18/);
+  assert.equal($("scheme-apply").disabled,true);
+  click("scheme-close");click("trial-reset");await sleep(20);
+  assert.equal($("sensitivity").value,"");
+  assert.equal($("sensitivity-bar").value,"0.84");
+});
+
+test("closing a pending comparison cancels only its own preview",async t=>{
+  const {w,$,click}=mount(t,{data:fixture()});
+  let running,closed;
+  const send=w.fetch;
+  w.fetch=async(url,opts)=>{
+    if(url==="review-api/window-preview"){
+      running=JSON.parse(opts.body);
+      return new Promise((resolve,reject)=>opts.signal.addEventListener("abort",()=>reject(new Error("closed"))));
+    }
+    if(url==="review-api/window-status"){
+      closed=JSON.parse(opts.body);return {ok:true,json:async()=>({active:false})};
+    }
+    return send(url,opts);
+  };
+  click("flow-tune");click("scheme-open");click("scheme-run");await sleep(10);
+  assert.ok(running.previewId.length>=12);
+  click("scheme-close");await sleep(10);
+  assert.deepEqual(closed,{previewId:running.previewId,cancel:true});
+  assert.equal($("scheme-dialog").open,false);
+});
+
+test("compact review keeps optional details closed and retains layers and track statistics across frames",async t=>{
+  const {$,d,w,click,requests}=mount(t);
+  const open=id=>$(id).querySelector("summary").click();
+  for(const id of ["project-info","method-details","image-layers","track-stats"])
+    assert.equal($(id).open,false,id);
+  open("project-info");
+  assert.ok($("project-info").contains($("study-name")));
+  open("method-details");
+  assert.equal($("project-info").open,false);
+  assert.ok($("method-details").contains($("method-used")));
+  open("track-stats");
+  open("image-layers");
+  assert.ok($("image-layers").contains($("show-membrane")));
+  d.dispatchEvent(new w.KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  assert.equal($("image-layers").open,false);
+  assert.equal(d.activeElement,$("image-layers").querySelector("summary"));
+  click("next");
+  await sleep(25);
+  assert.equal($("track-stats").open,true);
+  assert.ok(!requests.some(req=>req.url==="review-api/apply"));
+});
+
+test("exposure stays open when a channel button is replaced and the user steps to another frame",async t=>{
+  const data=fixture(),field=data.fields[0];
+  field.acquisition={version:1,scene:1,z:1};
+  field.frames.forEach((fr,i)=>{fr.acquisition={0:{exposure_ms:51+i}};});
+  const {$,d,click}=mount(t,{data});
+  $("acquisition-panel").querySelector("summary").click();
+  await sleep(25);
+  d.querySelector("#acquisition-content button[data-channel]").click();
+  click("next");
+  assert.equal($("acquisition-panel").open,true);
+  assert.match($("acquisition-current").textContent,/52 ms/);
+  assert.match($("acquisition-content").textContent,/52 ms/);
+  click("toggle-filters");
+  assert.equal($("acquisition-panel").open,false);
+  assert.equal($("review-expert").hidden,false);
+});
+
+test("new roster actions keep a manually added ID restorable without discarding excluded frames",t=>{
+  const data=fixture();
+  data.smartAnalysis.clearOnly=true;
+  const {$,click,d,w}=mount(t,{data});
+  click("candidates");
+  const id=$("selected").textContent;
+  click("include-track");
+  assert.equal($("frame-in").textContent,"2");
+  click("mask-frame");
+  assert.equal($("frame-in").textContent,"1");
+  click("remove-track");
+  assert.equal($("tracks").dataset.tab,"removed");
+  assert.equal($("selected").textContent,id);
+  assert.equal($("remove-track").hidden,true);
+  assert.ok(d.querySelector("#tracks .restore"));
+  assert.deepEqual(Array.from(w.GUVManual.current.excludedIds["01_00"]),[id]);
+  assert.equal(w.GUVManual.current.includedIds["01_00"],undefined);
+  click("include-track");
+  assert.equal($("selected").textContent,id);
+  assert.equal($("tracks").dataset.tab,"kept");
+  assert.equal($("mask-frame").textContent,"恢复本帧");
+  assert.equal($("frame-in").textContent,"1");
+  click("mask-frame");
+  assert.equal($("frame-in").textContent,"2");
+  click("undo");
+  assert.equal($("frame-in").textContent,"1");
+  click("redo");
+  assert.equal($("frame-in").textContent,"2");
+});
+
+test("undo returns to the edited frame, redo is invalidated by a new edit, and text edits stay local",t=>{
+  const {$,d,w,click}=mount(t);
+  const key=(target,key)=>target.dispatchEvent(new w.KeyboardEvent("keydown",{key,ctrlKey:true,bubbles:true,cancelable:true}));
+  click("mask-frame");click("next");
+  key($("lookup"),"z");
+  assert.equal($("frame-number").value,"2");
+  key(d,"z");
+  assert.equal($("frame-number").value,"1");
+  assert.equal($("frame-in").textContent,"2");
+  key(d,"y");
+  assert.equal($("frame-in").textContent,"1");
+  click("undo");
+  assert.equal($("redo").disabled,false);
+  click("remove-track");
+  assert.equal($("redo").disabled,true);
+  click("undo");
+  assert.equal($("frame-in").textContent,"2");
+});
+
+test("a new GUV is only available in desktop review, and the task finder can locate it",async t=>{
+  const data=fixture();
+  data.fields[0].regionFluorescence.version=3;
+  const online=mount(t,{data}),offline=mount(t,{online:false});
+  assert.equal(mount(t).$("add-contour").disabled,true);
+  assert.equal(offline.$("add-contour").hidden,true);
+  assert.equal(online.$("add-contour").hidden,false);
+  online.click("task-finder");
+  online.event("task-query","input","画新球");
+  online.$("task-matches").firstElementChild.click();
+  await sleep(45);
+  assert.equal(online.d.activeElement,online.$("add-contour"));
+});
+
+test("observed-in-frame roster keeps filtered and masked measurements accessible without jumping",t=>{
+  const data=fixture();
+  data.smartAnalysis.ranges.px=[32,0];
+  const {$,click,event,d}=mount(t,{data});
+  const row=()=>d.querySelector('#tracks [data-id="01_00_G01"] .pick');
+  const displayed=()=>["kept","candidates","removed"].reduce((n,k)=>n+Number($(k).querySelector("b").textContent),0);
+  event("open-filter","change","roster-frame");
+  click("kept");
+  assert.equal(displayed(),2);
+  assert.equal($("frame-in").textContent,"0");
+  row().click();
+  assert.equal($("frame-number").value,"1");
+  assert.equal($("include-track").textContent,"补入其余 1 帧");
+  click("next");click("mask-frame");
+  assert.equal($("frame-in").textContent,"0");
+  assert.equal(displayed(),3);
+  row().click();
+  assert.equal($("frame-number").value,"2");
+  assert.equal($("mask-frame").textContent,"恢复本帧");
+  event("open-filter","change","selected");
+  assert.equal(row(),null);
+  event("open-filter","change","roster-frame");click("kept");row().click();
+  click("mask-frame");assert.equal($("frame-in").textContent,"1");
+  event("open-filter","change","selected");
+  assert.ok(row());
+});
+
+test("masking the only observation leaves the ID reachable with its identity intact",t=>{
+  const data=fixture();
+  const f=data.fields[0];
+  f.frames[0].objects.push([...f.frames[0].objects[1]]);
+  f.frames[0].objects.at(-1)[0]="01_00_G48";
+  const {$,click,event,d}=mount(t,{data});
+  event("open-filter","change","roster-frame");
+  event("lookup","input","G48");event("search","submit");
+  if(!$("include-track").hidden)click("include-track");
+  click("mask-frame");
+  assert.equal($("open-filter").value,"roster-frame");
+  assert.ok(d.querySelector('#tracks [data-id="01_00_G48"]'));
+  assert.equal($("track-stats-note").textContent,"没有符合条件的入选记录");
+  assert.equal($("mask-frame").textContent,"恢复本帧");
+  click("mask-frame");assert.equal($("track-stats-note").textContent,"");
 });

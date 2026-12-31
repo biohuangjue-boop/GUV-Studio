@@ -91,7 +91,7 @@ class Options:
         ranges = [
             ("每帧样本数", self.samples, 1, 500),
             ("最小直径", self.diameter, 0.1, 8192),
-            ("检测灵敏度", self.sensitivity, 0.65, 1.5),
+            ("找球灵敏度", self.sensitivity, 0.65, 1.5),
             ("核心半径比例", self.core, 0.15, 0.80),
             ("最多帧", self.frame_limit, 0, 10000),
             ("最多视野", self.scene_limit, 0, 1000),

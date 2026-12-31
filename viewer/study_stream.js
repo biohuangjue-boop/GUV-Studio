@@ -120,3 +120,87 @@ export async function readStudy(response, progress) {
     reader.releaseLock();
   }
 }
+
+// Under file:// the browser cannot fetch study.js as a byte stream. Load one
+// small base64 block at a time. Gzip CRC and the uncompressed length must both
+// match before any measurements are displayed.
+export function packedStudy(size, parts, load) {
+  let index = 0;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      if (index === parts) return controller.close();
+      const text = await load(index++);
+      if (typeof text !== "string" || !text.length) throw new TypeError("Missing study part");
+      if (typeof Uint8Array.fromBase64 === "function") {
+        controller.enqueue(Uint8Array.fromBase64(text));
+      } else {
+        const data = atob(text), bytes = new Uint8Array(data.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = data.charCodeAt(i);
+        controller.enqueue(bytes);
+      }
+    }
+  });
+  return new Response(stream.pipeThrough(new DecompressionStream("gzip")), {
+    headers: {"Content-Length": String(size)}
+  });
+}
+
+function loadPart(index) {
+  return new Promise((resolve, reject) => {
+    const tag = document.createElement("script");
+    tag.src = "data/offline/" + String(index).padStart(6, "0") + ".js";
+    delete window.GUV_OFFLINE_PART;
+    tag.onload = () => {
+      const data = window.GUV_OFFLINE_PART;
+      delete window.GUV_OFFLINE_PART;
+      tag.remove();
+      resolve(data);
+    };
+    tag.onerror = () => { tag.remove(); reject(new TypeError("Study part unavailable")); };
+    document.head.append(tag);
+  });
+}
+
+function startOfflineStudy(size, parts) {
+  const response = () => packedStudy(size, parts, loadPart);
+  // The main viewer has its own progress, retry and component error handling.
+  if (document.getElementById("review-bootstrap")) {
+    window.GUVOfflineStudy = {response, readStudy};
+    return;
+  }
+  startStudyPage(response);
+}
+
+// The preview, analysis table and export pages share the same stream.
+function startStudyPage(response) {
+  let size = 0;
+  const status = document.createElement("div");
+  status.setAttribute("role", "status");
+  status.style.cssText = "position:fixed;inset:0;z-index:10000;background:#eff5f5;color:#163849;padding:12vh 8vw";
+  const en = document.documentElement.lang === "en";
+  const update = n => { status.textContent = (en ? "Opening project " : "正在读取项目 ") + (size ? Math.floor(n * 100 / size) : 0) + "%"; };
+  update(0);
+  document.body.append(status);
+  (async () => {
+    try {
+      const study = await response();
+      if (!study.ok) throw new TypeError("Study unavailable");
+      size = Number(study.headers.get("Content-Length"));
+      window.GUV_STUDY = await readStudy(study, update);
+      for (const entry of document.querySelectorAll("script[data-guv-src]")) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = entry.dataset.guvSrc;
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.append(script);
+        });
+      }
+      status.remove();
+    } catch {
+      status.textContent = en
+        ? "Unable to load this project. Extract all files, or open the project in GUV Studio."
+        : "无法读取项目。请完整解压，或从 GUV Studio 打开项目。";
+    }
+  })();
+}

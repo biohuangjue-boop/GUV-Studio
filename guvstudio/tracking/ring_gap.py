@@ -22,7 +22,7 @@ from guvstudio.tracking.bracket_recovery import (
 from guvstudio.tracking.open_recovery import _exclude_background, _Index
 from guvstudio.tracking.scale_tracking import _observed_edge, _xy
 
-VERSION = 3
+VERSION = 4
 # Gap length, maximum endpoint shift (radii), maximum fractional endpoint
 # size change, and maximum residual local displacement (radii).
 _SEARCH_BOUNDS = (
@@ -39,13 +39,18 @@ def gap_limit(settings):
     return max(0, min(MAX_GAP, settings.get("max_gap", 0))) if settings.get("enabled") else 0
 
 
+def search_limit(settings):
+    """An explicit extension affects local evidence only, never ID matching."""
+    return max(gap_limit(settings), settings.get("same_id_gap", 0)) if settings.get("enabled") else 0
+
+
 def enabled(plan, options):
     return (
         "localRecovery" in plan
         and "relinkSettings" in plan
         and getattr(options, "local_tracking", False)
         and getattr(options, "candidate_mode", None) != "free_outline"
-        and gap_limit(plan["relinkSettings"]) > 0
+        and search_limit(plan["relinkSettings"]) > 0
     )
 
 
@@ -262,13 +267,123 @@ class _Search:
         )
 
 
-def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
+class _Sites:
+    """Proposals in one exposure. Coexistence requires two independent rims."""
+
+    def __init__(self, claims, frame, search):
+        self.frame, self.search = frame, search
+        self.objects = [row[3] for row in claims]
+        self.index = _Index(self.objects)
+        self.pairs = {}
+
+    def conflict(self, obj, skip=None):
+        from guvstudio.tracking.adjacent_rims import distinct
+
+        point, r = _xy(obj), obj["r"]
+        index = self.index
+        for j in index.tree.query_ball_point(point, 0.85 * (r + index.maximum) + 1):
+            if j == skip:
+                continue
+            distance = np.linalg.norm(point - index.xy[j])
+            if distance >= 0.85 * (r + index.r[j]) + 1:
+                continue
+            if self.search is None:
+                return True
+            other = self.objects[j]
+            key = tuple(sorted((id(obj), id(other))))
+            if key not in self.pairs:
+                self.pairs[key] = distinct(obj, other, distance, self.frame, self.search)
+            if not self.pairs[key]:
+                return True
+        return False
+
+
+def _prioritize(claims, limit, audit, *, frame=None, search=None):
+    """Protect the normal search from competing *optional* longer claims.
+
+    A tie in a tier is still resolved by the symmetric veto below. An earlier
+    tier reserves a site even if that tier itself could not disambiguate it.
+    Never choose a winner by ID, insertion order or current brightness.
+    """
+    tiers = tuple([] for _ in range(8))
+    for claim in claims:
+        _, a, b, _ = claim
+        length = b - a - 1
+        level = 0 if length <= limit else 1 if length <= 6 else 2 if length <= MAX_GAP else 3
+        proof = claim[3].get("recovery_evidence", {})
+        extra = bool(proof.get("rimPunctum") or proof.get("arcRidge"))
+        tiers[2 * level + int(extra)].append(claim)
+    kept = tiers[0]
+    reserved = list(kept)
+    for tier in tiers[1:]:
+        if not tier:
+            continue
+        sites = _Sites(reserved, frame, search) if reserved else None
+        for claim in tier:
+            obj = claim[3]
+            if sites is None or not sites.conflict(obj):
+                kept.append(claim)
+            else:
+                audit["competing"] += 1
+                audit["arcs"]["shorterReserved"] += 1
+        reserved.extend(tier)
+    return kept
+
+
+def _continuous_sites(a, b, tested):
+    """Only accept a long gap supported along its length, after resolving conflicts.
+
+    Previously recovered locations, guessed positions and disputed claims
+    cannot provide the temporal support. Never fill an unmeasured exposure.
+    """
+    kept = {t for t in tested if t - 1 in tested or t + 1 in tested}
+    if 3 * len(kept) < 2 * (b - a - 1):
+        return set()
+    points = [a, *sorted(kept), b]
+    if any(v - u > 5 for u, v in zip(points, points[1:])):
+        return set()
+    return kept
+
+
+def _verified_claims(competing, limit, audit, cancel, *, search=None, diagnostics=None):
+    claims = defaultdict(list)
+    series = defaultdict(set)
+    for t in sorted(competing):
+        cancel()
+        row = _prioritize(competing[t], limit, audit, frame=t, search=search)
+        neighbors = _Sites(row, t, search) if len(row) > 1 else None
+        for i, (tr, a, b, obj) in enumerate(row):
+            if neighbors is not None and neighbors.conflict(obj, skip=i):
+                audit["competing"] += 1
+                continue
+            if b - a - 1 > MAX_GAP:
+                series[tr.number, a, b].add(t)
+            claims[t].append((tr, a, b, obj))
+    approved = {key: _continuous_sites(key[1], key[2], pts) for key, pts in series.items()}
+    for t in claims:
+        cancel()
+        accepted = []
+        for tr, a, b, obj in claims[t]:
+            if b - a - 1 > MAX_GAP:
+                sites = approved[tr.number, a, b]
+                if t not in sites:
+                    audit["arcs"]["longUnsupported"] += 1
+                    if diagnostics is not None:
+                        diagnostics.continuous_veto(tr.number, t)
+                    continue
+                obj["recovery_evidence"]["longSupportedFrames"] = len(sites)
+            accepted.append((tr, a, b, obj))
+        yield t, accepted
+
+
+def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None, *, drifts=None):
     """Search each missing exposure independently between two verified detections."""
     limit = gap_limit(plan["relinkSettings"])
     times = plan["times"]
     audit = dict(
         version=VERSION,
         maxGap=limit,
+        searchMaxGap=search_limit(plan["relinkSettings"]),
         considered=0,
         measured=0,
         competing=0,
@@ -279,11 +394,12 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
         templateRefined=0,
         peripheralRecovered=0,
     )
+    plan.pop("gapDiagnostics", None)
     plan["localRecovery"]["ringGap"] = audit
-    if not limit or len(times) < 3:
+    if not audit["searchMaxGap"] or len(times) < 3:
         return 0
-    # The cache key is the gap limit. Keep identical behavior within each
-    # level group and cap the search to a fraction of the observed radius.
+    # The original template pass depends only on the maximum fragment gap.
+    # Arc evidence has its own gates and never loosens this pass.
     _, shift, change, allowance = next(row for row in _SEARCH_BOUNDS if limit <= row[0])
     search = _Search(frames, plan, allowance)
     scale = search.scale
@@ -350,18 +466,22 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
                     competing[t].append((tr, a, b, obj))
                     audit["measured"] += 1
 
+    from guvstudio.tracking.arc_recovery import supplement
+
+    from guvstudio.tracking.gap_diagnostics import GapDiagnostics
+
+    diagnostics = GapDiagnostics(times)
+    supplement(frames, plan, tracks, search, competing, drifts, audit, cancel, progress, diagnostics=diagnostics)
+    audit["templateAttempts"] = audit["considered"]
+    audit["considered"] += audit["arcs"]["tested"]
+    audit["measured"] += audit["arcs"]["proposed"]
     # Veto both claims to the same site in this exposure. A blank or
     # contested exposure must not erase valid measurements in other frames.
     changed = {}
     starts = {}
-    for t in sorted(competing):
-        cancel()
-        row = competing[t]
-        neighbors = _Index([obj for _, _, _, obj in row]) if len(row) > 1 else None
-        for i, (tr, a, b, obj) in enumerate(row):
-            if neighbors is not None and neighbors.occupied(_xy(obj), obj["r"], skip=i):
-                audit["competing"] += 1
-                continue
+    for t, claims in _verified_claims(competing, limit, audit, cancel, search=search, diagnostics=diagnostics):
+        for tr, a, b, obj in claims:
+            diagnostics.measured(tr.number, t)
             pool = frames[t]["objects"]
             j = len(pool)
             obj["_review_index"] = j
@@ -371,6 +491,16 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
             audit["added"] += 1
             audit["templateRefined"] += int(obj["recovery_evidence"]["templateRefined"])
             audit["peripheralRecovered"] += int(obj["recovery_evidence"]["peripheralContact"])
+            if obj["recovery_evidence"].get("arcVersion"):
+                arcs = audit["arcs"]
+                arcs["added"] += 1
+                arcs["separated"] += int(bool(obj["recovery_evidence"].get("separatorLines")))
+                arcs["longAdded"] += int(bool(obj["recovery_evidence"].get("longStationary")))
+                arcs["ridgeAdded"] += int(bool(obj["recovery_evidence"].get("arcRidge")))
+                arcs["spotAdded"] += int(bool(obj["recovery_evidence"].get("rimPunctum")))
+                arcs["adjacent"] += int(obj["recovery_evidence"]["peripheralContact"])
+                arcs["multiFrame"] += int(b - a > 2)
+                arcs["extended"] += int(b - a - 1 > limit)
             if any("original_open_number" in tr.hits[end] for end in (a, b)):
                 audit["relinkAnchors"] += 1
             changed[tr.number, b] = tr
@@ -380,5 +510,9 @@ def add_ring_gaps(frames, plan, tracks, channel, cancel, progress=None):
             complete = all(t in tr.hits for t in range(starts[key] + 1, key[1]))
             audit["completeGaps" if complete else "partialGaps"] += 1
         _continuity(plan, changed, channel)
+    if diagnostics.pending:
+        plan["gapDiagnostics"] = diagnostics.compact()
+    arc_stats = audit["arcs"]
+    arc_stats["competing"] = arc_stats["proposed"] - arc_stats["added"] - arc_stats.get("longUnsupported", 0)
     plan["localRecovery"]["added"] += audit["added"]
     return audit["added"]

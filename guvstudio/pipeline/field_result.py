@@ -119,6 +119,8 @@ def field_record(
         field["trackingStartFrame"] = item["trackingStartFrame"]
     if "localRecovery" in item:
         field["localRecovery"] = item["localRecovery"]
+    if "gapDiagnostics" in item:
+        field["gapDiagnostics"] = item["gapDiagnostics"]
     if req.review:
         active = item["bracketRecoveryEnabled"]
         bracket = item["localRecovery"]["bracketed"] if active else dict(version=1, added=0)

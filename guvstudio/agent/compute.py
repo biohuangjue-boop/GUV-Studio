@@ -131,6 +131,10 @@ def execute(scope, task, params, progress, stop):
         if key in params:
             strategy[key] = params[key]
     widths = tuple(params.get(k, 1.5) for k in ("membrane_in_px", "membrane_out_px", "interior_gap_px"))
+    links = relink_settings(params.get("relink_level", 5))
+    if "same_id_gap" in params:
+        require(links["enabled"], "0 级关闭接回，不能扩展同号漏检补找。")
+        links["same_id_gap"] = params["same_id_gap"]
     trial = params.get("trial_frames", 3) if params.get("mode", "trial") == "trial" else None
     return run(
         [src],
@@ -145,7 +149,7 @@ def execute(scope, task, params, progress, stop):
         clear_strictness=params.get("clarity", "standard"),
         stability=params.get("stability", "balanced"),
         region_widths=widths,
-        relink=relink_settings(params.get("relink_level", 5)),
+        relink=links,
         top_n=sample,
         quality=dict(
             tracking=params.get("quality_tracking", 60),

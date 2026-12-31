@@ -5,7 +5,7 @@
   <script defer src="review_words.js"></script>
   <script defer src="ui_locale.js"></script>
 <script src="review_workspace.js" defer></script>
-<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="trial_check.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
+<link rel="stylesheet" href="control_help.css"><script defer src="control_help.js"></script><script src="data/study.js" defer></script><script src="review_marks.js" defer></script><script src="relink_review.js" defer></script><script defer src="clear_rules.js"></script><link rel="stylesheet" href="quality_controls.css"><script defer src="quality_controls.js"></script><script src="ranking_rule.js" defer></script><script src="reliable_tracks.js" defer></script><script defer src="stability_review.js"></script><script src="review_flow.js" defer></script><script src="simple_tools.js" defer></script><script src="trial_check.js" defer></script><link rel="stylesheet" href="strategy_compare.css"><script src="strategy_compare.js" defer></script><script src="simple_preview.js" defer></script>  <link rel="stylesheet" href="workspace_ui.css">
 </head>
 <body class="trial-workspace"><main><header><h1 id="title">复核与调参</h1><nav><a href="使用说明.html" target="_blank" rel="noopener noreferrer">使用说明 ↗</a> <a href="#expert-controls">高级设置</a> <a id="return-review" href="单球原图与轨迹.html">返回复核</a> <a id="results" href="正式统计/index.html" hidden>正式统计</a><button type="button" id="ui-language" translate="no" lang="en">English</button></nav></header>
 <p id="tuning-version" class="hint"></p><p id="guide"></p>
@@ -63,6 +63,7 @@
 </aside>
 <article>
 <div class="controls timeline">
+<button type="button" id="scheme-open" hidden data-tip="在同一批试跑帧上并排比较两种找球方案。只计算你选的另一种方案，保留当前项目。">对比找球方案</button>
 <label>视野 <select id="field"></select></label><button id="prev" type="button">上一帧</button><label>原始帧 <select id="frame"></select></label>
 <button id="next" type="button">下一帧</button><button id="play" type="button">播放</button>
 <label title="显示选中球的橙色膜区取样范围"><input id="show-membrane" type="checkbox"> 膜区</label> <label title="显示选中球的青色内部取样范围"><input id="show-interior" type="checkbox"> 内部</label> <label><input id="excluded" type="checkbox" checked> 显示未入选</label></div>

@@ -6,11 +6,15 @@ import json
 import tempfile
 import threading
 from collections import OrderedDict
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
 
 from guvstudio.core import geometry, models
+from guvstudio.core.runtime import analysis_pool_size
+from guvstudio.core.workers import analysis_pool
 from guvstudio.imaging import planning
 from guvstudio.imaging import sources as source_io
 from guvstudio.measurement import region_signal
@@ -40,6 +44,8 @@ class WindowPreview:
         self.lock = threading.Lock()
         self.jobs = threading.Lock()
         self.abort = None
+        self.progress_key = None
+        self.progress_data = {}
         self.project = None
         self.cache = {}
         self.calibrations = {}
@@ -97,8 +103,51 @@ class WindowPreview:
             if self.abort:
                 self.abort.set()
 
+    @staticmethod
+    def _valid_preview_id(value):
+        return isinstance(value, str) and 12 <= len(value) <= 72 and value.isascii() and all(
+            c.isalnum() or c == "-" for c in value
+        )
+
+    def status(self, root, request):
+        if (
+            not isinstance(request, dict)
+            or set(request) != {"previewId", "cancel"}
+            or not self._valid_preview_id(request["previewId"])
+            or type(request["cancel"]) is not bool
+        ):
+            raise ValueError("对比任务编号或操作无效。")
+        with self.jobs:
+            if self.progress_key != (root, request["previewId"]):
+                return {"active": False}
+            if request["cancel"]:
+                self.abort.set()
+            return dict(self.progress_data, active=not self.abort.is_set())
+
     def read(self, root, request):
+        try:
+            return self._read(root, request)
+        finally:
+            if isinstance(request, dict) and self._valid_preview_id(request.get("previewId")):
+                with self.jobs:
+                    if self.progress_key == (root, request["previewId"]):
+                        self.progress_key = None
+                        self.progress_data = {}
+
+    def _read(self, root, request):
         keys = {"field", "frame", "start", "strategy", "trackingFit", "relink", "regionWidths", "workers"}
+        compare = False
+        if isinstance(request, dict) and "compare" in request:
+            keys.add("compare")
+            compare = request["compare"]
+            if type(compare) is not bool:
+                raise ValueError("请指定是否比较找球方案。")
+        token = None
+        if compare and "previewId" in request:
+            keys.add("previewId")
+            token = request["previewId"]
+            if not self._valid_preview_id(token):
+                raise ValueError("对比任务编号无效。")
         adaptive = False
         if isinstance(request, dict) and "adaptive" in request:
             keys.add("adaptive")
@@ -129,6 +178,14 @@ class WindowPreview:
             if self.abort:
                 self.abort.set()
             self.abort = event
+            self.progress_key = (root, token) if token else None
+            self.progress_data = dict(message="核对原始帧和通道", completed=0, total=0)
+
+        def progress(done, total, message):
+            if token:
+                with self.jobs:
+                    if self.abort is event:
+                        self.progress_data = dict(completed=int(done), total=int(total), message=str(message))
 
         def check():
             if event.is_set():
@@ -151,6 +208,16 @@ class WindowPreview:
             if t not in timeline or (start is not None and start not in timeline):
                 raise ValueError("该原始帧未包含在已保存的视野中。")
             indices = window_indices(timeline, t, start)
+            if compare:
+                saved = project.study["simpleAnalysis"].get("strategy") or {}
+                if start != f.get("trackingStartFrame") or list(strategy.get("keyframes", ())) != list(
+                    saved.get("keyframes", ())
+                ):
+                    raise ValueError("方案对比需要使用原项目的起始帧和校准关键帧。")
+                # A trial is already bounded. A full project must never turn
+                # this local action into a second full run.
+                if project.study.get("previewOnly") and len(timeline) <= 10:
+                    indices = list(range(timeline.index(start) if start is not None else 0, len(timeline)))
             inputs = _attach(project, None)
             source = dict(zip(dict.fromkeys(v["file"] for v in project.fields), inputs, strict=True))[
                 f["file"]
@@ -227,13 +294,25 @@ class WindowPreview:
                     cal = dict(
                         plan, times=plan["times"][original:], availability=plan["availability"][original:]
                     )
-                    _, audit = tune_field(
-                        cal,
-                        replace(options, diameter_min=limits[0], diameter_max=limits[1]),
-                        check,
-                        strategy=strategy,
-                        cache_exact=True,
-                    )
+                    # Use the same calibration jobs as a full run. In particular, a manual
+                    # sensitivity must not skip the comparison between automatic methods.
+                    limit = 1
+                    if compare and strategy.get("candidate_mode") != "free_outline":
+                        limit = analysis_pool_size(min(workers, 4), [cal])
+                    with (
+                        analysis_pool(limit, check, ProcessPoolExecutor, [cal])
+                        if limit > 1
+                        else nullcontext()
+                    ) as pool:
+                        _, audit = tune_field(
+                            cal,
+                            replace(options, workers=limit, diameter_min=limits[0], diameter_max=limits[1]),
+                            check,
+                            progress=lambda message: progress(0, 0, "校准 · " + message),
+                            strategy=strategy,
+                            cache_exact=True,
+                            pool=pool,
+                        )
                 if len(self.calibrations) >= 6 and cal_key not in self.calibrations:
                     self.calibrations.pop(next(iter(self.calibrations)))
                 self.calibrations[cal_key] = audit
@@ -270,11 +349,17 @@ class WindowPreview:
                         "native",
                         "width",
                         "height",
+                        "candidateMode",
+                        "detectionPolicy",
+                        "frameMethods",
                         "outlineMethod",
                         "areaBoundary",
                     )
                     return dict(
-                        field={name: field[name] for name in keep if name in field},
+                        field=dict(
+                            {name: field[name] for name in keep if name in field},
+                            calibratedSensitivity=audit.get("selected", {}).get("sensitivity"),
+                        ),
                         images=images,
                         side=geometry.SIDE,
                     )
@@ -295,7 +380,9 @@ class WindowPreview:
                         or bracket_enabled(links)
                         or project.study.get("previewOnly", False),
                     )
-                    result = runner.run([source], options, tmp, stopped=event.is_set, request=request)
+                    result = runner.run(
+                        [source], options, tmp, progress=progress, stopped=event.is_set, request=request
+                    )
                 check()
                 if len(self.cache) >= 2:
                     self.cache.pop(next(iter(self.cache)))
@@ -318,6 +405,27 @@ class WindowPreview:
                 self.cache[signature] = result
             result = self.cache[signature]
             field = result["field"]
+            if compare:
+                # Return only the geometry slots needed by the shared viewer, in the
+                # same schema as the saved study. Neither IDs nor fluorescence values
+                # from this short local preview are meaningful for a full project.
+                slots = (1, 2, 4, 10, 11, 14, 18, 19, 20, 21, 23)
+                compact = []
+                for fr in field["frames"]:
+                    check()
+                    objects = []
+                    for row in fr["objects"]:
+                        obj = [None] * 24
+                        for i in slots:
+                            obj[i] = row[i] if i < len(row) else None
+                        objects.append(obj)
+                    compact.append(dict(sourceFrame=fr["sourceFrame"], objects=objects))
+                visible = {
+                    key: value
+                    for key, value in field.items()
+                    if key not in ("openIdentity", "shapeQuality", "frames")
+                }
+                return dict(field=dict(visible, frames=compact), frame=t, side=result["side"], compare=True)
             if result["widths"] != widths or adaptive:
                 region_key = (signature, t, widths, adaptive)
                 if region_key not in self.region_cache:

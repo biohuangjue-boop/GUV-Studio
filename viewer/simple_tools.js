@@ -1,16 +1,64 @@
 "use strict";
 
+// One source of truth in trial and review. The range is an input aid, not a
+// second setting. In auto mode the thumb follows the saved field value.
+window.GUVSensitivityControl=function(input){
+  const host=document.createElement("div");
+  host.className="sensitivity-control";
+  const label=input.closest("label");
+  label.before(host);
+  host.append(label);
+  const bar=document.createElement("input"),auto=document.createElement("button"),note=document.createElement("small");
+  bar.type="range";bar.min=input.min;bar.max=input.max;bar.step="0.01";
+  bar.id="sensitivity-bar";bar.setAttribute("aria-label","找球灵敏度滑杆");
+  auto.id="sensitivity-auto";auto.type="button";auto.className="soft";auto.textContent="自动";
+  auto.dataset.tip="恢复逐视野自动调节。";
+  note.id="sensitivity-hint";note.setAttribute("translate","no");
+  input.setAttribute("aria-describedby",note.id);bar.setAttribute("aria-describedby",note.id);
+  host.append(bar,auto,note);
+  let saved=null;
+  function refresh(field){
+    if(field)saved=field.smartTuning?.selected?.sensitivity;
+    const en=window.GUVLocale?.language==="en",manual=input.value!=="",ok=input.validity.valid;
+    const value=Number.isFinite(saved)?saved:null;
+    const shown=value===null?"":value.toFixed(2);
+    input.placeholder=shown||(en?"Auto":"自动");
+    bar.disabled=auto.disabled=input.disabled;
+    bar.value=manual&&ok?input.value:String(value??1);
+    auto.setAttribute("aria-pressed",String(!manual&&ok));
+    bar.setAttribute("aria-valuetext",manual&&ok?input.value:(en?"Auto":"自动")+(shown?" · "+shown:""));
+    note.textContent=!ok?(en?"Enter 0.65–1.50, or select Auto.":"请输入 0.65–1.50，或选自动。"):
+      (shown?(en?"Saved for this field ":"本视野已用 ")+shown+"  ·  ":"")+
+      (en?"Higher detects fainter edges and may add noise.":"调高可多找弱边缘，也易误圈杂点。");
+    host.classList.toggle("invalid",!ok);
+  }
+  function set(value){
+    if(input.disabled)return;
+    input.value=value;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+  }
+  bar.addEventListener("input",()=>set(bar.value));
+  auto.onclick=()=>set("");
+  input.addEventListener("input",()=>refresh());
+  window.addEventListener("guv-language",()=>refresh());
+  refresh();
+  return refresh;
+};
+
 window.GUVMountExpertControls=function(host,inline=false){
   if(!host)return;
-  host.innerHTML=`<details id="relink-panel"><summary data-tip="根据位移、直径和图像相似度识别同一颗球，接回原编号。缺测帧留空。">断轨接回条件 <span id="relink-badge"></span></summary>
+  host.innerHTML=`<details id="relink-panel"><summary data-tip="接回不同编号时核对位移、直径和图像相似度。同一编号中间缺测时，在原图上逐帧找边界。">断轨接回条件 <span id="relink-badge"></span></summary>
 
 <div class="toolRow"><label><input type="checkbox" id="relink-enabled"> 启用断轨接回</label><button id="relink-reset" type="button">使用推荐阈值</button></div>
 <div class="toolRow"><label data-tip="相邻帧间怎样判断同一颗球。严格匹配优先减少串号，允许更大变化适用于位移或尺寸变化较明显的轨迹。断轨后的接回力度另设。">相邻帧匹配 <select id="fit"><option value="recommended">自动推荐</option><option value="conservative">严格</option><option value="adaptive">允许更大变化</option><option value="legacy">传统匹配</option></select></label></div><div class="relink-controls">
-  <div><label>最长缺测间隔<span><input id="relink-max_gap" type="number" min="0" max="12" step="1" required> 帧</span></label><input id="relink-max_gap-bar" aria-label="空帧上限滑杆" type="range" min="0" max="12" step="1"></div>
+  <div><label data-tip="限制两个不同编号片段之间允许空几帧。补找同一编号缺失的原图由「同号补找」单独控制。">异号最长间隔<span><input id="relink-max_gap" type="number" min="0" max="12" step="1" required> 帧</span></label><input id="relink-max_gap-bar" aria-label="空帧上限滑杆" type="range" min="0" max="12" step="1"></div>
   <div><label>漂移校正后的最大位移<span><input id="relink-max_shift" type="number" min="0.1" max="1.5" step="any" required> 倍半径</span></label><input id="relink-max_shift-bar" aria-label="位移上限滑杆" type="range" min="0.1" max="1.5" step=".01"></div>
   <div><label>最大直径变化<span><input id="relink-max_size_change" type="number" min="5" max="80" step="any" required> %</span></label><input id="relink-max_size_change-bar" aria-label="直径变化上限滑杆" type="range" min="5" max="80" step=".1"></div>
   <div><label>最低图像相似度<span><input id="relink-min_similarity" type="number" min="40" max="98" step="any" required> %</span></label><input id="relink-min_similarity-bar" aria-label="图像相似度下限滑杆" type="range" min="40" max="98" step=".1"></div>
 </div>
+<div class="toolRow"><label data-tip="前后同号时，逐帧查原图。只延长补找范围，不放宽异号匹配。超过 12 帧仅查近静止的荧光圆球。">同号补找 <select id="relink-same-id">
+  <option value="0">跟随接回力度</option><option value="6">最多 6 帧</option><option value="12">最多 12 帧</option><option value="90">最多 90 帧</option>
+</select></label></div>
 <p id="relink-status" class="hint" role="status"></p><button type="button" id="relink-baseline" hidden>切回已保存证据的追踪档</button>
 <div id="relink-list" hidden><div class="toolRow"><label>查看候选 <select id="relink-filter"><option value="all">全部</option><option value="accepted">已接回</option><option value="rejected">未接回</option></select></label>
   <label>查找编号 <input id="relink-search" type="search" placeholder="例如 G126 或 G519"></label><label><input id="relink-current" type="checkbox"> 仅看片段含当前帧</label>
@@ -27,10 +75,10 @@ window.GUVMountExpertControls=function(host,inline=false){
 <details class="subtools" id="strategyPanel"><summary>检测、轮廓与测量参数</summary>
 <p class="hint" id="actualParams"></p><div class="strategyGrid">
 <label data-tip="用这些原始帧比较找球策略。留空自动选择。">校准关键帧 <input id="keyframes" type="text" placeholder="自动，可输入 1,3,5" autocomplete="off"></label>
-<label data-tip="调整查找候选的偏好。这里不会替你修改已保存的清晰单球筛选。">检测侧重 <select id="detection_policy"></select></label><label data-tip="决定去找哪些目标。圆球为主时逐视野自动选方法，含杆状或异形时沿原图找闭合轮廓。改动需要重找，编号可能变化。">目标形状 <select id="candidate_mode"></select></label>
+<label data-tip="「尽可能多」多查密集区域。「高质量」对异形的要求更严。">检测侧重 <select id="detection_policy"></select></label><label data-tip="圆球默认自动选方法。杆状或异形按实际轮廓查找。">目标形状 <select id="candidate_mode"></select></label>
 <label data-tip="在已检出的候选上描边。下方指定测量边界时，面积和直径按指定边界重新测量。">初始描边 <select id="segmentation_strategy"></select></label>
-<label data-tip="决定面积、等效直径和对应的荧光取样轮廓。跨视野比较前请统一边界。此项不改变找球策略，也不调整膜宽。">尺寸测量边界 <select id="area_boundary"></select></label>
-<label>检测灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
+<label data-tip="按这条边界算面积和等效直径。比较视野时请统一边界。">测量边界 <select id="area_boundary"></select></label>
+<label data-tip="手动值用于所有视野。自动选法可能改变，数量不一定增加。">找球灵敏度 <input id="sensitivity" type="number" min="0.65" max="1.5" step="any" placeholder="自动（0.65–1.50）"></label>
 <label>圆心定位 <select id="center_method"></select></label>
 <label data-tip="用球半径的一定比例确定荧光取样区域。">荧光核心半径比例 <input id="core" type="number" min="0.15" max="0.8" step="any" placeholder="默认（0.15–0.80）"></label>
 <label>用前后帧核对单帧缺口 <select id="smart_bridge"></select></label></div>
@@ -55,12 +103,14 @@ window.GUVMountExpertControls=function(host,inline=false){
 </details>
 <p id="strategyPending" role="status" hidden></p>`;
   if(inline){
+    host.querySelector("#relink-panel>summary").firstChild.nodeValue="接回条件 ";
+    host.querySelector("#advanced>summary").textContent="关键帧与入组";
     host.querySelector("#core").id="expert-core";
     host.querySelector("#legacyPanel").remove();
-    host.querySelector("#strategyPanel summary").textContent="校准、面积边界与荧光测量";
+    host.querySelector("#strategyPanel summary").textContent="校准、圆心与荧光测量";
     host.querySelector("#resetStrategy").textContent="恢复自动找球与测量";
     host.querySelector("#actualParams").hidden=true;
-    host.querySelector("#advanced").open=true;
+    host.querySelector("#advanced").open=false;
     host.querySelector("#strategyPanel").open=true;
     host.querySelector("#fitCacheHint").textContent="此追踪档缺少已保存的编号预览，更新后显示实际结果。";
   }
@@ -106,7 +156,7 @@ window.GUVAdvanced=function(study,api,draft){
     });
   }
   for(const [key,options] of Object.entries(choices)){
-    const defaults={detection_policy:"均衡",candidate_mode:"圆球为主（自动）",area_boundary:"按描边结果（各视野可不同）"};
+    const defaults={detection_policy:"均衡",candidate_mode:"圆球为主（自动）",area_boundary:"跟随描边"};
     const box=el(key);
     box.replaceChildren(new Option(defaults[key]||"自动（默认）",""));
     const groups=key==="candidate_mode"?[
@@ -167,7 +217,7 @@ window.GUVAdvanced=function(study,api,draft){
     const edited=keys.some(k=>JSON.stringify(initial[k])!==JSON.stringify(s[k]));
     const temporal=alternate&&["temporal","profile","best_circle"].includes(field?.outlineMethod);
     el("strategyPending").hidden=!(edited||temporal);
-    if(edited)el("strategyPending").textContent="主图仍显示本版实测。可先预览局部原图，或按当前设置试跑。";
+    if(edited)el("strategyPending").textContent=api.inline?"主图保留本版实测":"主图仍显示本版实测。可先预览局部原图，或按当前设置试跑。";
     else if(temporal)el("strategyPending").textContent="正在预看所选追踪档的编号；时序轮廓或拟合圆的尺寸与形态会在重新计算后更新。";
   }
   function validate(report=true){
@@ -310,6 +360,12 @@ window.GUVTargetHelp=function(el,clear,edit){
   const targetFix=byId("target-fix");
   function showTarget(s){
     const cfg=s.strategy||{},free=cfg.candidate_mode==="free_outline",edge=cfg.segmentation_strategy;
+    const quality=el("detection_policy").querySelector('option[value="quality"]');
+    if(quality){
+      quality.hidden=!free&&cfg.detection_policy!=="quality";
+      const label=free?"高质量":"高质量（与均衡同检出）";
+      if((window.GUVLocale?.sourceText(quality)||quality.textContent)!==label)quality.textContent=label;
+    }
     const override=(edge&&!["free_outline","auto"].includes(edge))||
       (cfg.area_boundary&&cfg.area_boundary!=="follow");
     const message=byId("target-text"),card=byId("target-hint");
@@ -409,7 +465,38 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     if(measured.size>1)line("边界不同","此项目各视野使用了不同的测量边界。比较尺寸前请核对。");
     const retry=f.localRecovery?.boundaryRetry,ring=f.localRecovery?.ringGap;
     if(retry?.measured)line("补回尺寸",String(retry.measured)+" · 原编号保留，重新测量缺失的外缘。");
-    if(ring?.peripheralRecovered)line("补回轮廓",String(ring.peripheralRecovered)+" · 邻近小球，已核对前后帧边缘。");
+    const arcs=ring?.arcs;
+    if(arcs?.missing){
+      line("分区圆弧补测",arcs.added+" · 已对照前后轮廓并核对当帧原图。");
+      if(arcs.multiFrame)line("其中多帧缺口",arcs.multiFrame+" · 按补回的球帧计数。");
+      if(arcs.extended)line("其中延长搜索",arcs.extended+" · 仅延长同号补找范围。");
+      if(arcs.ridgeAdded)line("亮膜定位",arcs.ridgeAdded+" · 外沿不清时，用亮膜两侧的亮度变化定位。");
+      if(arcs.spotAdded)line("膜边有小亮点",arcs.spotAdded+" · 按整圈边缘核对，未更改小目标编号。");
+      if(arcs.separated)line("邻球分界已核对",arcs.separated+" · 两颗球各有边缘，球心之间至少 5 条取样线能看到亮带。");
+      if(arcs.longAdded)line("长缺口补测",arcs.longAdded+" · 只统计通过同号、位置和连续性核查的实测帧。");
+      if(arcs.adjacent)line("其中邻球接触",arcs.adjacent+" · 仍需单独检查接触处的测量边界。");
+      const failed=arcs.rejected||{},stats=document.createElement("details"),title=document.createElement("summary");
+      title.textContent="哪些缺口没补上？";stats.append(title);
+      const item=(label,n)=>{
+        if(!n)return;
+        const row=document.createElement("p"),name=document.createElement("span");
+        name.textContent=label;row.append(name,"　"+n);stats.append(row);
+      };
+      const sum=(...keys)=>keys.reduce((n,k)=>n+(failed[k]||0),0);
+      item("原模板检查后仍需核查的球帧",arcs.missing);
+      item("超过同号补找帧数上限",sum("gap_limit"));
+      item("帧序不连续或缺少图像",sum("timeline","missing_frame"));
+      item("两端身份或边缘不可靠",sum("unverified","joined_endpoint","anchor_edge"));
+      item("球太小或两端位移、尺寸差过大",sum("small","size","shift","anchor_size"));
+      item("位置被占用或有其他编号竞争",sum("anchor_conflict","occupied")+(arcs.competing||0));
+      item("长缺口的位置或连续性不符",sum("stationary")+(arcs.longUnsupported||0));
+      item("当帧可见边缘不足",sum("edge","contact_arc"));
+      item("位置、轮廓或周围纹理不符",sum("motion","profile","context","surroundings"));
+      const note=document.createElement("p");
+      note.textContent="按本视野保存结果统计。每颗球缺一帧计一次，只记第一个未通过的条件。多帧、延长和接触可同时发生。";
+      stats.append(note);box.append(stats);
+    }else if(arcs?.disabled==="brightfield")line("分区圆弧补测","定位通道为明场，未使用荧光圆弧补测。");
+    if(ring?.added>(arcs?.added||0))line("原模板补测",String(ring.added-(arcs?.added||0)));
     line("追踪",profile.reason);
     line("圆心",f.centerLabel);
     const specified=Object.keys(manual).map(k=>({detection_policy:"找球策略",candidate_mode:"找球方法",
@@ -445,6 +532,7 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     apply();
   }
   function refresh(){
+    syncSensitivity(state.field);
     showMethods();
     if(host.hidden)return;
     const field=state.field,pick=selection(),time=field.frames[state.time].sourceFrame;
@@ -460,12 +548,19 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
   }
   function open(show=true){
     host.hidden=!show;byId("flow-tune").setAttribute("aria-expanded",String(show));
-    if(show)refresh();
+    byId("main-filters").hidden=!show;
+    byId("toggle-filters").setAttribute("aria-expanded",String(show));
+    byId("filter-summary").setAttribute("aria-expanded",String(show));
+    if(show){host.scrollTop=0;refresh();}
   }
   byId("flow-tune").onclick=()=>open(host.hidden);
   const close=byId("expert-close");
   if(close){
-    close.onclick=()=>{open(false);byId("flow-tune").focus({preventScroll:true});};
+    close.onclick=()=>{
+      open(false);
+      const button=byId("toggle-filters");
+      (button&&!button.disabled&&!button.closest("[hidden]")?button:byId("flow-tune")).focus({preventScroll:true});
+    };
     document.addEventListener("keydown",e=>{
       if(e.key==="Escape"&&!host.hidden&&!document.querySelector("dialog[open]")&&!e.defaultPrevented)close.click();
     });
@@ -474,19 +569,64 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
     input.addEventListener(input.tagName==="SELECT"||input.type==="checkbox"?"change":"input",edit);
   }
   // Move after binding listeners so full and trial views follow the same path.
-  for(const id of ["candidate_mode","segmentation_strategy","area_boundary","fit"]){
+  // Use the exact same widgets and draft for both entry points.
+  const filters=byId("main-filters");
+  byId("filter-section").append(filters);
+  byId("expert-offline").hidden=flow.online;
+  for(const id of ["toggle-filters","filter-summary"])byId(id).setAttribute("aria-controls","review-expert");
+  byId("toggle-filters").textContent="常用参数";
+  byId("top-apply-link").onclick=e=>{
+    e.preventDefault();open(false);
+    const changes=byId("draft-changes");
+    if(!changes.hidden)changes.open=true;
+    byId("flow-panel").scrollIntoView({block:"start"});
+    byId("flow-apply").focus({preventScroll:true});
+  };
+  const track=el("tracking-strength").closest("label");
+  const oldRow=track.parentElement;
+  for(const id of ["sensitivity","detection_policy","candidate_mode","relink-same-id","area_boundary"]){
     const label=el(id).closest("label"),row=label.parentElement;
     quick.append(label);
     if(!row.childElementCount)row.remove();
   }
+  const syncSensitivity=GUVSensitivityControl(el("sensitivity"));
+  // The field's saved value is already the auto input's placeholder. Keep
+  // the longer explanation available on hover and to assistive technology.
+  el("sensitivity-bar").dataset.tipSource="sensitivity-hint";
+  el("relink-same-id").closest("label").before(track);
+  oldRow.remove();
+  el("relink-same-id").closest("label").after(el("relink-extended"));
   // The trial and full workspace edit one shared strategy, even when the
   // controls live beside their respective tools in the full review.
-  quick.append(el("drift_tracking").closest("label"));
+  const more=document.createElement("details");
+  more.id="method-advanced";
+  const title=document.createElement("summary");
+  title.textContent="描边与匹配";
+  title.dataset.tip="初始描边、相邻帧匹配与漂移";
+  more.append(title);
+  for(const id of ["segmentation_strategy","fit","drift_tracking"]){
+    const label=el(id).closest("label"),row=label.parentElement;
+    more.append(label);
+    if(!row.childElementCount)row.remove();
+  }
+  quick.append(more);
   byId("event-toggle").after(el("split_detection").closest("label"));
   byId("motion-flags").remove();
   el("fit").onchange=edit;
   for(const id of ["resetStrategy","pinKey"])el(id).addEventListener("click",edit);
-  byId("expert-preflight").hidden=!flow.online;
+  const preflight=byId("expert-preflight");
+  preflight.hidden=!flow.online;
+  if(flow.online){
+    const runOptions=document.createElement("details"),heading=document.createElement("summary");
+    runOptions.id="run-options";
+    heading.textContent="试跑与进程";
+    runOptions.append(heading,preflight);
+    byId("strategyPending").before(runOptions);
+    // A completed result should stay reachable even after collapsing the
+    // settings. Reveal an invalid worker count before native form validation.
+    runOptions.after(byId("expert-result"));
+    preflight.addEventListener("invalid",()=>{runOptions.open=true;},true);
+  }
   const runtime=new URLSearchParams(location.search);
   byId("expert-frames").value=GUVWorkspace.parameter(runtime,"trialFrames",study.simpleAnalysis.trialFrames,3,10,3);
   byId("expert-workers").value=GUVWorkspace.parameter(runtime,"workers",study.simpleAnalysis.workers,1,32,10);
@@ -498,10 +638,11 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
       if(force||!GUVRelink.equal(links.settings(),s.relink))links.set(s.relink);
       el("fit").value=s.trackingFit;
     }
-    for(const id of ["candidate_mode","segmentation_strategy","area_boundary","fit","drift_tracking","split_detection"]){
+    for(const id of ["detection_policy","sensitivity","candidate_mode","segmentation_strategy","area_boundary","fit","drift_tracking","split_detection"]){
       const key=id==="fit"?s.trackingFit:s.strategy?.[id],base=id==="fit"?flow.def.trackingFit:flow.def.strategy?.[id];
       el(id).closest("label").classList.toggle("method-edited",key!==base);
     }
+    el("relink-same-id").closest("label").classList.toggle("method-edited",s.relink.same_id_gap!==flow.def.relink.same_id_gap);
     if(!flow.same(lastSettings,s))byId("expert-result").hidden=true;
     showTarget(s);
     lastSettings=s;
@@ -510,8 +651,9 @@ window.GUVReviewExpert=function(study,flow,state,apply,locate){
   expert.sync(flow.def);
   if(["#review-expert","#relink-panel","#advanced","#strategyPanel"].includes(location.hash)){
     if(location.hash==="#relink-panel")el("relink-panel").open=true;
+    if(["#advanced","#strategyPanel"].includes(location.hash))el("advanced").open=true;
     open();requestAnimationFrame(()=>host.scrollIntoView({block:"start"}));
   }
   return {valid,edit,sync,refresh,open,focus(){open();valid(true);},
-    lock(locked){expert.lock(locked);links.lock(locked);for(const id of ["fit","expert-frames","expert-workers","expert-trial","target-fix"])el(id).disabled=locked;}};
+    lock(locked){expert.lock(locked);syncSensitivity(state.field);links.lock(locked);for(const id of ["fit","expert-frames","expert-workers","expert-trial","target-fix"])el(id).disabled=locked;}};
 };

@@ -88,7 +88,16 @@ def local_detection(raw, site, scale, unit, sensitivity, policy, cancel):
         cancel()
         # Only a target of similar scale can fill this gap. Exclude fine
         # texture from this local pass, but check all full-frame detections.
-        rows, _ = detect(tile, max(tile.shape), unit, level, policy, cancel, minimum_diameter=0.7 * r * unit)
+        rows, _ = detect(
+            tile,
+            max(tile.shape),
+            unit,
+            level,
+            policy,
+            cancel,
+            minimum_diameter=0.7 * r * unit,
+            include_regions=False,
+        )
         matches = []
         for o in rows:
             c = (o["x"] + lo[0], o["y"] + lo[1], o["r"])

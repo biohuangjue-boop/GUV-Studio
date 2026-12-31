@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
+from guvstudio.core.disk_overlap import overlap_fraction as _overlap_fraction
 from guvstudio.selection.clear_rules import contact_failed
 
 REASONS = {
@@ -20,6 +21,9 @@ REASONS = {
     "contact_split": "黏连处已识别独立轮廓",
     "contact_boundary": "接触处或整圈边界证据不足，无法确认独立单球",
     "overlap": "与另一候选的投影实质重叠",
+    "competing_rims": "同一帧有两种不同的轮廓拟合，请核对是否跟错边缘",
+    "unresolved_spot": "小亮点，当前分辨率下看不清独立膜环",
+    "crossing_edge": "球内有连续边缘横穿，可能有投影重叠或内部结构",
     "internal_edge": "中心区域有连续强边界，单球身份不清",
 }
 _ANGLE = np.arange(48) * (2 * np.pi / 48)
@@ -69,19 +73,6 @@ def _irregular(obj):
         return True
     axes = cv2.fitEllipse(points)[1]
     return min(axes) < 0.74 * max(axes) or cv2.contourArea(points) < 0.88 * hull
-
-
-def _overlap_fraction(a, b, distance):
-    """Intersection area as fractions of each projected disk."""
-    if distance >= a + b:
-        return 0.0, 0.0
-    if distance <= abs(a - b):
-        area = np.pi * min(a, b) ** 2
-    else:
-        u = np.clip((distance**2 + a * a - b * b) / (2 * distance * a), -1.0, 1.0)
-        v = np.clip((distance**2 + b * b - a * a) / (2 * distance * b), -1.0, 1.0)
-        area = a * a * np.arccos(u) + b * b * np.arccos(v) - distance * a * np.sqrt(max(0.0, 1.0 - u * u))
-    return float(area / (np.pi * a * a)), float(area / (np.pi * b * b))
 
 
 def _neighbors(points):
@@ -184,7 +175,7 @@ def _local_maps(raw, x, y, radius):
     return _maps(patch), px, py, radius
 
 
-def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
+def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=(), inspect_crossings=False, membrane_locator=False):
     """Return one JSON-safe decision per input object, preserving its order."""
     if not len(objects):
         return []
@@ -230,6 +221,13 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
             reasons.append("low_resolution")
         if "border" in reasons or "low_resolution" in reasons:
             continue
+        if objects[idx].get("_rimHints"):
+            from guvstudio.tracking.rim_conflict import verify
+
+            competing = verify(raw, point, objects[idx]["_rimHints"])
+            if competing:
+                row["competingRims"] = competing
+                reasons.append("competing_rims")
         if shared is None:
             (clean, gx, gy, residual, grad), x, y, radius = _local_maps(raw, x, y, radius)
         else:
@@ -280,5 +278,31 @@ def assess_frame(raw, objects, native_size, unit_scale, *, neighbours=()):
                 reasons.append("internal_edge")
         if _irregular(objects[idx]):
             reasons.append("irregular_outline")
+        # Post-tracking only. Neither the detector nor the identity matcher
+        # uses this ambiguity screen to remove candidates.
+        inspect = (
+            inspect_crossings and not objects[idx].get("freeOutline") and support >= 0.65
+            and all(k in ("weak_edge", "open_arc", "contact_boundary") for k in reasons)
+        )
+        if inspect and point[2] < (8 if membrane_locator else 6):
+            from guvstudio.segmentation.rim_signature import sample as rim_profile
+
+            profile = rim_profile(raw, point[:2], point[2])
+            if profile is not None:
+                peak = max(profile["band"], profile["ridge"])
+                if peak < 0.15 and profile["centerContrast"] > 0.10:
+                    row["spotCheck"] = dict(
+                        radiusPx=round(float(point[2]), 3), peakSupport=round(peak, 3),
+                        centerContrast=round(profile["centerContrast"], 3),
+                    )
+                    reasons.append("unresolved_spot")
+        if inspect and point[2] >= 12:
+            from guvstudio.selection.crossing_edge import witness
+
+            crossing = witness(raw, point)
+            if crossing:
+                row["crossingEdge"] = crossing
+                if crossing.get("corroborated"):
+                    reasons.append("crossing_edge")
         row["keep"] = not reasons
     return rows

@@ -74,8 +74,52 @@ class TestStudyStream(unittest.TestCase):
         self.assertEqual(self.request("data/study.js")[2], original)
         self.assertEqual(self.study.read_bytes(), original)
 
+    def test_empty_marks_never_decode_observations_or_write_empty_locks(self):
+        folder = self.root / "marks"
+        name = '测试 "sample"'
+        write_study(self.study, dict(version=2, study=name, fields=[]), lambda: None)
+        with (
+            patch("guvstudio.project.marks.local_folder", return_value=folder),
+            patch("guvstudio.project.marks._index", side_effect=AssertionError("unexpected index")),
+        ):
+            for other in (False, True):
+                if other:
+                    folder.mkdir()
+                    (folder / "elsewhere.json").write_text('{"study":"another study"}', "utf8")
+                status, _, body = self.request("review-api/marks")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body), dict(schema=1, study=name, notes=[], bookmarks=[]))
+                self.assertEqual(folder.exists(), other)
+                self.assertFalse(list(folder.glob("*.lock")))
+
+    def test_legacy_large_marks_keep_same_key_and_validate_frame_and_id(self):
+        from guvstudio.project.marks import access
+
+        data = dict(study="legacy", fields=[
+            dict(key="A", width=80, height=50, cohort=["missing"],
+                 frames=[dict(sourceFrame=7, objects=[["seen"]]), dict(sourceFrame=8, objects=[])]),
+            dict(key="B", width=80, height=50, frames=[dict(sourceFrame=4, objects=[["other"]])]),
+        ])
+        write_study(self.study, data, lambda: None)
+        sample = dict(id="bookmark", field="A", sourceFrame=7, object="seen")
+        change = dict(study="legacy", collection="bookmarks", put=[sample], remove=[])
+        with (
+            patch("guvstudio.project.marks.local_folder", return_value=self.root / "marks"),
+            patch("guvstudio.project.marks._STREAM_AT", 0),
+            patch("guvstudio.project.marks.read_study", side_effect=AssertionError("unexpected full load")),
+        ):
+            saved = access(self.root, change, loaded_study=data)
+            self.assertEqual(json.loads(self.request("review-api/marks")[2]), saved)
+            for bad in (dict(object="other"), dict(sourceFrame=4)):
+                with self.assertRaises(ValueError):
+                    access(self.root, dict(change, put=[dict(sample, **bad)]))
+            saved = access(self.root, dict(change, put=[dict(sample, object="missing")]))
+            self.assertEqual(saved["bookmarks"][0]["object"], "missing")
+            self.assertEqual(access(self.root, loaded_study=data), saved)
+
     def test_simultaneous_notes_and_bookmarks_read_the_project_once(self):
         write_study(self.study, dict(study="simulated", fields=[]), lambda: None)
+        (self.root / "复核意见与关键帧.json").write_text('{"schema":1,"study":"simulated"}', "utf8")
 
         def slow(path):
             time.sleep(0.15)

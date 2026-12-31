@@ -9,6 +9,7 @@ import numpy as np
 from guvstudio.core.geometry import SIDE
 from guvstudio.imaging.sources import source_data
 from guvstudio.project.originals import _attach, _restore_plan
+from guvstudio.review.manual_track import next_id
 
 METHODS = {
     "circle": "手动画圆",
@@ -20,14 +21,21 @@ METHODS = {
 }
 
 
-def _anchor(request):
+def _anchor(request, *, preview=False):
     if (
         not isinstance(request, dict)
         or type(request.get("frame")) is not int
         or request["frame"] < 1
-        or not all(isinstance(request.get(k), str) and request[k] for k in ("field", "id"))
+        or type(request.get("create", False)) is not bool
+        or not isinstance(request.get("field"), str)
+        or not request["field"]
+        or not isinstance(request.get("id"), str)
     ):
-        raise ValueError("请指定视野、原始帧及现有编号。")
+        raise ValueError("请指定视野、原始帧及编号。")
+    if not request["id"] and not (
+        preview and request.get("create") and request.get("action") in ("open", "image")
+    ):
+        raise ValueError("请先选择已有编号，或打开新增轮廓。")
 
 
 def validate_batch(batch):
@@ -48,6 +56,8 @@ def validate_batch(batch):
             raise ValueError("请检查重复帧、帧号和修正方式。")
         if (edit["frame"] != batch["frame"]) != (edit["method"] == "propagate"):
             raise ValueError("只能从锚点分别向前、向后重追。")
+        if batch.get("create") and edit["method"] in ("restore", "previous"):
+            raise ValueError("请先在当前帧画出新球的轮廓。")
         if edit["method"] != "restore":
             if type(edit.get("circle")) is not bool or not isinstance(edit.get("points"), list):
                 raise ValueError("请提供完整轮廓。")
@@ -57,12 +67,19 @@ def validate_batch(batch):
 
 
 def locate(project, request):
-    _anchor(request)
+    _anchor(request, preview=True)
     if project.study.get("previewOnly") or not project.study.get("simpleAnalysis"):
         raise ValueError("请在全段分析完成后修正轮廓。")
     field = next((f for f in project.fields if f["key"] == request["field"]), None)
     track = request["id"]
-    if field is None or not any(find_row(fr, track) is not None for fr in field["frames"]):
+    if field is None:
+        raise ValueError("请指定当前项目中的视野。")
+    if request.get("create"):
+        expected = next_id(field)
+        if track and track != expected:
+            raise ValueError("新增编号与当前项目不一致，请重新打开新增轮廓。")
+        track = expected
+    elif not any(find_row(fr, track) is not None for fr in field["frames"]):
         raise ValueError("请选择本视野已有的编号。")
     index = next((i for i, f in enumerate(field["frames"]) if f["sourceFrame"] == request["frame"]), None)
     if index is None:
@@ -164,6 +181,8 @@ def propose(project, request):
     frames = field["frames"]
     action = request.get("action")
     if action == "open":
+        if request.get("create"):
+            return dict(id=track, current=None, previous=None, edited=False)
         return dict(
             current=outline(field, idx, track),
             previous=outline(field, idx - 1, track),

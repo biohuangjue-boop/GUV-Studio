@@ -312,7 +312,7 @@ def _reserve_alternative(row, samples, gx, gy, noise, required):
     return None
 
 
-def detect(raw, side, unit, sensitivity, policy, cancel, *, minimum_diameter=0.0):
+def detect(raw, side, unit, sensitivity, policy, cancel, *, minimum_diameter=0.0, include_regions=True):
     """Use persistence across edge thresholds to verify irregular, possibly touching outlines."""
     if min(raw.shape) < 12:
         return [], []
@@ -412,11 +412,16 @@ def detect(raw, side, unit, sensitivity, policy, cancel, *, minimum_diameter=0.0
 
         append_dense(raw, objects, minimum, noise, sensitivity, cancel)
         unresolved.extend(resolve_conflicts(raw, objects, minimum, noise, cancel))
-    boxes = [
-        [float(v) for v in row["box"]]
-        for row in unresolved
-        if not any(_polygon_overlap(row, other) >= 0.55 for other in objects)
-    ]
+
+    # Legacy direct callers can still inspect rejected outlines. The analysis
+    # pipeline needs the overlap checks above, not a second pass to draw boxes.
+    boxes = []
+    if include_regions:
+        boxes = [
+            [float(v) for v in row["box"]]
+            for row in unresolved
+            if not any(_polygon_overlap(row, other) >= 0.55 for other in objects)
+        ]
     if policy == "quantity":
         from guvstudio.segmentation.outline_landmark import refine_dense
 

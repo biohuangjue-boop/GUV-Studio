@@ -12,7 +12,7 @@ const track="01_00_G01",fieldKey="01_00";
 const polygon=[[160,70],[180,70],[180,90],[160,90]];
 const ring={frame:6,points:polygon,circle:false};
 
-function study({gap=false,edited=false,old=false}={}){
+function study({gap=false,edited=false,old=false,empty=false,manualOnly=false}={}){
   const relink={enabled:true,max_gap:2,max_shift:.6,max_size_change:.25,min_similarity:.75};
   const field={key:fieldKey,file:"01",source:"synthetic",format:"TIF",label:"F01",width:320,height:104,native:320,
     pixelScale:1,spatialUnit:"px",signalUnit:"ADU",candidateMode:"free_outline",outlineMethod:"free_outline",
@@ -28,6 +28,12 @@ function study({gap=false,edited=false,old=false}={}){
     return {sourceFrame:frame,minute:i,bg:4,images:[0,1],objects:gap&&frame===6?[]:[row],
       ...(edited&&frame===6?{manualContours:{[track]:{method:"snap"}}}:{})};
   });
+  if(empty)field.frames.forEach(fr=>fr.objects=[]);
+  if(manualOnly){
+    field.manualTrackIds=[track];
+    field.frames[0].objects=[];field.frames[2].objects=[];
+    field.frames[1].manualContours={[track]:{method:"free",points:polygon,original:null}};
+  }
   return {study:"demo",preview:320,fields:[field],figures:[],candidateCatalog:{},
     simpleAnalysis:{stage:"review",workers:4,regionWidths:[1.5,1.5,1.5],trackingFit:"recommended",
       strategy:{candidate_mode:"free_outline",detection_policy:"balanced"},cohort:{mode:"all",frames:{}},
@@ -48,6 +54,7 @@ function mount(t,opts={}){
   w.Element.prototype.scrollIntoView=()=>{};
   w.ResizeObserver=class{observe(){} disconnect(){}};
   w.HTMLCanvasElement.prototype.getContext=()=>new Proxy({measureText:()=>({width:16})},{get:(o,k)=>o[k]??(()=>{})});
+  w.Path2D=class{moveTo(){} lineTo(){} closePath(){} arc(){}};
   w.Image=class{set src(value){if(value==="data:image/png;base64,test")queueMicrotask(()=>this.onload());}};
   const reply=(json,ok=true)=>({ok,json:async()=>json});
   w.fetch=async(url,init={})=>{
@@ -56,8 +63,11 @@ function mount(t,opts={}){
     if(url==="review-api/marks")return reply({study:"demo",bookmarks:[],notes:[]});
     if(url==="review-api/apply")return reply({status:"error",message:"模拟另存失败，保留修改"});
     if(url!=="review-api/contour-preview")return reply({message:"测试未提供该操作"},false);
+    if(body.create&&opts.missingSource)return reply({message:"找不到原图"},false);
     if(body.action==="image")return reply({image:"data:image/png;base64,test",width:opts.wrongSize?104:320,height:104});
-    if(body.action==="open")return reply({current:opts.gap?null:ring,previous:{...ring,frame:5},edited:opts.edited});
+    if(body.action==="open"&&body.create)
+      return reply({current:null,previous:null,edited:false,id:opts.newId??fieldKey+"_G02"});
+    if(body.action==="open")return reply({current:opts.gap?null:ring,previous:{...ring,frame:5},edited:opts.edited||opts.manualOnly});
     if(body.action==="snap")return opts.weak?reply({message:"边缘不清晰"},false):reply({frames:[{...ring,confidence:.91}]});
     if(body.action==="propagate")return reply({frames:[5,7].map(frame=>({...ring,frame,confidence:.73})),warnings:["第 8 帧证据不足"]});
     return reply({},false);
@@ -164,7 +174,101 @@ test("incorrect image dimensions and offline copies cannot edit",async t=>{
   assert.equal($("ce-save").disabled,true);
   const offline=mount(t,{offline:true});
   assert.equal(offline.$("edit-contour").hidden,true);
+  assert.equal(offline.$("add-contour").hidden,true);
   const old=mount(t,{old:true});
   assert.equal(old.$("edit-contour").disabled,true);
+  assert.equal(old.$("add-contour").disabled,true);
   assert.match(old.$("contour-source").textContent,/缺少全轮廓/);
+});
+
+test("draw a new GUV without copying the selected ID, snap and keep only a checked neighbour",async t=>{
+  const {$,d,click,requests,drag,apply,open}=mount(t);
+  assert.equal($("add-contour").hidden,false);
+  click("add-contour");await next();
+  assert.equal($("contour-editor").open,true);
+  assert.match($("ce-info").textContent,/01_00_G02/);
+  assert.ok($("ce-previous").hidden&&$("ce-previous").disabled);
+  assert.ok($("ce-restore").hidden&&$("ce-save").disabled);
+  assert.equal($("ce-old").hidden,false);
+  click("ce-overlay");assert.equal($("ce-old").hidden,true);
+  click("ce-overlay");
+  const initial=requests.filter(r=>r.url==="review-api/contour-preview");
+  assert.equal(initial.length,2);
+  for(const {body} of initial){
+    assert.equal(body.create,true);assert.equal(body.id,"");assert.equal(body.frame,6);
+  }
+  // The deep link followed G01 at 2.32×. New ID editing starts in this
+  // viewport, with a one-click way back to the entire rectangular source.
+  assert.equal($("ce-center").textContent,"全图");
+  click("ce-center");
+  drag([[260,260],[286,260]]);
+  assert.equal($("ce-center").textContent,"定位");
+  click("ce-snap");await next();
+  const snap=requests.find(r=>r.body?.action==="snap").body;
+  assert.equal(snap.create,true);assert.equal(snap.id,"01_00_G02");
+  assert.deepEqual(snap.points[0],[175.5,51.5]);
+  $("ce-neighbors").open=true;click("ce-run");await next();
+  const flags=d.querySelectorAll("#ce-results input");
+  assert.deepEqual(Array.from(flags,input=>input.checked),[false,false]);
+  flags[0].click();click("ce-save");await next();
+  assert.deepEqual(apply().contour,{field:fieldKey,id:"01_00_G02",create:true,frame:6,edits:[
+    {...ring,method:"snap"},{...ring,frame:5,method:"propagate"}]});
+  assert.match($("ce-progress").textContent,/另存失败/);
+  click("ce-close");await open();
+  assert.equal($("ce-previous").hidden,false);
+  assert.equal($("ce-save").disabled,true);
+  assert.equal(requests.filter(r=>r.body?.action==="open").at(-1).body.id,track);
+});
+
+test("opening from a zoomed view retains the inspection area without reusing the selected ID",async t=>{
+  const {click,drag,apply}=mount(t);
+  click("add-contour");await next();
+  drag([[260,260],[286,260]]);
+  click("ce-save");await next();
+  const {id,edits}=apply().contour;
+  assert.notEqual(id,track);
+  const p=edits[0].points;
+  assert.equal((p[0][0]+p[48][0])/2,170);
+  assert.equal((p[24][1]+p[72][1])/2,80);
+  assert.ok(p[0][0]-170<16);
+});
+
+test("an empty field accepts a first manual ID, validates drafts and saves the original pixels",async t=>{
+  const {$,click,drag,apply}=mount(t,{empty:true,newId:track});
+  assert.equal($("add-contour").hidden,false);
+  assert.equal($("edit-contour").hidden,true);
+  click("add-contour");await next();
+  assert.equal($("ce-old").hidden,true);
+  drag([[260,260],[261,260]]);
+  assert.ok($("ce-save").disabled);
+  drag([[260,260],[280,260]]);click("ce-undo");
+  assert.ok($("ce-save").disabled);
+  drag([[260,260],[286,260]]);
+  click("ce-save");await next();
+  const contour=apply().contour;
+  assert.equal(contour.id,track);assert.equal(contour.frame,6);assert.equal(contour.create,true);
+  assert.equal(contour.edits.length,1);
+  assert.deepEqual(contour.edits[0].points[0],[175.5,51.5]);
+});
+
+test("a stale new ID or unavailable source never enables edits or saving",async t=>{
+  for(const opts of [{newId:track},{newId:"02_02_G01"},{missingSource:true}]){
+    const {$,click,drag,apply}=mount(t,opts);
+    click("add-contour");await next();
+    assert.match($("ce-progress").textContent,/新编号不可用|找不到原图/);
+    drag([[260,260],[286,260]]);click("ce-save");await next();
+    assert.equal($("ce-save").disabled,true);
+    assert.equal(apply(),undefined);
+  }
+});
+
+test("removing the last outline of an entirely manual track warns before saving and can be undone",async t=>{
+  const {$,open,click,apply}=mount(t,{manualOnly:true});
+  await open();
+  assert.equal($("ce-restore").textContent,"撤销添加");
+  click("ce-restore");
+  assert.match($("ce-progress").textContent,/移除此编号/);
+  click("ce-undo");assert.equal($("ce-save").disabled,true);
+  click("ce-restore");click("ce-save");await next();
+  assert.deepEqual(apply().contour,{id:track,frame:6,field:fieldKey,edits:[{frame:6,method:"restore"}]});
 });

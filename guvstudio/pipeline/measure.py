@@ -68,6 +68,11 @@ def track_and_refine(job: Execution, item, label, pool, field_options, detected)
         tracking_frame,
     )
     if job.is_open:
+        if (req.review and not req.live and field_options.candidate_mode != "free_outline"
+                and getattr(item["source"], "brightfield", None) != item.get("locator")):
+            from guvstudio.tracking.rim_conflict import mark_seeds
+
+            mark_seeds(tracks, item, cancel)
         # Preserve the selection measurement before fitting the area boundary.
         item["detected_diameters"] = {
             track_guv_id(item, i): {t: float(o["d"]) for t, o in tr.items()} for i, tr in enumerate(tracks)
@@ -183,9 +188,6 @@ def measure_frames(job: Execution, item, label, pool, field_options, detected, t
                 candidates=len(detected[t]["objects"]),
                 images=[c for c in item["images"] if item["availability"][t][c] is None],
             )
-            contacts = (detected[t].get("selection") or {}).get("contactRegions")
-            if contacts:
-                frame["contactRegions"] = contacts
             if getattr(dataset_meta, "kind", None) == "图片序列":
                 frame["sourceFile"] = dataset_meta.files[source_time].name
             if detected[t].get("outsideCohort"):
